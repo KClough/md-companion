@@ -8,7 +8,7 @@ import { encodeState } from "../../../machine/src/state.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { select, order } from "./starts.ts";
-import { actView, type ActView, WIDTH, HEIGHT } from "../status.ts";
+import { actView, type ActView } from "../status.ts";
 import { wideView, CAMERA_X, CAMERA_Y, OBJECTS } from "../wideview.ts";
 import { appendFarRings } from "../rings.ts";
 import { u16 } from "../../shared/bytes.ts";
@@ -176,9 +176,6 @@ function visit(source: Genesis, i: number) {
     const x = u16(m.ram, OBJECTS.base + 8),
       y = u16(m.ram, OBJECTS.base + 12);
     distance = Math.max(distance, Math.abs(x - x0));
-    assert.ok(v.map.u >= 0 && v.map.u < WIDTH && v.map.v >= 0 && v.map.v < HEIGHT);
-    assert.equal(v.map.rows.length, HEIGHT);
-    assert.ok(v.map.rows.every((row) => row.length === WIDTH));
     assert.deepEqual(view.pointer(), []);
     view.aidOn = true;
     const marksHere = view.pointer();

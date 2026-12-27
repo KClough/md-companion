@@ -23,9 +23,15 @@ export function storyFlag(ram: Uint8Array, n: number): boolean {
   return (ram[STORY_FLAGS + (n >> 3)] & (0x80 >> (n & 7))) !== 0;
 }
 
-/** Where Talk's (flag, entry) table starts in this ROM, or -1 when its routine is not there. */
+const talkTables = new WeakMap<Uint8Array, number>();
+/** Where Talk's (flag, entry) table starts in this ROM, or -1 when its routine is not there. Cached for each ROM. */
 export function talkTable(rom: Uint8Array | null | undefined): number {
   if (!rom) return -1;
+  let table = talkTables.get(rom);
+  if (table === undefined) talkTables.set(rom, (table = findTalkTable(rom)));
+  return table;
+}
+function findTalkTable(rom: Uint8Array): number {
   for (let at = findBytes(rom, TALK_CODE, 6); at >= 0; at = findBytes(rom, TALK_CODE, at + 2)) {
     if (u16(rom, at - 6) !== 0x41f9) continue;
     const table = ((u16(rom, at - 4) << 16) | u16(rom, at - 2)) >>> 0;

@@ -9,6 +9,7 @@ import { Genesis, buttonMask } from "../../../machine/src/genesis.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
+import { before } from "../../shared/widesize.ts";
 import { game } from "../module.ts";
 import {
   OFF_CELL_X,
@@ -99,6 +100,16 @@ test("a layer's place in its map is read to the cell, not to a whole chunk", () 
   put16(ram, REC_A + OFF_CELL_X, 0x0902);
   put16(ram, REC_A + OFF_WORLD_X, 666 + 256);
   assert.equal(mapBaseCells(ram, REC_A).baseX, 104);
+});
+
+test("Stage 1's boss fight: the wide picture stops where the ground does", () => {
+  // The ground is 2080 pixels long, and the camera stops 16 short of its end.
+  assert.equal(before(320, 160, 2080, 2080 - 16 - 320), 144);
+  // After the wagon the game moves on to another part of its map: the picture is centred before and after that.
+  assert.deepEqual(
+    [666, 1338].map((at) => before(320, 160, 2080, at)),
+    [80, 80],
+  );
 });
 
 test("inPlay stays false on a freshly reset machine", () => {

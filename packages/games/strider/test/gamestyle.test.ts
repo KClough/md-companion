@@ -85,11 +85,14 @@ test("the real game: the look from the status bar a second into a loaded stage, 
   const m = new Genesis(cartridgeImage(new Uint8Array(readFileSync(romFile!))), { render: false });
   m.restore(decodeState(new Uint8Array(readFileSync(state))) as MachineState);
   const stored = new Map<string, Uint8Array>();
-  const obs = observer({
-    keys: async () => [...stored.keys()],
-    get: async (k) => stored.get(k) ?? null,
-    set: async (k, v) => void stored.set(k, v),
-  });
+  const obs = await observer(
+    {
+      keys: async () => [...stored.keys()],
+      get: async (k) => stored.get(k) ?? null,
+      set: async (k, v) => void stored.set(k, v),
+    },
+    m.rom,
+  );
   let sent: GameStyleView | null = null;
   let sends = 0;
   const feed = {

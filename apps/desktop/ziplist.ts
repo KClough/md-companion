@@ -3,8 +3,8 @@
 import { readdirSync } from "node:fs";
 import { relative } from "node:path";
 
-/** 1 January 2026 00:00 UTC, in seconds. */
-const TIME = 1767225600;
+/** 1 January 2026 00:00 UTC, in seconds: the one time every packed file carries, on Windows and Linux. */
+export const TIME = 1767225600;
 
 /** mtree writes a character outside plain letters, digits and `_ . / -` as a backslash and three octal digits. */
 function quoted(name: string): string {

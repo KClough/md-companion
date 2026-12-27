@@ -11,7 +11,7 @@ import { decodeArtMap, base64ToBytes } from "../../shared/artmap.ts";
 import { u16 } from "../../shared/bytes.ts";
 import { game } from "../module.ts";
 import { ForceView } from "../wideview.ts";
-import { openCompanion } from "../companion.ts";
+import { openCompanion, withPictures } from "../companion.ts";
 import { readViews } from "../panels.ts";
 import { pagePanels, turnLine } from "../companion/pagepanels.ts";
 import { El, installDom } from "../../shining-force-2/test/minidom.ts";
@@ -43,7 +43,7 @@ function load(name: string) {
     }
     return shown;
   };
-  const panel = () => logic.observe(m.ram, m.frame);
+  const panel = () => withPictures(logic.observe(m.ram, m.frame), undefined);
   const map = () => {
     const town = panel().town;
     assert.ok(town);

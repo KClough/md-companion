@@ -1,6 +1,7 @@
 // The PC program's bridge, and the store that reads a game's ROM from the player's own file in a ROM
 // folder (the PC program's, or the Android app's: androidroms.ts).
 
+import { filesOfSize } from "../archive/index.ts";
 import { crc32 } from "../archive/zip.ts";
 import { cartridgeImage } from "../games/romfile.ts";
 import { keptKey } from "./backup.ts";
@@ -41,6 +42,9 @@ export function desktopApi(): DesktopApi | null {
 /** Where the app remembers which file of the ROM folder each added game's ROM is in. */
 export const ROM_SOURCES = "meta/rom-sources";
 
+/** The files read once and left out of the list, by name, with their size: a changed file is new again. */
+const LEFT_OUT = "meta/left-out";
+
 /** The file a kept ROM image came from, and what tells that image from the others in an archive. */
 interface RomSource {
   path: string;
@@ -57,6 +61,10 @@ export interface FolderRoms extends KeyStore {
   adding(file: RomFile, bytes: Uint8Array): Promise<Unpacked>;
   /** The ROM folder's game files, listed again when `again` is true (a folder just chosen). */
   files(again?: boolean): Promise<RomFile[]>;
+  /** The files of these that are neither in the list nor were read once and left out of it. */
+  fresh(files: RomFile[]): Promise<RomFile[]>;
+  /** Runs an adding of `files`, then remembers those read that the list does without (another copy of a game in it), so `fresh` leaves them out. */
+  sorting<T>(add: () => Promise<{ read: RomFile[]; said: T }>): Promise<T>;
 }
 
 const fingerprint = (image: Uint8Array) => `${image.length}:${crc32(image)}`;
@@ -94,9 +102,17 @@ export function folderRoms(disk: KeyStore, api: Pick<RomFolderApi, "listRoms" | 
     return writing;
   };
   let listed: Promise<RomFile[]> | null = null;
+  let names: Promise<Set<string>> | null = null;
   const files = (again = false) => {
-    if (again || !listed) listed = api.listRoms().catch(() => []);
+    if (again || !listed) {
+      listed = api.listRoms().catch(() => []);
+      names = listed.then((all) => new Set(all.map((f) => f.name)));
+    }
     return listed;
+  };
+  const inFolder = async (path: string) => {
+    void files();
+    return (await names!).has(path);
   };
   const remember = (key: string, entry: Entry) => {
     images.delete(key);
@@ -107,8 +123,37 @@ export function folderRoms(disk: KeyStore, api: Pick<RomFolderApi, "listRoms" | 
       if (old !== key && sources[old]) images.delete(old);
     }
   };
+  const inList = async () => {
+    await ready;
+    return new Set(Object.values(sources).map((s) => s.path));
+  };
+  const leftOut = async (): Promise<Record<string, number>> => {
+    try {
+      const kept = await disk.get(LEFT_OUT);
+      const read = kept ? JSON.parse(new TextDecoder().decode(kept.bytes)) : {};
+      return read && typeof read === "object" ? read : {};
+    } catch {
+      return {}; // unreadable: the files are offered again
+    }
+  };
   return {
     files,
+    async fresh(some) {
+      const have = await inList();
+      const left = await leftOut();
+      return some.filter((f) => !have.has(f.name) && left[f.name] !== f.size);
+    },
+    async sorting(add) {
+      const before = await inList();
+      const { read, said } = await add();
+      const have = await inList();
+      const left = await leftOut();
+      // A file whose game a better copy took over in this run was read earlier.
+      const known = [...read, ...(await files()).filter((f) => before.has(f.name))];
+      for (const f of known) if (!have.has(f.name)) left[f.name] = f.size;
+      await disk.set(LEFT_OUT, new TextEncoder().encode(JSON.stringify(left)));
+      return said;
+    },
     async adding(file, bytes) {
       const all = await unpackAll({ name: file.name, bytes });
       if (!("reason" in all)) for (const rom of all.roms) seen.set(fingerprint(cartridgeImage(rom.bytes)), file.name);
@@ -119,7 +164,7 @@ export function folderRoms(disk: KeyStore, api: Pick<RomFolderApi, "listRoms" | 
       await ready;
       if (images.has(key)) return true;
       const source = sources[key];
-      return !!source && (await files()).some((f) => f.name === source.path);
+      return !!source && inFolder(source.path);
     },
     async get(key) {
       if (!isRom(key)) return disk.get(key);
@@ -130,16 +175,35 @@ export function folderRoms(disk: KeyStore, api: Pick<RomFolderApi, "listRoms" | 
       if (!source) return null;
       const raw = await api.readRom(source.path);
       if (!raw) return null;
-      const all = await unpackAll({ name: source.path, bytes: raw instanceof Uint8Array ? raw : new Uint8Array(raw) });
-      if ("reason" in all) return null;
-      for (const rom of all.roms) {
-        const image = cartridgeImage(rom.bytes);
+      // An interleaved SMD file is 512 bytes longer than its image.
+      const files = await filesOfSize(
+        raw instanceof Uint8Array ? raw : new Uint8Array(raw),
+        source.path,
+        [source.size, source.size + 512],
+        async () => {},
+        source.crc,
+      ).catch(() => []);
+      for (const file of files) {
+        const image = cartridgeImage(file);
         if (image.length !== source.size || crc32(image) !== source.crc) continue;
         const entry = { bytes: image, savedAt: Date.now() };
         remember(key, entry);
         return entry;
       }
       return null;
+    },
+    async raw(key) {
+      await ready;
+      const held = images.get(key);
+      if (held) return { name: "", bytes: held.bytes };
+      const source = sources[key];
+      const bytes = source && (await api.readRom(source.path));
+      if (!bytes) return null;
+      return {
+        name: source.path,
+        bytes: bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes),
+        want: { crc: source.crc, size: source.size },
+      };
     },
     async set(key, bytes, savedAt) {
       if (!isRom(key)) return disk.set(key, bytes, savedAt);

@@ -23,7 +23,7 @@ import {
   titleHint,
 } from "../controls.ts";
 import type { PadLike } from "../controls.ts";
-import { PanelTriggers } from "../pad.ts";
+import { otherShoulder, PanelTriggers } from "../pad.ts";
 import { NAV_BACK, NAV_CHOOSE, NAV_CLEAR } from "../controls.ts";
 
 /**
@@ -113,6 +113,35 @@ test("L2 or R2 alone steps one panel when let go; the two together, however far 
   // After the chord is over, a lone press steps again.
   assert.deepEqual(frames(both, [], ["panelPrev"], []).flat(), [-1]);
   assert.deepEqual(new PanelTriggers().update(new Set(["panelNext"]), false), [], "nothing while the pad is swallowed");
+});
+
+test("a press of Panel left says whether it was alone, whichever button came first and wherever it is", () => {
+  /** Each frame is the buttons held; every step made comes back with whether it was alone. */
+  const play = (map: ReturnType<typeof newPadMap>, ...held: string[][]) => {
+    const triggers = new PanelTriggers();
+    return held.flatMap((codes) => {
+      const raw = new Set(codes);
+      const acts = new Set(["panelPrev", "panelNext"].filter((a) => map.codes(a).some((c) => raw.has(c))));
+      return triggers.update(acts, true, otherShoulder(raw, map)).map((delta) => [delta, triggers.alone]);
+    });
+  };
+  // The right trigger is a console button here, not Panel right.
+  const game = newPadMap({ Z: ["7"], panelNext: [""] });
+  assert.deepEqual(play(game, ["6"], []), [[-1, true]]);
+  assert.deepEqual(play(game, ["6"], ["6"], ["6"], ["6"], []), [[-1, true]], "held: one step");
+  assert.deepEqual(play(game, ["6"], ["6", "7"], ["6"], []), [[-1, false]]);
+  assert.deepEqual(play(game, ["7"], ["6", "7"], ["6"], []), [[-1, false]]);
+  assert.deepEqual(play(game, ["6", "7"], ["7"], []), [[-1, false]]);
+  assert.deepEqual(play(game, ["6", "7"], [], ["6"], []), [
+    [-1, false],
+    [-1, true],
+  ]);
+  assert.deepEqual(play(game, ["7"], []), [], "the nudge alone");
+  const moved = newPadMap({ Z: ["7"], panelPrev: ["3"], panelNext: [""] });
+  assert.deepEqual(play(moved, ["3"], []), [[-1, true]]);
+  assert.deepEqual(play(moved, ["6"], []), []);
+  const none = newPadMap({ Z: ["7"], panelPrev: [""], panelNext: [""] });
+  assert.deepEqual(play(none, ["6"], []), []);
 });
 
 test("the title hint at the defaults", () => {
@@ -259,11 +288,11 @@ test("labels for keys and controller buttons", () => {
     ["1", "B"],
     [2, "X"],
     [3, "Y"],
-    [4, "Left shoulder"],
-    [5, "Right shoulder"],
-    [6, "Left trigger"],
+    [4, "L1"],
+    [5, "R1"],
+    [6, "L2"],
     [9, "Start"],
-    [10, "Left stick press"],
+    [10, "L3"],
     [13, "D-pad down"],
     [16, "Guide"],
     [20, "Button 20"],

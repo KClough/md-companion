@@ -117,6 +117,8 @@ const DECAY = 1;
 const SUSTAIN = 2;
 const RELEASE = 3;
 const ENV_MAX = 1023;
+/** The mask of an envelope that stands still: it shares a bit with every value of the envelope counter (1 to 4095). */
+const EG_NEVER = 4095;
 /** The attenuation at which an SSG-EG cycle ends: half the envelope's range (about 48 dB). */
 const SSG_END = 0x200;
 /** Register slot order within a channel is operators 1, 3, 2, 4. */
@@ -215,6 +217,18 @@ export class Ym2612 {
 
   private readonly ssg = new Uint8Array(24);
 
+  // Derived from the registers and envelopes, so not part of a saved state.
+  /** A register or a key has changed: everything below is worked out again before the next sample. */
+  private stale = true;
+  /** Per operator: the attenuation of its envelope as heard, plus its total level. */
+  private readonly att = new Int32Array(24);
+  /** Per operator: its envelope can move only when the envelope counter has none of these bits. */
+  private readonly egMask = new Int32Array(24);
+  /** The bits common to all of `egMask`: with any of them in the counter, no envelope moves. */
+  private egMaskAll = 0;
+  /** One bit per channel that has an operator which is not fully attenuated. */
+  private sounding = 0;
+
   private addr = 0;
   private part = 0;
   private fnumLatch = 0;
@@ -277,6 +291,7 @@ export class Ym2612 {
     this.timerCtl = 0;
     this.status = 0;
     this.busyUntil = 0;
+    this.stale = true;
     this.outL = 0;
     this.outR = 0;
   }
@@ -326,6 +341,7 @@ export class Ym2612 {
       if (part === 0) this.writeGlobal(reg, v);
       return;
     }
+    this.stale = true;
     const c = reg & 3;
     if (c === 3) return;
     const ch = c + part * 3;
@@ -436,6 +452,7 @@ export class Ym2612 {
         if (mode === 2) this.stats.csmWrites++;
         if (mode !== this.ch3Mode) {
           this.ch3Mode = mode;
+          this.stale = true;
           this.updateChannel(2);
         }
         return;
@@ -466,6 +483,7 @@ export class Ym2612 {
   private key(op: number, on: number): void {
     if (on === this.keyed[op]) return;
     this.keyed[op] = on;
+    this.stale = true;
     if (on) {
       this.stats.operatorKeyOns++;
       this.phase[op] = 0;
@@ -563,49 +581,103 @@ export class Ym2612 {
     return r > 63 ? 63 : r;
   }
 
+  /** The effective rate of an operator's current envelope phase. */
+  private envelopeRate(op: number): number {
+    const st = this.state[op];
+    return this.rate(st === ATTACK ? this.ar[op] : st === DECAY ? this.dr[op] : st === SUSTAIN ? this.sr[op] : this.rr[op], op);
+  }
+
+  private silent(op: number): boolean {
+    return this.env[op] === ENV_MAX && this.ssgInv[op] === 0;
+  }
+
+  /** Recomputes an operator's `att` and `egMask`. */
+  private refreshOp(op: number): void {
+    this.att[op] = this.envelope(op) + this.tl[op];
+    const st = this.state[op];
+    const level = this.env[op];
+    const ssgOn = (this.ssg[op] & 8) !== 0;
+    let mask: number;
+    if (level >= ENV_MAX && (st === RELEASE || (st === SUSTAIN && !ssgOn))) {
+      mask = EG_NEVER;
+    } else if (ssgOn || (st === ATTACK && level === 0)) {
+      mask = 0; // these can change state on any envelope clock
+    } else {
+      const rate = this.envelopeRate(op);
+      mask = rate < 2 ? EG_NEVER : (1 << EG_SHIFT[rate]) - 1; // rates 0 and 1 have no steps
+    }
+    this.egMask[op] = mask;
+  }
+
+  /** Recomputes everything derived from the registers and envelopes. */
+  private refresh(): void {
+    this.stale = false;
+    this.sounding = 0;
+    let maskAll = EG_NEVER;
+    for (let op = 0; op < 24; op++) {
+      this.refreshOp(op);
+      maskAll &= this.egMask[op];
+      if (!this.silent(op)) this.sounding |= 1 << (op >> 2);
+    }
+    this.egMaskAll = maskAll;
+  }
+
   private envelopeClock(): void {
     // The counter runs 1 to 4095.
     this.egCounter = this.egCounter >= 4095 ? 1 : this.egCounter + 1;
     const counter = this.egCounter;
-    const env = this.env;
-    const state = this.state;
+    if ((counter & this.egMaskAll) !== 0) return;
+    const egMask = this.egMask;
+    let maskAll = EG_NEVER;
     for (let op = 0; op < 24; op++) {
-      const st = state[op];
-      let level = env[op];
-      if (st === RELEASE && level >= ENV_MAX) continue;
-      const rate = this.rate(st === ATTACK ? this.ar[op] : st === DECAY ? this.dr[op] : st === SUSTAIN ? this.sr[op] : this.rr[op], op);
-      if (st === ATTACK && level === 0) {
-        state[op] = this.sl[op] === 0 ? SUSTAIN : DECAY;
-        continue;
+      if ((counter & egMask[op]) === 0) {
+        const wasSilent = this.silent(op);
+        this.envelopeStep(op, counter);
+        this.refreshOp(op);
+        if (this.silent(op) !== wasSilent) this.stale = true;
       }
-      const ssgOn = (this.ssg[op] & 8) !== 0;
-      if (ssgOn && st !== ATTACK && level >= SSG_END) {
-        if (st === RELEASE) env[op] = ENV_MAX;
-        else this.ssgCycleEnd(op);
-        continue;
-      }
-      const shift = EG_SHIFT[rate];
-      if ((counter & ((1 << shift) - 1)) !== 0) continue;
-      const step = EG_STEP[rate * 8 + ((counter >> shift) & 7)];
-      if (step === 0) continue;
-      if (st === ATTACK) {
-        if (rate < 62) {
-          level += (~level * step) >> 4;
-          if (level < 0) level = 0;
-        } else {
-          level = 0;
-        }
-      } else if (ssgOn) {
-        level += step << 2;
-        if (level >= SSG_END) level = SSG_END;
-        if (st === DECAY && level >= this.sl[op]) state[op] = SUSTAIN;
-      } else {
-        level += step;
-        if (level >= ENV_MAX) level = ENV_MAX;
-        if (st === DECAY && level >= this.sl[op]) state[op] = SUSTAIN;
-      }
-      env[op] = level;
+      maskAll &= egMask[op];
     }
+    this.egMaskAll = maskAll;
+    if (this.stale) this.refresh();
+  }
+
+  private envelopeStep(op: number, counter: number): void {
+    const st = this.state[op];
+    let level = this.env[op];
+    if (st === RELEASE && level >= ENV_MAX) return;
+    if (st === ATTACK && level === 0) {
+      this.state[op] = this.sl[op] === 0 ? SUSTAIN : DECAY;
+      return;
+    }
+    const ssgOn = (this.ssg[op] & 8) !== 0;
+    if (ssgOn && st !== ATTACK && level >= SSG_END) {
+      if (st === RELEASE) this.env[op] = ENV_MAX;
+      else this.ssgCycleEnd(op);
+      return;
+    }
+    const rate = this.envelopeRate(op);
+    const shift = EG_SHIFT[rate];
+    if ((counter & ((1 << shift) - 1)) !== 0) return;
+    const step = EG_STEP[rate * 8 + ((counter >> shift) & 7)];
+    if (step === 0) return;
+    if (st === ATTACK) {
+      if (rate < 62) {
+        level += (~level * step) >> 4;
+        if (level < 0) level = 0;
+      } else {
+        level = 0;
+      }
+    } else if (ssgOn) {
+      level += step << 2;
+      if (level >= SSG_END) level = SSG_END;
+      if (st === DECAY && level >= this.sl[op]) this.state[op] = SUSTAIN;
+    } else {
+      level += step;
+      if (level >= ENV_MAX) level = ENV_MAX;
+      if (st === DECAY && level >= this.sl[op]) this.state[op] = SUSTAIN;
+    }
+    this.env[op] = level;
   }
 
   /**
@@ -621,8 +693,7 @@ export class Ym2612 {
   private operate(op: number, modulation: number, am: number): number {
     const p = this.phase[op];
     this.phase[op] = (p + this.inc[op]) & 0xfffff;
-    const e = this.env[op];
-    let att = (this.ssgInv[op] !== 0 ? (SSG_END - e) & 0x3ff : e) + this.tl[op];
+    let att = this.att[op];
     if (this.am[op] !== 0) att += am;
     if (att >= 832) return 0;
     const ph = (p >> 10) + modulation;
@@ -632,9 +703,7 @@ export class Ym2612 {
 
   private channel(ch: number): number {
     const o = ch << 2;
-    const env = this.env;
-    const inv = this.ssgInv;
-    if ((env[o] & env[o + 1] & env[o + 2] & env[o + 3]) === ENV_MAX && (inv[o] | inv[o + 1] | inv[o + 2] | inv[o + 3]) === 0) {
+    if (((this.sounding >> ch) & 1) === 0) {
       // All four operators fully attenuated: nothing to compute. (Their phases stand still
       // meanwhile, which cannot be heard: a key-on restarts the phase anyway.)
       this.fb0[ch] = 0;
@@ -707,6 +776,7 @@ export class Ym2612 {
       this.lfoAm = (c < 64 ? c ^ 63 : c & 63) << 1;
       if ((c & 3) === 0) for (let ch = 0; ch < 6; ch++) if (this.fms[ch] !== 0) this.updateChannel(ch);
     }
+    if (this.stale) this.refresh();
     if (++this.egDivider >= 3) {
       this.egDivider = 0;
       this.envelopeClock();
@@ -840,6 +910,7 @@ export class Ym2612 {
     }
     for (const [name, a] of Object.entries(this.chArrays())) a.set(s.ch[name]);
     this.ssg.set(s.ssg);
+    this.stale = true;
     [
       this.addr,
       this.part,

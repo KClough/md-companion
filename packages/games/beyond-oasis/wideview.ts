@@ -185,7 +185,7 @@ export const SIDE_MAX = 344;
  * Ali's six, then an enemy's three while one shows, then the weapon in hand's picture while that
  * shows. Each is recognised by the ROM's own table, and written to `out` at its own sprite number
  * (four numbers a sprite, as MapSource.spriteEntry) moved `dx` pixels towards the edge of its half
- * of the picture and `dy` up. Returns the first one's sprite number and how many; a count of 0
+ * of the picture and `dy` up; those at the right edge stop `inset` pixels short of it. Returns the first one's sprite number and how many; a count of 0
  * when the bars are not there (another screen, or the bars hidden), so nothing is moved.
  */
 export function barPieces(
@@ -196,6 +196,7 @@ export function barPieces(
   dy: number,
   out: Int16Array,
   bars = BAR_TABLE,
+  inset = 0,
 ): { first: number; count: number } {
   const piece = (i: number) => {
     const at = (table + i * 8) & 0xffff;
@@ -219,11 +220,13 @@ export function barPieces(
     while (ali < 6 && same(piece(first + ali), ali, side)) ali++;
     if (ali < 6) continue;
     // Ali's bars go to the edge of the half they are in; an enemy's to the other.
-    const shift = side * 2 < SIDE_MAX ? -dx : dx;
+    const onLeft = side * 2 < SIDE_MAX;
+    const shift = onLeft ? -dx : dx - inset;
+    const across = onLeft ? dx - inset : -dx;
     for (let i = 0; i < 6; i++) put(first + i, piece(first + i), shift);
     let count = 6;
     if (first + 9 <= 80 && [6, 7, 8].every((i) => same(piece(first + i), i, BAR_MIRROR - side))) {
-      for (let i = 6; i < 9; i++) put(first + i, piece(first + i), -shift);
+      for (let i = 6; i < 9; i++) put(first + i, piece(first + i), across);
       count = 9;
     }
     if (first + count < 80) {
@@ -370,6 +373,8 @@ export class BeyondOasisWideView implements WideViewRules, MapSource {
         Math.max(0, this.viewHeight - this.build.lines) >> 1,
         this.spriteEntry,
         BAR_TABLE + this.build.sprites - BUILD_AT,
+        // On one screen the panels' squares stand at the right edge: the bars there stay beside them.
+        r?.rightTabInset ?? 0,
       );
       this.barFirst = bars.first;
       this.barCount = bars.count;

@@ -1,0 +1,29 @@
+[package]
+name = "mdcompanion"
+version = "0.71.0"
+edition = "2021"
+description = "MD Companion: the console, the games' own code, saves and settings behind one program"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+games = { path = "../games/all" }
+mdarchive = { path = "../archive" }
+mdengine = { path = "../engine" }
+mdhost = { path = "../host" }
+mdmenus = { path = "../menus" }
+mdpages = { path = "../pages" }
+mdprogram = { path = "../program" }
+mdstate = { path = "../state" }
+mdui = { path = "../ui" }
+shared = { path = "../games/shared" }
+widescreen = { path = "../widescreen" }
+
+[dev-dependencies]
+png = "0.18"
+# Only a test writes the databases of an older version.
+rusqlite = { version = "0.44", features = ["bundled"] }
+serde_json = "1"

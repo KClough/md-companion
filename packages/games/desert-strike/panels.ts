@@ -10,7 +10,7 @@
 // $FF1040 at $49CE, load counted at $FF10B2 at $DCA2, the campaign stored at $FF109A at $3AB2).
 
 import type { GameStyleView } from "../shared/gamestyle.ts";
-import { artKey, buildLevelArt } from "./artlevel.ts";
+import { artKey, levelArtSteps } from "./artlevel.ts";
 import { fixedBases, LevelCache, levelColours, signedWord } from "./level.ts";
 import type { StrikeFacts } from "./level.ts";
 import { entryOf, missionOf, readMapList, readStructures, readThings, revealedMissions } from "./objects.ts";
@@ -156,8 +156,28 @@ export interface StrikeViews {
   gameStyle?: GameStyleView | null;
   /** How many sets of pause-screen pictures have been kept (companion/pausepanels.ts); absent before the first. */
   pauseShots?: number;
+  extras?: MapExtras;
   /** The Mission page's central frame as the hidden console last drew it: a packed picture (pauseshots.ts packPicture) in base64. */
   missionShot?: string;
+}
+
+/**
+ * More for the map, from a game whose tables have been read further (Jungle Strike, its tactics.ts).
+ * Places are in tenths of a square, as the marks.
+ */
+export interface MapExtras {
+  /** Figures for a line under the supplies: a label, a value, and 1 or 2 in the caution or warning colour. */
+  figures: [string, string, 0 | 1 | 2][];
+  /** Danger zones: left, top and side. */
+  zones: [number, number, number][];
+  /** What makes them. */
+  zoneAt: [number, number][];
+  /** What must not be shot. */
+  keep: [number, number][];
+  /** By mission: what it counts, marked while that mission is shown alone. */
+  needs: Record<string, [number, number][]>;
+  /** The nearest fuel, while it is time to go there. */
+  way: [number, number] | null;
 }
 
 export interface StrikeOptions {
@@ -168,6 +188,11 @@ export interface StrikeOptions {
   art?: (key: string, bytes: Uint8Array, ms: number) => void;
   /** The clock in milliseconds (a picture is made again at most every ART_EVERY_MS). */
   now?: () => number;
+  /**
+   * The most milliseconds one look may spend on that picture. It is then built over several looks while the last one
+   * stays on show. Absent: built in one look.
+   */
+  artMs?: number;
 }
 
 /** Marks hidden until the player shows them with the key: the buildings, which are most of the marks. */
@@ -369,13 +394,26 @@ const INITIALISMS = /^(AAA|VDA|ZSU|ATV|M48|U\.N\.|HQ|MLRS|(MIA|POW|DL)'?S?)$/;
  * The list's capitals in plain case, which is narrower on a small screen: "RADAR SITES" becomes
  * "Radar sites"; initialisms (AAA, VDA) and names already in mixed case stay.
  */
-export function plainName(name: string): string {
+export const plainName = remembered((name: string): string => {
   if (/[a-z]/.test(name)) return name;
   // Letters spaced out ("H A R V") are one initialism.
   if (/^([A-Z0-9] )+[A-Z0-9]$/.test(name)) return name.replace(/ /g, "");
   // A word with a digit (F-15, C4, M1) is a name too.
   const words = name.split(" ").map((w) => (INITIALISMS.test(w) ? w.replace(/'S$/, "'s") : /\d/.test(w) ? w : w.toLowerCase()));
   return words.join(" ").replace(/^[a-z]/, (c) => c.toUpperCase());
+});
+
+/** Caches `work` by name: every look asks for the same few dozen of the cartridge's names. */
+export function remembered(work: (name: string) => string): (name: string) => string {
+  const known = new Map<string, string>();
+  return (name) => {
+    let done = known.get(name);
+    if (done === undefined) {
+      if (known.size >= 1000) known.clear();
+      known.set(name, (done = work(name)));
+    }
+    return done;
+  };
 }
 
 /** The level as squares of 8 by 8 cells: sea, land, or both (coast). */
@@ -400,6 +438,8 @@ export class LevelBook {
   private readonly options: StrikeOptions;
   private art: ArtInfo | null = null;
   private artAt = -Infinity;
+  /** The picture being built, and the milliseconds spent on it. */
+  private making: { campaign: number; steps: ReturnType<typeof levelArtSteps>; ms: number } | null = null;
   private readonly pages = new Map<number, ReturnType<typeof readEntryPage>>();
   constructor(rom: Uint8Array, facts: StrikeFacts, options: StrikeOptions = {}) {
     this.facts = facts;
@@ -419,15 +459,30 @@ export class LevelBook {
     const structures = readStructures(ram, this.rom, objects);
     if (!structures.length) return this.art && this.art.key.startsWith(`${campaign}:`) ? this.art : undefined;
     const key = artKey(campaign, structures);
-    if (this.art?.key === key) return this.art;
-    const now = (this.options.now ?? Date.now)();
+    if (this.art?.key === key) {
+      this.making = null;
+      return this.art;
+    }
+    const clock = this.options.now ?? Date.now;
+    const now = clock();
     const fresh = !this.art || !this.art.key.startsWith(`${campaign}:`);
-    if (!fresh && now - this.artAt < ART_EVERY_MS) return this.art ?? undefined;
-    const made = buildLevelArt(this.rom, this.facts, campaign, ram, structures, this.options.now ?? Date.now);
-    if (!made) return fresh ? undefined : (this.art ?? undefined);
+    const shown = fresh ? undefined : (this.art ?? undefined);
+    // A picture begun is finished even if another building falls meanwhile; the next picture shows that.
+    if (this.making?.campaign !== campaign) {
+      if (!fresh && now - this.artAt < ART_EVERY_MS) return shown;
+      this.making = { campaign, steps: levelArtSteps(this.rom, this.facts, campaign, ram, structures), ms: 0 };
+    }
+    const making = this.making!;
+    let step = making.steps.next();
+    while (!step.done && clock() - now < (this.options.artMs ?? Infinity)) step = making.steps.next();
+    making.ms += clock() - now;
+    if (!step.done) return shown;
+    this.making = null;
+    const made = step.value;
+    if (!made) return shown;
     this.artAt = now;
     this.art = { key: made.key, width: made.width, height: made.height, scale: made.scale };
-    give(made.key, made.bytes, made.ms);
+    give(made.key, made.bytes, making.ms);
     return this.art;
   }
 

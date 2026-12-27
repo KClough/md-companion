@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { wideRenderer } from "../../../wideview/render.ts";
-import { wideView } from "../wideview.ts";
+import { joint, wideView } from "../wideview.ts";
 import { inRoom, releases, run } from "./twin.ts";
 
 const found = releases();
@@ -93,4 +93,31 @@ for (const release of found)
       }
       assert.equal(view.scene, scene, `room ${entry}`);
     }
+  });
+
+for (const release of found)
+  test(`${release.name}: the first forest ends at its own top, not in the wall of the hollow tree further on`, () => {
+    const g = inRoom(release, 1, 0);
+    const view = wideView(g);
+    view.viewWidth = 480;
+    view.viewHeight = 270;
+    for (let f = 0; f < 90; f++) {
+      view.beforeFrame();
+      run(g, 1, f < 60 ? "" : "Right");
+    }
+    const r = wideRenderer(g)!;
+    assert.deepEqual([r.outWidth, r.outHeight, view.scene, view.map.originY[1]], [480, 270, "act", 784]);
+    // The forest's background begins at line 768 of the level, sixteen lines above the console's picture.
+    const colours = (line: number) => new Set(Array.from({ length: 480 }, (_, x) => r.pixels[line * 480 + x] & 0xffffff));
+    for (let line = 0; line < r.top - 16; line++) assert.deepEqual([...colours(line)], [0], `line ${line}`);
+    assert.ok(colours(r.top - 16).size > 4, "the forest itself is there from its first line");
+    // No other room stands two places' backgrounds on each other: their upper rows stay.
+    assert.equal(joint(g.ram), 96);
+    for (const [stage, entry] of [
+      [1, 1],
+      [1, 3],
+      [2, 0],
+      [5, 0],
+    ])
+      assert.equal(joint(inRoom(release, stage, entry).ram), 0, `room ${stage}.${entry}`);
   });

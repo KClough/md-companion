@@ -10,6 +10,10 @@ export const text: PanelStyleText = {
   buttons: [],
   extraCss: (on, surface) => `
     ${on}, ${surface} .pp-nav, ${surface} .pp-tabs { text-transform:uppercase; }
+    ${on} :is(.cv, .cv-map, .cv-words, .cv-empty, .compare-table) { color:var(--gs-text); font-family:var(--gs-font),system-ui,sans-serif; text-transform:uppercase; }
+    ${on} :is(.cv-line, .cv-words, .cv-empty, .cv-tap) { font-size:var(--gs-body); font-weight:normal; }
+    ${on} .cv-tap { color:var(--gs-text); background:var(--gs-back); border:2px solid var(--gs-metal); border-radius:0; text-transform:inherit; }
+    ${on} .cv-tap[aria-pressed=true] { color:#5dff8a; border-color:#5dff8a; }
     ${on} .cv h3 { color:var(--gs-metal); }
     ${on} .cv .meter { --fill:var(--gs-life); --empty:var(--gs-light); }
     @media (min-width: 1400px) and (min-height: 850px) {

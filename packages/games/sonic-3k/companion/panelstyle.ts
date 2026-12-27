@@ -8,7 +8,7 @@ export const text: PanelStyleText = {
   bodyMm: 5.2,
   headMm: 6.4,
   heads: [".s3status h2"],
-  small: [".s3status .key"],
+  small: [],
   muted: [],
   buttons: [],
   accept: SONIC_3K_STYLE.accept,
@@ -22,6 +22,11 @@ export const text: PanelStyleText = {
  ${on} .s3status b {font-size:var(--gs-large);line-height:1.4;font-weight:normal;color:var(--gs-text)}
  ${on} .s3status .empty b {color:var(--gs-orange,#ff867c)}
  ${on} .s3status .key {color:var(--gs-text);line-height:1.4}
+ ${on} .s3status .guard {color:var(--gs-gold,var(--gs-text))}
+ ${on} :is(.s3map,.s3moves,.s3gems) {font-family:var(--gs-font),system-ui,sans-serif;line-height:1.2;color:var(--gs-text)}
+ ${on} :is(.s3map .guardian b,.s3gems .counts b,.s3gems .lead) {font-size:var(--gs-large)}
+ ${on} .s3map .count b {font-size:calc(2 * var(--gs-large))}
+ ${on} .s3map button {font-family:inherit}
  `,
 };
 

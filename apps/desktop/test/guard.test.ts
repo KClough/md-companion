@@ -11,6 +11,7 @@ import {
   handheldPage,
   onSomeScreen,
   onSteamDeck,
+  onWayland,
   panelPlace,
   panelWindowAllowed,
   staysInApp,
@@ -71,6 +72,16 @@ test("the companion window uses the other display, or sits beside the game", () 
   const game = { x: 100, y: 80, width: 1280, height: 800 };
   assert.deepEqual(panelPlace([main, side], 1, game), { x: 1920, y: 0, width: 1280, height: 800 });
   assert.deepEqual(panelPlace([main], 1, game), { x: 1392, y: 80, width: 1100, height: 800 });
+});
+
+test("only a Wayland desktop leaves the companion window's place to the player", () => {
+  assert.equal(onWayland("linux", "wayland", ""), true);
+  assert.equal(onWayland("linux", "wayland", "auto"), true);
+  assert.equal(onWayland("linux", "x11", "wayland"), true);
+  assert.equal(onWayland("linux", "wayland", "x11"), false);
+  assert.equal(onWayland("linux", "x11", ""), false);
+  assert.equal(onWayland("linux", undefined, ""), false);
+  assert.equal(onWayland("win32", "wayland", "wayland"), false);
 });
 
 test("navigation stays on the page origin", () => {

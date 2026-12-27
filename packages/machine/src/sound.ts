@@ -72,6 +72,8 @@ const FM_GAIN = 1 / (6 * 8192);
 const PSG_GAIN = 1 / 12;
 /** Corner of the console's output low-pass, in Hz (see the top of this file). */
 export const OUTPUT_LOW_PASS_HZ = 5000;
+/** Longest waiting loop looked for in the Z80's program, in bytes from its start to its jump. */
+const LOOP_BYTES = 64;
 /** Samples kept for the caller when it does not drain (a power of two). */
 const BUFFER = 1 << 15;
 
@@ -193,9 +195,22 @@ export class SoundBoard implements Z80Bus {
   private stepClock = -1;
   private stepBase = 0;
   /** Cycles each instruction has before its body runs, found by trying it once (see baseCycles). */
-  private readonly baseCache = new Map<number, number>();
+  private readonly baseCache = new Uint8Array(5 * 256);
   private scratch: Z80 | null = null;
-  private readonly scratchBytes = new Uint8Array(4);
+  private readonly scratchRam = new Uint8Array(0x2000);
+
+  /**
+   * Where the last short backward jump went (-1: none), and the main registers and the Z80's counters at that moment
+   * (see passLoop).
+   */
+  private loopStart = -1;
+  private loopAfBc = 0;
+  private loopDeHl = 0;
+  private loopIxIy = 0;
+  private loopSp = 0;
+  private loopCycles = 0;
+  private loopInstructions = 0;
+  private loopR = 0;
 
   /** The chips have been advanced to this time. */
   private now = 0;
@@ -234,7 +249,7 @@ export class SoundBoard implements Z80Bus {
     this.period = (options.masterClock ?? MASTER_CLOCK) / this.sampleRate;
     this.setLowPass(options.lowPassHz ?? OUTPUT_LOW_PASS_HZ);
     this.busStealing = options.busStealing ?? true;
-    this.z80 = new Z80(this);
+    this.z80 = new Z80(this, zram);
     this.powerOn(startMclk, false, false);
   }
 
@@ -266,6 +281,7 @@ export class SoundBoard implements Z80Bus {
     this.dmaWait = false;
     this.stolenMclk = 0;
     this.stepClock = -1;
+    this.loopStart = -1;
     this.accL = this.accR = 0;
     this.dcInL = this.dcInR = this.dcOutL = this.dcOutR = 0;
     this.lpL = this.lpR = 0;
@@ -341,6 +357,7 @@ export class SoundBoard implements Z80Bus {
       if (!this.busRequested) this.alignClock(mclk);
     }
     this.resetReleased = released;
+    this.loopStart = -1;
   }
 
   /** The 68000's bus-request register: the Z80 stands still while the bus is requested. */
@@ -350,6 +367,7 @@ export class SoundBoard implements Z80Bus {
     // Let go of: the Z80 carries on from the 68000's time.
     if (!requested && this.busRequested && this.resetReleased) this.alignClock(mclk);
     this.busRequested = requested;
+    this.loopStart = -1; // the 68000 may change the RAM now
   }
 
   /** A 68000 read of $A04000-$A0FFFF (the caller keeps RAM for itself): `addr` is the Z80 address. */
@@ -436,21 +454,24 @@ export class SoundBoard implements Z80Bus {
    * spare Z80 set up so that nothing repeats, and remembered.
    */
   private baseCycles(pc: number): number {
-    const b = this.scratchBytes;
-    for (let i = 0; i < 4; i++) b[i] = this.zram[(pc + i) & 0x1fff];
-    const key = ((b[0] << 24) | (b[1] << 16) | (b[3] << 8) | 1) >>> 0;
-    let base = this.baseCache.get(key);
-    if (base === undefined) {
-      if (!this.scratch) {
-        const bytes = b;
-        this.scratch = new Z80({ read: (a) => (a < 4 ? bytes[a] : 0), write: () => {}, portIn: () => 0xff, portOut: () => {} });
-      }
-      const z = this.scratch;
+    const ram = this.zram;
+    // The byte that decides the time: the first, the one after a prefix, or the last of DD CB d op.
+    let key = ram[pc & 0x1fff];
+    if (key === 0xcb) key = 0x100 | ram[(pc + 1) & 0x1fff];
+    else if (key === 0xed) key = 0x200 | ram[(pc + 1) & 0x1fff];
+    else if (key === 0xdd || key === 0xfd) {
+      key = 0x300 | ram[(pc + 1) & 0x1fff];
+      if (key === 0x3cb) key = 0x400 | ram[(pc + 3) & 0x1fff];
+    }
+    let base = this.baseCache[key];
+    if (base === 0) {
+      for (let i = 0; i < 4; i++) this.scratchRam[i] = ram[(pc + i) & 0x1fff];
+      const z = (this.scratch ??= new Z80({ read: () => 0, write: () => {}, portIn: () => 0xff, portOut: () => {} }, this.scratchRam));
       z.reset();
       z.b = 0;
       z.c = 1; // a block instruction then ends after one step
       base = z.step();
-      this.baseCache.set(key, base);
+      this.baseCache[key] = base;
     }
     return base;
   }
@@ -536,11 +557,70 @@ export class SoundBoard implements Z80Bus {
         // instruction, and the slice ends after taking one if that used up the time.
         this.stepInstruction();
         if (z.halted && !wasHalted) stats.halts++;
+        const back = this.stepPc - z.pc;
+        if (back >= 0 && back < LOOP_BYTES && !z.irqLine && z.pc < 0x4000) this.passLoop(t);
       }
     } else if (this.zClock < t && !this.dmaWait) {
       this.zClock = t;
     }
     this.chipsTo(t);
+  }
+
+  /**
+   * After a short backward jump: if the Z80 is only waiting, skips ahead to `t`, with every register and counter as
+   * if each round had been executed. Two kinds of loop:
+   * - DJNZ to itself, a countdown;
+   * - a loop that is back at the same registers with nothing written and nothing but RAM read. The next rounds are
+   *   then the same until an interrupt (the line is low here, and moves only between calls) or until the 68000
+   *   changes the RAM (which takes a bus request).
+   */
+  private passLoop(t: number): void {
+    const z = this.z80;
+    const pc = z.pc;
+    if (pc === this.stepPc) {
+      const op = this.zram[pc & 0x1fff];
+      if (op === 0x10) {
+        const n = Math.min(z.b - 1, Math.floor((t - this.zClock) / (13 * MCLK_PER_Z80_CYCLE)));
+        if (n > 0) {
+          z.b -= n;
+          this.passRounds(n, 13, 1, 1);
+        }
+        return;
+      }
+      if (op === 0xed) return; // a block instruction repeating
+    }
+    const afBc = (z.a << 24) | (z.f << 16) | (z.b << 8) | z.c;
+    const deHl = (z.d << 24) | (z.e << 16) | (z.h << 8) | z.l;
+    const ixIy = (z.ix << 16) | z.iy;
+    if (
+      z.plain &&
+      pc === this.loopStart &&
+      afBc === this.loopAfBc &&
+      deHl === this.loopDeHl &&
+      ixIy === this.loopIxIy &&
+      z.sp === this.loopSp
+    ) {
+      const cycles = z.cycles - this.loopCycles;
+      const n = Math.floor((t - this.zClock) / (cycles * MCLK_PER_Z80_CYCLE));
+      if (n > 0) this.passRounds(n, cycles, z.instructions - this.loopInstructions, z.r - this.loopR);
+    }
+    z.plain = true;
+    this.loopStart = pc;
+    this.loopAfBc = afBc;
+    this.loopDeHl = deHl;
+    this.loopIxIy = ixIy;
+    this.loopSp = z.sp;
+    this.loopCycles = z.cycles;
+    this.loopInstructions = z.instructions;
+    this.loopR = z.r;
+  }
+
+  private passRounds(n: number, cycles: number, instructions: number, refreshes: number): void {
+    const z = this.z80;
+    z.cycles += n * cycles;
+    z.instructions += n * instructions;
+    z.r += n * refreshes;
+    this.zClock += n * cycles * MCLK_PER_Z80_CYCLE;
   }
 
   /** One Z80 instruction (or the taking of an interrupt), and the time it took. */
@@ -591,9 +671,8 @@ export class SoundBoard implements Z80Bus {
         changed = true;
       }
       if (now >= nextPsg) {
-        psg.tick();
+        if (psg.tick()) changed = true;
         nextPsg += PSG_MCLK_PER_TICK;
-        changed = true;
       }
       if (changed) {
         const p = psg.out * tone;
@@ -695,6 +774,7 @@ export class SoundBoard implements Z80Bus {
     this.dmaWait = s.dmaWait ?? false;
     this.stolenMclk = 0;
     this.stepClock = -1;
+    this.loopStart = -1;
     this.lpL = s.timing[12] ?? 0;
     this.lpR = s.timing[13] ?? 0;
     this.bufRead = this.bufCount = 0;

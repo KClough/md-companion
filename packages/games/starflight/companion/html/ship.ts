@@ -6,6 +6,7 @@ import { SYSTEM_NAMES } from "../../core/ram/combat.ts";
 import { esc, nameOf, newUi, planRule, stat, unv, unvMark } from "../html.ts";
 import type { Ui } from "../html.ts";
 import type { SessionView } from "../../session.ts";
+import { goalLine, strands } from "../screen/facts.ts";
 
 type V = SessionView;
 
@@ -60,6 +61,7 @@ export function holdHtml(v: V): string {
 export function combatHtml(v: V): string {
   const c = v.state?.combat;
   if (!c) return "";
+  const a = c.aim;
   const low = (bad: boolean, text: string) => (bad ? '<span class="low">' + text + "</span>" : text);
   const enemies = c.enemies.map(
     (e) =>
@@ -72,7 +74,27 @@ export function combatHtml(v: V): string {
       "</td></tr>",
   );
   return (
-    '<h3 class="holdhead">Combat</h3><div class="stats main">' +
+    '<h3 class="holdhead">Combat</h3>' +
+    (a
+      ? '<div class="notes">' +
+        esc(
+          `${a.gun}${a.more ? `: ${a.more} ${a.unit}` : ""}. ${[
+            a.warn
+              ? `${a.warn}. The same fuel flies the ship home`
+              : strands(v, a.takes)
+                ? "Winning takes the fuel you need to fly home"
+                : "",
+            a.says,
+            a.better,
+            [a.damage, a.fuel].filter(Boolean).join(", "),
+          ]
+            .filter(Boolean)
+            .map((t) => `${t}.`)
+            .join(" ")}`,
+        ) +
+        "</div>"
+      : "") +
+    '<div class="stats main">' +
     stat("Shields", c.shieldsRaised ? low(c.shields === 0, String(c.shields)) : "lowered") +
     stat("Armor", low(c.armor === 0, String(c.armor))) +
     stat("Damage", low(c.damage > 0, String(c.damage))) +
@@ -88,6 +110,57 @@ export function combatHtml(v: V): string {
       ? '<table class="hold"><tr><th>Ship</th><th>Weapon</th><th>Hit points</th></tr>' + enemies.join("") + "</table>"
       : '<div class="empty">None left.</div>')
   );
+}
+
+/** What the player stands at in the starport, against what is there now (choice.ts). */
+export function choiceHtml(v: V): string {
+  const c = v.state?.choice,
+    o = c?.options[c.pick];
+  if (!o) return "";
+  const mark = { "1": ' class="better"', "-1": ' class="low"', "0": "" } as const;
+  return (
+    '<h3 class="holdhead">' +
+    esc(o.title) +
+    " <small>" +
+    esc([o.price, o.purse].filter(Boolean).join(", ")) +
+    '</small></h3><div class="notes">' +
+    esc([o.say, o.more].filter(Boolean).join(". ").replace(/\.$/, "") + ".") +
+    "</div>" +
+    (o.rows.length
+      ? '<table class="hold choice"><tr><th>' +
+        esc(o.about ?? "") +
+        "</th><th>" +
+        esc(o.heads[0]) +
+        "</th><th>" +
+        esc(o.heads[1]) +
+        "</th></tr>"
+      : "") +
+    o.rows
+      .map(
+        (r) =>
+          "<tr><td>" +
+          esc(r.name) +
+          "</td><td>" +
+          esc(r.now) +
+          "</td><td><span" +
+          mark[r.better] +
+          ">" +
+          esc(r.after) +
+          (r.better ? (r.better > 0 ? " ▲" : " ▼") : "") +
+          "</span></td></tr>",
+      )
+      .join("") +
+    (o.rows.length ? "</table>" : "") +
+    (o.goal ? goalButton(o.goal === v.campaign?.plan?.buy ? "" : o.goal) : "")
+  );
+}
+
+const goalButton = (buy: string) => `<button type="button" data-buy="${esc(buy)}">${buy ? "Set goal" : "Drop goal"}</button>`;
+/** What the part saved for still takes; its own button drops it, unless the shop's stands above. */
+function goalHtml(v: V): string {
+  const line = goalLine(v, null),
+    c = v.state?.choice;
+  return line ? `<div class="notes">${esc(line)}${c?.options[c.pick]?.goal === v.goal!.id ? "" : ` ${goalButton("")}`}</div>` : "";
 }
 
 export function shipHtml(v: V, ui: Ui = newUi()): string {
@@ -112,13 +185,15 @@ export function shipHtml(v: V, ui: Ui = newUi()): string {
     ["Engines", "class " + s.engineClass + unvMark(v, ["engineClass"])],
     ["Shields", (s.shieldClass ? "class " + s.shieldClass : "none") + unvMark(v, ["shieldClass"])],
     ["Armor", (s.armorClass ? "class " + s.armorClass : "none") + unvMark(v, ["armorClass"])],
-    ["Weapon", (s.weaponId ? "type " + s.weaponId : "none") + unvMark(v, ["weaponId"])],
+    ["Weapons", (s.weapons?.join(", ") || (s.weaponId ? "fitted" : "none")) + unvMark(v, ["weaponId"])],
     ["Cargo pods", s.cargoPods + unvMark(v, ["cargoPods"])],
     ["Mass", s.massTons + " <small>tons</small>" + unvMark(v, ["massTons"])],
     ["Acceleration", s.acceleration + unvMark(v, ["acceleration"])],
   ];
   const html =
     combatHtml(v) +
+    choiceHtml(v) +
+    goalHtml(v) +
     '<div class="shiphead"><span class="name">' +
     esc(nameOf(ui, s.name) || "(unnamed)") +
     unvMark(v, ["shipName"]) +

@@ -9,6 +9,7 @@ import { handleDevRequest } from "../../../standalone/cli/serve.ts";
 import { ROOT, localPath } from "../../shared/localdata.ts";
 import type { Journey } from "../journey.ts";
 import { errands } from "../journey.ts";
+import { QUESTS } from "../quests.ts";
 const browser = process.argv[2];
 if (!browser) throw Error("Supply a Chromium browser path");
 const views: Journey = {
@@ -20,6 +21,20 @@ const views: Journey = {
   cells: [117, 113, 120, 108],
   goal: "Take the tome back to Thalmus.",
   rings: 0,
+  steps: QUESTS.map(() => 0),
+  quest: 0,
+  way: false,
+  pattern: [],
+  land: false,
+  names: false,
+  casters: [],
+  caster: 0,
+  spells: [],
+  fight: null,
+  shop: null,
+  goods: [],
+  town: "",
+  pace: null,
   done: errands.map(() => false),
   members: Array.from({ length: 6 }, (_, i) => ({ slot: i + 1, xp: 1234 + i, health: 20, power: 765, maxHealth: 100, maxPower: 1000 })),
 };
@@ -54,7 +69,7 @@ try {
   const result = stdout.match(/<pre>(.+)<\/pre>/)?.[1];
   assert.ok(result, "No layout measurements");
   const rows = JSON.parse(result);
-  assert.equal(rows.length, 6);
+  assert.equal(rows.length, 9);
   for (const row of rows) {
     console.log(JSON.stringify(row));
     assert.equal(row.overflow[0], 0);

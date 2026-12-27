@@ -25,7 +25,8 @@ export const LINE_AT = 0x129012;
 const FONT_TILE = 0x7c0;
 const LAST_CODE = 0x3a;
 const LINE = 2;
-const SKIP = new Set([0x03, 0x1c, 0x1e, 0x20]);
+/** Signs of its own, and its digits: the 5 looks like a long s and the 1 stands apart, so figures come from the plain letters. */
+const SKIP = new Set([0x03, 0x1c, 0x1e, 0x20, ...Array.from({ length: 10 }, (_, n) => 0x10 + n)]);
 
 export const ALADDIN_STYLE: GameStyleFacts = {
   fontTile: FONT_TILE,

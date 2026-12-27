@@ -80,7 +80,7 @@ test("the Map panel on Shure's ground floor draws the rooms seen, and walking ad
   const first = views(m.ram, m.frame);
   assert.equal(first.area.on, true);
   assert.equal(first.area.map, 0x17);
-  assert.equal(first.areaTitle, "Map 23");
+  assert.equal(first.areaTitle, "Shure 1F");
   assert.deepEqual([first.area.party?.x, first.area.party?.y], [24, 18]);
   const before = seen();
   assert.ok(before >= 40, `${before} blocks seen`);

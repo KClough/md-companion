@@ -164,19 +164,22 @@ test("Two flags and the mountain entrance with the default pad", { skip: !found 
     }
     assert.deepEqual(m.ram, p.ram);
     obs.take(m.frame, m.ram, []);
-    const { player, map } = obs.views();
+    const { player, at, art, marks } = obs.views();
     assert.ok(player);
     assert.equal(player.lives, 3);
     const [width, height, flagX, flagY] = levels[level];
     if (["slope", "bridge", "cave", "wall", "cleared", "surface", "berzerker", "passage"].includes(name)) {
-      assert.equal(map.on, true, name);
-      assert.deepEqual([map.levelWidth, map.levelHeight], [width, height]);
-      assert.ok(map.at && map.screen && map.at.x >= map.screen.x && map.at.x <= map.screen.x + 320);
-      assert.ok(new Set(map.colours).size > 3);
+      assert.ok(at && art, name);
+      assert.deepEqual(at.size, [width, height]);
+      assert.ok(at.kid.x >= at.screen.x && at.kid.x <= at.screen.x + 320);
+      assert.deepEqual(
+        marks.filter((k) => k.kind === "flag").map((k) => [k.x, k.y]),
+        [[flagX, flagY]],
+      );
       assert.equal(contradictions(m), 0);
       // Inspect the optional overlay between inputs. Never play a frame with it on.
       view.aidOn = true;
-      assert.deepEqual(view.pointer(), [{ x: flagX - map.screen.x + rr.left, y: flagY - map.screen.y + rr.top, kind: "exit" }]);
+      assert.deepEqual(view.pointer(), [{ x: flagX - at.screen.x + rr.left, y: flagY - at.screen.y + rr.top, kind: "exit" }]);
       const mark = aidPlacement(rr.outWidth, rr.outHeight, view.pointer())[0];
       assert.equal(mark.inside, false);
       if (name === "slope") assert.equal(mark.x, 415);
@@ -190,7 +193,7 @@ test("Two flags and the mountain entrance with the default pad", { skip: !found 
       case "slope":
         assert.equal(m.vdp.reg[2], 0);
         assert.equal(m.vdp.reg[13], 5);
-        assert.equal(view.tile(0, -1, 0), view.tile(1, 0, 0));
+        assert.equal(view.farDiffered, 0, "the far picture beside the console's is the game's own");
         assert.equal(player.time, "2:53");
         assert.match(player.goal, /slopes/);
         break;
@@ -206,23 +209,23 @@ test("Two flags and the mountain entrance with the default pad", { skip: !found 
         break;
       case "cave":
         assert.equal(player.form, "Red Stealth");
+        assert.equal(player.most, 3);
         assert.equal(player.hp, 3);
         assert.match(player.goal, /cave/);
         break;
       case "wall":
         assert.equal(player.hp, 1);
         assert.match(player.goal, /ceiling/);
-        wall = map.colours;
+        wall = art;
         break;
       case "cleared":
-        assert.notEqual(map.colours, wall);
+        assert.notEqual(art, wall, "a new picture once the ceiling is broken");
         break;
       case "pad":
         assert.match(player.goal, /pad/);
         break;
       case "surface":
-        assert.equal(map.at?.x, 448);
-        assert.equal(map.at?.y, 143);
+        assert.deepEqual(at?.kid, { x: 448, y: 143 });
         assert.match(player.goal, /woods/);
         break;
       case "highwater":
@@ -234,7 +237,7 @@ test("Two flags and the mountain entrance with the default pad", { skip: !found 
         assert.match(player.goal, /Run/);
         break;
       case "passage":
-        assert.equal(map.at?.x, 417);
+        assert.equal(at?.kid.x, 417);
         assert.equal(player.goal, "");
         break;
     }
@@ -272,29 +275,24 @@ test("The prize block warp reaches Plethora with the default controls", { skip: 
   const watcher = watch(m, {
     push: (kind, fields, data) => obs.take(m.frame, m.ram, [{ frame: m.frame, kind, fields, data: Uint8Array.from(data ?? []) }]),
   });
-  let wide = 0,
-    sprites = 0;
+  let wide = 0;
   play(m, [[160]], () => {
     rules.beforeFrame();
     m.runFrame();
     watcher.afterFrame();
-    if (rr.mapDrawn) {
-      wide++;
-      if (visibleSprite(m)) sprites++;
-    }
+    if (rr.mapDrawn) wide++;
   });
   obs.take(m.frame, m.ram, []);
-  const { player, map } = obs.views();
-  console.log("Plethora", player, map.on, map.levelWidth, map.levelHeight, wide, sprites);
-  assert.ok(player && map.on);
+  const { player, at, art } = obs.views();
+  assert.ok(player && at && art);
   assert.equal(player.name, "Plethora");
   assert.match(player.goal, /boss.*lower left/);
   assert.equal(player.lives, 3);
-  assert.deepEqual([map.levelWidth, map.levelHeight], [640, 448]);
+  assert.deepEqual(at.size, [640, 448]);
   assert.equal(contradictions(m), 0);
   assert.ok(wide > 0);
   assert.deepEqual(rules.pointer(), []);
   rules.aidOn = true;
-  assert.deepEqual(rules.pointer(), [{ x: 48 - map.screen!.x + rr.left, y: 384 - map.screen!.y + rr.top, kind: "exit" }]);
+  assert.deepEqual(rules.pointer(), [{ x: 48 - at.screen.x + rr.left, y: 384 - at.screen.y + rr.top, kind: "exit" }]);
   rules.aidOn = false;
 });

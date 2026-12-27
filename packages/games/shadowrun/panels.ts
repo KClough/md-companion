@@ -198,7 +198,10 @@ export interface AreaMapView {
   party: { x: number; y: number }[];
   /** Ways in and terminals whose place has been seen. */
   marks: MapMark[];
-  /** The whole area's colours: `samples` a side for each cell, two characters each (areamap.ts, pictureBytes). */
+  /**
+   * The whole area's colours: `samples` a side for each cell, two characters each (areamap.ts, pictureBytes). "" when
+   * the page host has put it in the storage instead.
+   */
   picture: string;
   samples: number;
   /** Changes when the picture does. */

@@ -6,6 +6,7 @@
 // second screen read at arm's length; `minText` is the smallest text in canvas pixels (0 on the PC
 // page).
 
+import { planetNow } from "./screen/facts.ts";
 import { numberSystemObjects } from "../core/session/travel.ts";
 import type { SessionView } from "../session.ts";
 import type { SurfaceMapView } from "../surfacemap.ts";
@@ -495,7 +496,7 @@ function drawSurface(cv: HTMLCanvasElement, ctx: Ctx, v: SessionView, m: MapUnit
   const u = m.u,
     state = v.state,
     pos = state && state.surface;
-  const ref = state && (state.planet || state.lastPlanet);
+  const ref = state && planetNow(state);
   const entry = ref ? v.campaign.planets.find((p) => p.key === ref.key) || null : null;
   ctx.fillStyle = "#05070b";
   ctx.fillRect(0, 0, cv.width, cv.height);
@@ -573,7 +574,7 @@ function drawSurface(cv: HTMLCanvasElement, ctx: Ctx, v: SessionView, m: MapUnit
 export function surfaceInfo(v: SessionView): string {
   const state = v.state,
     pos = state && state.surface;
-  const ref = state && (state.planet || state.lastPlanet);
+  const ref = state && planetNow(state);
   const entry = ref ? v.campaign.planets.find((p) => p.key === ref.key) || null : null;
   const landed = state && state.location.class === "surface";
   const site = entry && entry.landings && entry.landings.length ? entry.landings[entry.landings.length - 1] : null;

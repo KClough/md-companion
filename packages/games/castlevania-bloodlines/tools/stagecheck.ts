@@ -18,8 +18,10 @@ import { drawWide } from "../../../wideview/render.ts";
 import { game } from "../module.ts";
 import { buttons, opening } from "../opening.ts";
 import { stageWalk } from "../bot/stages.ts";
-import { pagePanels, rows } from "../companion/pagepanels.ts";
-import { enemyMeter, status } from "../status.ts";
+import { rows } from "../companion/pagepanels.ts";
+import { METER } from "../gamestyle.ts";
+import { gameStyleFromEvent, type GameStyleView } from "../../shared/gamestyle.ts";
+import { enemyMeter, status, type Status } from "../status.ts";
 import { cameraRange, planeAX, playCamera, wideView } from "../wideview.ts";
 import { farPixels } from "./farpixels.ts";
 
@@ -48,10 +50,12 @@ function check(stage: number, encounter?: Encounter) {
   }
   const rules = wideView(m);
   rules.viewWidth = 480;
-  const panel = pagePanels.open!({ rom, kept: {}, keep() {} });
+  let enemy = 0;
+  let style: GameStyleView | null = null;
   const watch = game.watch!(m, {
     push(kind, fields) {
-      panel.event!({ frame: m.frame, kind, fields, data: new Uint8Array() });
+      if (kind === METER) enemy = Number(fields.enemy);
+      style = gameStyleFromEvent({ frame: m.frame, kind, fields, data: new Uint8Array() }) ?? style;
     },
   });
   function frame(mask: number) {
@@ -102,7 +106,7 @@ function check(stage: number, encounter?: Encounter) {
   for (const key of walk()) {
     frame(key);
 
-    const s = panel.observe(m.ram);
+    const s: Status & { gameStyle: GameStyleView | null } = { ...status(m.ram, enemy), gameStyle: style };
     // Compare at the exact frame, before continuing to attack. The watcher
     // and wider renderer must leave both memories as they were in the headless run.
     if (bosses.length && m.frame === bosses[0].saved.frame) {

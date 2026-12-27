@@ -5,7 +5,8 @@ import { u16, u32 } from "../shared/bytes.ts";
 import { PASSCODES, PLAYER_FLAGS, RUNNER_COUNT, STORY_FLAGS, GROUP_ITEMS } from "./goals.ts";
 import { readRunnerName, recordInUse, RECORD, RECORD_BYTES, PARTY_RECORDS, ATTRIBUTES } from "./panels.ts";
 import { readWeapon, CYBERWARE, WEAPON_ID, HIRE_TERM } from "./runners.ts";
-import { ITEMS, ITEM_BYTES, SHOP_COUNT, parts } from "./shops.ts";
+import { ITEMS, ITEM_BYTES, SHOP_COUNT, parts, shopRow } from "./shops.ts";
+import { shopOffer, type Offer } from "./shopcompare.ts";
 import { FIXED_COLOURS } from "./areamap.ts";
 
 export const PORTRAIT_MAPS = 0x720fa;
@@ -76,15 +77,36 @@ export interface FieldGuide {
   candidate: Candidate | null;
   screen: Screen;
   counter: Counter | null;
+  /** The shop is drawing its next item: what a panel shows of the last one stays for these few frames. */
+  drawing: boolean;
+  /** What buying the item under the shop's cursor would change; null with none under it, or nothing sure to say. */
+  offer: Offer | null;
   deck: boolean;
   clearedRent: boolean;
   visa: boolean;
   codes: string[];
   selected: number;
 }
+/** Return addresses inside the shop's own loop: $56C5A waiting for a button, $56D0C in a purchase, its question and its messages. */
+const WAITING = 0x56c5a;
+const BUYING = 0x56d0c;
+const inShop = (at: number) => at >= 0x56be8 && at < 0x56d98;
+/**
+ * The shop routine ($56AC0) has two callers: the way in ($1FD6E), and the "do business" entry of a
+ * clinic's talk ($CA1E), which leaves it three calls deeper. Leaving either way drops the $9AC caller.
+ */
+function shopStep(ram: Uint8Array): number {
+  const [door, talk] = [u32(ram, 0xffe8), u32(ram, 0xffdc)];
+  return inShop(door) ? door : u32(ram, 0xffe0) === 0xca24 && inShop(talk) ? talk : 0;
+}
+/** True while the shop draws the item it has moved to: the row is the new one and the price still the last. */
+export function shopDrawing(ram: Uint8Array): boolean {
+  const step = shopStep(ram);
+  return step !== WAITING && step !== BUYING;
+}
 export function currentScreen(ram: Uint8Array): Screen {
   const caller = u32(ram, 0xfff4);
-  if (caller === 0x9ac && u32(ram, 0xffe8) === 0x56c5a && ram[0xf0b6] < SHOP_COUNT) return "shop";
+  if (caller === 0x9ac && ram[0xf0b6] < SHOP_COUNT && shopStep(ram)) return "shop";
   if (caller !== 0xb44) return "field";
   if (u32(ram, 0xfff0) === 0x211e6 && u32(ram, 0xffec) === 0x1f27c) return "recruit";
   if (u32(ram, 0xffec) === 0x20ba2 && u32(ram, 0xffe8) === 0x1f27c) return "fixer";
@@ -100,16 +122,9 @@ export function currentScreen(ram: Uint8Array): Screen {
 export function readCounter(ram: Uint8Array): Counter | null {
   if (currentScreen(ram) !== "shop") return null;
   const items = ram[0xf0d1] === 1;
-  const pos = items ? ram[0xf0b8] : ram[0xf0d0];
-  // The gun counter's order is weapons, armour, equipment. Our catalogue
-  // groups equipment with the weapons. Never treat a sell row as stock.
-  const section = ram[0xf0b6] < 3 && ram[0xf0b7] === 0xff ? ([0, 2, 1][pos] ?? -1) : -1;
-  return {
-    shop: ram[0xf0b6],
-    section,
-    row: items && section >= 0 ? ram[0xf0d0] : -1,
-    quote: items && section >= 0 ? u32(ram, 0xf0be) : null,
-  };
+  // A list keeps its number in $F0B8; on the menu above it, $F0D0 is the list pointed at.
+  const { section, row } = shopRow(ram[0xf0b6], ram[0xf0b7], items ? ram[0xf0b8] : ram[0xf0d0], items ? ram[0xf0d0] : -1);
+  return { shop: ram[0xf0b6], section, row, quote: items && section >= 0 ? u32(ram, 0xf0be) : null };
 }
 export function fieldGuide(rom: Uint8Array, ram: Uint8Array): FieldGuide {
   const crew: Profile[] = [];
@@ -152,6 +167,8 @@ export function fieldGuide(rom: Uint8Array, ram: Uint8Array): FieldGuide {
     candidate,
     screen,
     counter: readCounter(ram),
+    drawing: screen === "shop" && shopDrawing(ram),
+    offer: screen === "shop" && !shopDrawing(ram) ? shopOffer(rom, ram) : null,
     deck: !!(ram[PLAYER_FLAGS] & 1),
     clearedRent: !!(u32(ram, STORY_FLAGS) & 1),
     visa: !!(u32(ram, GROUP_ITEMS) & 2),

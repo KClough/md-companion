@@ -2,7 +2,7 @@
 // it names, and the page's settings kept as a file in place of the
 // browser's own storage.
 import { closeSync, cpSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync } from "node:fs";
-import { dirname, join, relative } from "node:path";
+import { dirname, isAbsolute, join, relative, sep } from "node:path";
 import { CFG_NAME, CHROMIUM_FOLDER, defaultCfg, FOLDER_KEYS, folderPath, parseCfg, setCfgLine } from "./cfg.ts";
 import type { Cfg, FolderKey } from "./cfg.ts";
 import { atomicWrite } from "./files.ts";
@@ -31,7 +31,7 @@ export function openPortable(base: string, romFolder: string | null = null): Por
 
 /** Said when the program sits in a folder it cannot write to (Program Files, a read-only drive). */
 export const NOT_WRITABLE =
-  "MD Companion keeps its settings and saves beside itself, so it must sit in a folder it can write to, such as Documents\\MD Companion or a games folder. Move it there and start it again.";
+  "MD Companion keeps its settings and saves beside itself, so it must sit in a folder it can write to, such as Documents\\MD Companion or a games folder. Move it there and start it again. If you chose other folders, check that they can be reached: mdcompanion.cfg names them.";
 
 /** openPortable, or null when the folder or its cfg cannot be written: the program then says so and stops. */
 export function tryOpenPortable(base: string, romFolder: string | null = null): Portable | null {
@@ -61,7 +61,7 @@ export function writeCfgLine(p: Portable, section: string, key: string, value: s
   return load(p.cfgFile);
 }
 
-const isEmpty = (dir: string) => !existsSync(dir) || readdirSync(dir).length === 0;
+export const isEmpty = (dir: string) => !existsSync(dir) || readdirSync(dir).length === 0;
 const COPYING = ".mdcompanion-copying";
 const COPIED = ".mdcompanion-copied";
 
@@ -148,7 +148,10 @@ export class PageStore {
   changeFolder(key: FolderKey, dir: string): { portable: Portable; copied: boolean } | null {
     if (!this.flush({ changingFolder: true })) return null;
     const copied = copyFolder(this.p.dirs[key], dir, this.unreadable);
-    const portable = writeCfgLine(this.p, "folders", key, dir);
+    // A folder inside the portable one is named from there, so that moving the whole folder still finds it.
+    const inside = relative(dirname(this.p.cfgFile), dir);
+    const named = !inside || isAbsolute(inside) || inside.split(sep)[0] === ".." ? dir : inside.split(sep).join("/");
+    const portable = writeCfgLine(this.p, "folders", key, named);
     this.moveTo(portable);
     return { portable, copied };
   }

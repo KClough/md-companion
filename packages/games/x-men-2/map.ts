@@ -1,150 +1,173 @@
-// The map samples the console window, even when Fill is off. One colour
-// per visible 8-pixel cell. The panel never gets unseen layout or graphics.
+// What the pages show: the whole part of the stage as one picture in the game's own art, drawn from the
+// level map the game keeps in work RAM (wideview.ts), the hero and the console's screen on it, what
+// lies about (parts.ts), and the heroes beside each other when one is to be chosen (heroes.ts).
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
-import type { PageObserver } from "../../companion-kit/src/pagepanels.ts";
-import { composeCell, cramPaletteRgb } from "../shared/artmap.ts";
+import type { PageObserver, PanelStore } from "../../companion-kit/src/pagepanels.ts";
+import { ART_SCENE_EVENT, ART_STORE_KEY, artMapWatch, artPictureFromEvent, rememberArtPicture } from "../shared/artmap.ts";
 import { s16 } from "../shared/bytes.ts";
-import { viewCells } from "../shared/explored.ts";
+import type { CompareTable } from "../shared/comparetable.ts";
 import { isDark } from "../shared/fog.ts";
 import { type GameStyleView, gameStyleFromEvent } from "../shared/gamestyle.ts";
-import { RAM, xmenView, type XMenView } from "./status.ts";
-import { contradictions, mapBlocks, planeCell, shown, stagePlane } from "./wideview.ts";
+import { type Choice, choice, compare, inStage } from "./heroes.ts";
+import { type Guardian, guardians, type Mark, marks } from "./parts.ts";
+import { RAM, sceneName, xmenView, type XMenView } from "./status.ts";
+import { contradictions, mapBlocks, mapEntry, stagePlane } from "./wideview.ts";
 
-const EVENT = "xmen_window";
-export interface SeenMap {
+const CAMERA_X = (0x200 - 0x348e) & 0xffff;
+const CAMERA_Y = (0x200 - 0x3490) & 0xffff;
+
+/** The hero and the console's screen on the part's map, in its pixels. */
+export interface Whereabouts {
   stage: string;
-  width: number;
-  height: number;
-  rows: string[];
-  left: number;
-  top: number;
   x: number;
   y: number;
+  screenX: number;
+  screenY: number;
 }
+/** What the pages show only once asked, kept. */
+export interface Shown {
+  marks: boolean;
+}
+const SHOWN_KEY = "x-men-2-shown.bin";
+
 export interface PanelView {
   status: XMenView;
-  map: SeenMap | null;
+  at: Whereabouts | null;
+  /** The key of the part's picture, "" while there is none, and whether it is in the store. */
+  art: string;
+  stored: boolean;
+  marks: Mark[];
+  guardians: Guardian[];
+  shown: Shown;
+  /** The hero the pages speak of: under the cursor at the choice, else the one in play or last seen. */
+  hero: Choice | null;
+  compare: CompareTable | null;
+  wants: string | null;
   gameStyle: GameStyleView | null;
 }
 
-export function watch(m: Genesis, feed: WatchFeed): GameWatch {
-  let stage = "";
-  let frame = 0;
-  let lastLeft = NaN,
-    lastTop = NaN;
-  const clear = () => {
-    if (stage) feed.push(EVENT, {});
-    stage = "";
-    lastLeft = lastTop = NaN;
-    frame = 0;
-  };
-  const pixels = new Uint8Array(64);
-  return {
-    reset: clear,
-    afterFrame() {
-      if (frame++ % 6) return;
-      const { ram, vdp } = m;
-      const current = xmenView(ram);
-      if (stage && current.stage !== stage) clear();
-      if (!current.on || isDark(m)) return;
-      // Ignore the dark start of a fade. At least one channel must have
-      // reached five out of the chip's seven steps before we keep colours.
-      if (!vdp.cram.some((c) => (c & 14) >= 10 || (c & 224) >= 160 || (c & 3584) >= 2560)) return;
-      // Even in the falling room, plane A holds the ground. The column
-      // scroll there belongs to the backdrop. Only sample verified ground.
-      const layer = Math.max(0, stagePlane(ram));
-      const size = mapBlocks(ram, layer);
-      if (!size) return;
-      const width = size[0] * 4,
-        height = size[1] * 4;
-      const [left, top] = shown(m, layer);
-      if (left === lastLeft && top === lastTop) return;
-      if (contradictions(m, layer)) return;
-      const rect = viewCells(left, top, width, height);
-      if (!rect) return;
-      const { x0, y0, x1, y1 } = rect;
-      const palette = cramPaletteRgb(vdp.cram);
-      const data = new Uint8Array((x1 - x0 + 1) * (y1 - y0 + 1) * 2);
-      const h = (vdp.reg[13] & 63) << 10;
-      const chipX = -s16(vdp.vram, h + layer * 2);
-      const colours = new Map<number, number>();
-      let index = 0;
-      for (let y = y0; y <= y1; y++)
-        for (let x = x0; x <= x1; x++) {
-          const cell = planeCell(m, layer, x + (chipX >> 3) - (left >> 3), y);
-          let colour = colours.get(cell);
-          if (colour === undefined) {
-            composeCell(vdp.vram, cell, cell, vdp.reg[7], false, pixels, 0);
-            let r = 0,
-              g = 0,
-              b = 0;
-            for (const pixel of pixels) {
-              r += palette[pixel * 3];
-              g += palette[pixel * 3 + 1];
-              b += palette[pixel * 3 + 2];
-            }
-            // One printable character per cell on the panel. A space is unseen.
-            colour = 0x1000 | ((r >> 10) << 8) | ((g >> 10) << 4) | (b >> 10);
-            colours.set(cell, colour);
-          }
-          data[index++] = colour >> 8;
-          data[index++] = colour;
-        }
-      stage = current.stage;
-      lastLeft = left;
-      lastTop = top;
-      feed.push(EVENT, { stage, width: String(width), height: String(height), left: String(left), top: String(top) }, data);
-    },
+/** The plane the part's ground is on; the shaft no wider than the screen has it on the front one. */
+const ground = (ram: Uint8Array) => Math.max(0, stagePlane(ram));
+
+/**
+ * What the map waits to stand still: a number that goes up when 16 colours or more on three of the four
+ * palette lines change in one frame, as in a fade. The lamps, the snow, the factory's alarm and Apocalypse's
+ * room change fewer, again and again, and are let pass.
+ */
+function fadeSteps(): (cram: Uint16Array) => number {
+  let before = new Uint16Array(64);
+  let steps = 0;
+  return (cram) => {
+    const moved = [...cram.keys()].filter((i) => cram[i] !== before[i]);
+    before = cram.slice();
+    if (moved.length >= 16 && new Set(moved.map((i) => i >> 4)).size >= 3) steps++;
+    return steps;
   };
 }
 
-export function observer(): PageObserver<PanelView> {
-  let map: SeenMap | null = null;
+export function watch(m: Genesis, feed: WatchFeed): GameWatch {
+  return artMapWatch(
+    {
+      areaSize(_rom, ram) {
+        const size = mapBlocks(ram, ground(ram));
+        return size && [size[0] * 32, size[1] * 32];
+      },
+      areaKey: (_rom, ram) => sceneName(ram),
+      inPlay: (machine) => xmenView(machine.ram).on,
+      settleSum: fadeSteps(),
+      // The dark start of a fade, and a frame whose map is not the one on the screen, wait.
+      prepare: (machine) =>
+        machine.vdp.cram.some((c) => (c & 14) >= 10 || (c & 224) >= 160 || (c & 3584) >= 2560) &&
+        contradictions(machine, ground(machine.ram)) === 0,
+      cell: (rom, ram, _layer, x, y) => Math.max(0, mapEntry(rom, ram, ground(ram), x, y)),
+      dark: isDark,
+    },
+    { rowsPerFrame: 8 },
+  )(m, feed);
+}
+
+/** Frames of a new part in which the map comes forward after a choice. */
+const TO_MAP = 300;
+
+export async function observer(store: PanelStore, rom: Uint8Array): Promise<PageObserver<PanelView>> {
+  let status = xmenView(new Uint8Array(0x10000));
+  let at: Whereabouts | null = null;
+  let lying: Mark[] = [];
+  let foes: Guardian[] = [];
+  let hero: Choice | null = null;
+  let choosing = false;
+  /** After a choice: the frame the part began, or -1 until it does. */
+  let began = Number.NEGATIVE_INFINITY;
+  let now = 0;
+  let scene = "";
+  let built = "";
+  let art = "";
+  let stored = "";
   let gameStyle: GameStyleView | null = null;
-  let status = xmenView(new Uint8Array(65536));
-  let x = 0,
-    y = 0;
+  const kept = await store.get(SHOWN_KEY).catch(() => null);
+  let shown: Shown = { marks: !!kept?.[0] };
   return {
-    take(_frame, ram, events) {
+    act(action) {
+      const asked = action as Partial<Shown> | null;
+      if (typeof asked?.marks !== "boolean") return;
+      shown = { marks: asked.marks };
+      void store.set(SHOWN_KEY, Uint8Array.of(Number(shown.marks))).catch(() => {});
+    },
+    take(frame, ram, events) {
       if (ram) {
+        now = frame;
         status = xmenView(ram);
+        lying = marks(ram, rom);
+        foes = guardians(ram);
+        const asked = status.on ? null : choice(ram);
+        choosing = asked !== null;
+        hero = asked ?? inStage(ram, status) ?? hero;
+        if (choosing) began = -1;
+        else if (began === -1 && status.on) began = frame;
         const p = RAM.player1;
-        x = (s16(ram, p + 0x4e) + s16(ram, p + 0x52)) / 16;
-        y = (s16(ram, p + 0x4c) + s16(ram, p + 0x50)) / 16;
+        at = status.on
+          ? {
+              stage: status.stage,
+              x: (s16(ram, p + 0x4e) + s16(ram, p + 0x52)) >> 1,
+              y: (s16(ram, p + 0x4c) + s16(ram, p + 0x50)) >> 1,
+              screenX: s16(ram, CAMERA_X),
+              screenY: s16(ram, CAMERA_Y),
+            }
+          : null;
       }
       for (const e of events) {
         gameStyle = gameStyleFromEvent(e) ?? gameStyle;
-        const { kind, fields, data } = e;
-        if (kind !== EVENT) continue;
-        const stage = fields.stage;
-        if (!stage) {
-          map = null;
-          continue;
-        }
-        const width = Number(fields.width),
-          height = Number(fields.height),
-          left = Number(fields.left),
-          top = Number(fields.top);
-        const rect = viewCells(left, top, width, height);
-        if (!rect) continue;
-        const { x0, y0, x1, y1 } = rect;
-        if (data.length !== (x1 - x0 + 1) * (y1 - y0 + 1) * 2) continue;
-        const rows =
-          map?.stage === stage && map.width === width && map.height === height ? map.rows.slice() : Array<string>(height).fill("");
-        let i = 0;
-        for (let row = y0; row <= y1; row++) {
-          let strip = "";
-          // Keep the first colour. Cycling palettes and fades must not repaint the trail.
-          for (let col = x0; col <= x1; col++, i += 2) {
-            const old = rows[row][col];
-            strip += old && old !== " " ? old : String.fromCharCode((data[i] << 8) | data[i + 1]);
-          }
-          rows[row] = rows[row].slice(0, x0).padEnd(x0) + strip + rows[row].slice(x1 + 1);
-        }
-        map = { stage, width, height, rows, left: left / 8, top: top / 8, x, y };
+        if (e.kind === ART_SCENE_EVENT) scene = e.fields.on === "1" ? e.fields.key! : "";
+        const picture = artPictureFromEvent(e);
+        if (!picture) continue;
+        built = e.fields.areaKey!;
+        art = picture.key;
+        rememberArtPicture(art, picture.bytes);
+        void store
+          .set(ART_STORE_KEY, picture.bytes)
+          .then(() => {
+            if (art === picture.key) stored = picture.key;
+          })
+          .catch(() => {});
       }
     },
-    views: () => ({ status, map: status.on && map?.stage === status.stage ? { ...map, x, y } : null, gameStyle }),
+    views() {
+      const key = at && scene === at.stage && built === scene ? art : "";
+      const fresh = began >= 0 && now >= began && now - began < TO_MAP && status.on;
+      return {
+        status,
+        at,
+        art: key,
+        stored: !!key && stored === key,
+        marks: lying,
+        guardians: foes,
+        shown,
+        hero,
+        compare: hero && compare(hero),
+        wants: choosing ? "heroes" : fresh ? "map" : null,
+        gameStyle,
+      };
+    },
   };
 }

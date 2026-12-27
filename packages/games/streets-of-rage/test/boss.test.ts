@@ -11,7 +11,7 @@ import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { game } from "../module.ts";
-import { BOSS_HUD_LINES, BOSS_HUD_SPLIT, HUD_LINES, HUD_SPLIT, MODE_ADDR, MODE_PLAY, wideView } from "../wideview.ts";
+import { BOSS_HUD_LINES, HUD_LINES, HUD_PLAIN, HUD_SPLIT, MODE_ADDR, MODE_PLAY, wideView } from "../wideview.ts";
 
 const LOG = JSON.parse(readFileSync(new URL("round1.json", import.meta.url), "utf8")).log as [number, string][];
 /** The boss's strip appears in frame 10,277; the wide machines start a little before, the last frame is in Round 2. */
@@ -42,6 +42,7 @@ for (const copy of found) {
     const narrow: number[] = [];
     const lost: number[] = [];
     const strips: number[] = [];
+    const torn: number[] = [];
     const parked: number[] = [];
     const memory: number[] = [];
     let grown = false;
@@ -77,15 +78,22 @@ for (const copy of found) {
         // A frame faded to black has no margins to lose.
         if (!r.mapDrawn && r.pixels.some((p) => (p & 0xffffff) !== 0)) lost.push(frame);
         const lines = fight ? BOSS_HUD_LINES : HUD_LINES;
-        const split = fight ? BOSS_HUD_SPLIT : HUD_SPLIT;
         const console320 = plain.renderer!.pixels;
         let wrong = 0;
         for (let y = 0; y < lines; y++)
           for (let x = 0; x < 320; x++) {
-            const to = !view.panelsAtEdges ? x + SIDE : x < split ? x : x + 2 * SIDE;
+            const to = !view.panelsAtEdges ? x + SIDE : x < HUD_SPLIT ? x : x + 2 * SIDE;
             if (((console320[y * 320 + x] ^ r.pixels[y * WIDTH + to]) & 0xffffff) !== 0) wrong++;
           }
         if (wrong > 0) strips.push(frame);
+        // In the corners its frame and ground go on between the two parts.
+        for (let y = 0; view.panelsAtEdges && y < lines; y++) {
+          const gap = r.pixels.subarray(y * WIDTH + HUD_SPLIT, y * WIDTH + HUD_SPLIT + 2 * SIDE);
+          if (gap.some((p) => ((p ^ console320[y * 320 + HUD_PLAIN]) & 0xffffff) !== 0)) {
+            torn.push(frame);
+            break;
+          }
+        }
         if (fight && !view.panelsAtEdges) {
           let lit = 0;
           for (let y = 0; y < HUD_LINES; y++)
@@ -98,6 +106,7 @@ for (const copy of found) {
     assert.ok(boss > 800, `the list reaches the boss (${boss} frames)`);
     assert.deepEqual(narrow, [], "frames of the fight at the console's size");
     assert.deepEqual(strips, [], "frames whose strip is not whole in its place");
+    assert.deepEqual(torn, [], "frames with a hole in the strip");
     assert.deepEqual(lost, [], "wide frames without their margins");
     assert.deepEqual(parked, [], "frames of the fight with a parked piece beside the counters");
     assert.deepEqual(memory, [], "frames whose memory differs from the plain game's");

@@ -1,8 +1,8 @@
 // The menu's pages about the controls: the Controls page, its lists of keys and buttons to change,
-// the full list, Help and the first visit's welcome.
+// the full list, Help and the game's buttons on one page.
 
 import { OFF_ON, TOUCH } from "./choices.ts";
-import { controllerFirst, touchOffered } from "./touch.ts";
+import { controllerFirst, controllerOnly, touchOffered } from "./touch.ts";
 import {
   CONSOLE_BUTTONS,
   controlsTable,
@@ -12,12 +12,29 @@ import {
   PAD_STATE_SAVE,
   padButtonLabel,
   padFor,
+  SIX_BUTTON_EXTRAS,
   SLOT_KEY,
+  stickFor,
+  THREE_BUTTONS,
 } from "./controls.ts";
+import type { Button } from "../machine/src/genesis.ts";
 import { quitAction, SECOND_SCREEN_KEY } from "./menu.ts";
 import type { MenuPage } from "./menu.ts";
 import { controlRows, esc, kbd, pageHelpers } from "./pagekit.ts";
 import type { PageView } from "./pagekit.ts";
+
+/** What each controller button does in this game, under the Controls page's rows, for a game that has the words (`buttonNames`). */
+function buttonsHere(v: PageView): string {
+  const names = v.game.buttonNames;
+  const named = [...PLAY_BUTTONS, ...SIX_BUTTON_EXTRAS].filter((b) => names?.[b as Button]);
+  if (!named.length) return "";
+  const line = (b: string) =>
+    `${kbd([padFor(b, v.padMap) || stickFor(b, v.game.rightStick) || "none"])}<span>${esc(names?.[b as Button] ?? "")}</span>`;
+  const half = Math.ceil(named.length / 2);
+  const cols = [named.slice(0, half), named.slice(half)].map((col) => `<div>${col.map(line).join("")}</div>`).join("");
+  const what = controllerOnly() ? "The buttons" : "The controller's buttons";
+  return `<div class="sfp-does"><b>${what} in ${esc(v.place.title ?? v.game.title)}</b><div class="sfp-doescols">${cols}</div></div>`;
+}
 
 export function controlsPage(id: string, v: PageView): MenuPage {
   const { game, menuSession, keyMap, padMap } = v;
@@ -26,6 +43,7 @@ export function controlsPage(id: string, v: PageView): MenuPage {
   return {
     id,
     title: "Controls",
+    below: buttonsHere(v),
     items: [
       ...(touchOffered()
         ? [
@@ -53,7 +71,7 @@ export function controlsPage(id: string, v: PageView): MenuPage {
         id: "controls-game",
         label: "Game buttons",
         kind: "page",
-        hint: "Remap the Mega Drive pad's buttons.",
+        hint: "Choose what each button does.",
       },
       {
         id: "controls-player",
@@ -74,11 +92,17 @@ export function controlsPage(id: string, v: PageView): MenuPage {
   };
 }
 
+/** The three-button pad's buttons, without and then with only its directions: on a handheld the directions come last. */
+const DIRECTIONS = ["Up", "Down", "Left", "Right"];
+const PLAY_BUTTONS = THREE_BUTTONS.filter((b) => !DIRECTIONS.includes(b));
+
 export function bindingsPage(id: string, v: PageView): MenuPage {
   const { state, quickView, bindRow } = v;
   const actions =
     id === "controls-game"
-      ? CONSOLE_BUTTONS
+      ? controllerOnly()
+        ? [...PLAY_BUTTONS, ...SIX_BUTTON_EXTRAS, ...DIRECTIONS]
+        : CONSOLE_BUTTONS
       : [
           "menu",
           "pause",
@@ -100,12 +124,6 @@ export function bindingsPage(id: string, v: PageView): MenuPage {
 
 /** What a controller-first device says for an action whose controller button has been cleared. */
 const NO_BUTTON = "no button is set; pick one in Controls &gt; Shortcuts";
-
-/** An action's controller button as named in a sentence ("the right shoulder"), or "" when it has none. */
-const padNamed = (v: PageView, action: string) => {
-  const label = padFor(action, v.padMap);
-  return label ? v.padThe(label) : "";
-};
 
 /**
  * How the fast forward key works in the mode chosen now (Hold or Steps), in words for Help and for
@@ -134,13 +152,13 @@ export function controlsListPage(id: string, v: PageView): MenuPage {
     id,
     title: "All controls",
     wide: true,
-    body: `${controlsHtml()}<p class="sfp-small">Fast forward: ${fastForwardHow(settings.fastButton === "steps", keyOf("fast"), controllerFirst() ? padNamed(v, "fast") : undefined)}. Its mode (Hold or Steps) and speed are under Game &gt; Speed and rewind, where Rewind is turned on. ${controllerFirst() ? "" : "Full screen: also Alt+Enter, or a double click on the game. "}In menus a controller's A chooses and B goes back.</p>${game.menuInput && menuSession ? `<p class="sfp-small">${game.menuInput.controls}</p>` : ""}`,
+    body: `${controlsHtml()}<p class="sfp-small">Fast forward: ${fastForwardHow(settings.fastButton === "steps", keyOf("fast"), controllerFirst() ? padFor("fast", v.padMap) : undefined)}. Its mode (Hold or Steps) and speed are under Game &gt; Speed and rewind, where Rewind is turned on. ${controllerFirst() ? "" : "Full screen: also Alt+Enter, or a double click on the game. "}In menus a controller's A chooses and B goes back.</p>${game.menuInput && menuSession ? `<p class="sfp-small">${game.menuInput.controls}</p>` : ""}`,
     items: [{ id: "back", label: "Back", kind: "action" }],
   };
 }
 
 export function helpPage(id: string, v: PageView): MenuPage {
-  const { game, state, place, wideAvailable, canOpenWindow, padMap, keyOf, padThe } = v;
+  const { game, state, place, wideAvailable, canOpenWindow, padMap, keyOf } = v;
   // The Android app and the PC program can close themselves; a browser page cannot.
   const inApp = !!quitAction();
   // A handheld has no keyboard to speak of: its Help names buttons only.
@@ -159,7 +177,7 @@ export function helpPage(id: string, v: PageView): MenuPage {
   ]
     .filter(Boolean)
     .join(" ");
-  const fastPad = pad ? padNamed(v, "fast") : undefined;
+  const fastPad = pad ? padFor("fast", v.padMap) : undefined;
   const body = [
     `<p><b>The menu.</b> ${pad ? `${kbd(["Select", "Start"], " + ")} together open it and pause the game` : `${kbd(["Esc"])}, or ${kbd(["Select", "Start"], " + ")} together on a controller, opens it and pauses the game`}. It has four tabs: Game, Display, Controls and Advanced; ${pad ? "L1 and R1" : `${kbd(["PgUp"])} and ${kbd(["PgDn"])} (L1 and R1 on a controller)`} change the tab, and ${pad ? "B" : `${kbd(["Esc"])} (B)`} goes back. The bottom bar has Change game${inApp ? " and Quit app" : ""}. A game's own options are at the end of a page, under its name.</p>`,
     `<p><b>Saving.</b> The game's own saves work as on the console. Save states are extra: Game &gt; Save state and Load state use the current slot (one of twelve), State slot changes it, and All states shows every slot. While playing, ${pad ? "" : `${kbd([keyOf("save")])} saves, ${kbd([keyOf("load")])} loads and ${kbd([keyLabel(SLOT_KEY)])} changes the slot (${kbd(["Shift", keyLabel(SLOT_KEY)], "+")} goes back); on a controller, `}hold ${kbd([padButtonLabel(PAD_BACK)])} with ${kbd([padButtonLabel(PAD_STATE_SAVE)])} to save, ${kbd([padButtonLabel(PAD_STATE_LOAD)])} to load, or left and right to change the slot. Saving and loading happen at once. Undo under Game reverses the last one. Autosave also makes a save state every few minutes (All states &gt; Autosave), and on the title screen the menu offers to continue from the latest.</p>`,
@@ -169,8 +187,8 @@ export function helpPage(id: string, v: PageView): MenuPage {
         ? "Turned on under Game &gt; Speed and rewind. No button is set for it: pick one in Controls &gt; Shortcuts."
         : `Turned on under Game &gt; Speed and rewind, ${
             pad
-              ? `${padThe(padFor("rewind", padMap))} held`
-              : `${kbd([keyOf("rewind")])} held${padFor("rewind", padMap) ? ` (on a controller, ${padThe(padFor("rewind", padMap))})` : ""}`
+              ? `${padFor("rewind", padMap)} held`
+              : `${kbd([keyOf("rewind")])} held${padFor("rewind", padMap) ? ` (on a controller, ${padFor("rewind", padMap)})` : ""}`
           } runs the game backwards; let go to play on from that moment.`
     }</p>`,
     wideAvailable
@@ -189,7 +207,7 @@ export function helpPage(id: string, v: PageView): MenuPage {
     body,
     items: [
       { id: "controls", label: "Controls", kind: "page", hint: "Remap keys and buttons, or see them all." },
-      { id: "welcome", label: "Show the welcome screen", kind: "page" },
+      { id: "welcome", label: "The game's buttons", kind: "page" },
       { id: "back", label: "Back", kind: "action" },
     ],
   };
@@ -197,7 +215,7 @@ export function helpPage(id: string, v: PageView): MenuPage {
 
 export function welcomePage(id: string, v: PageView): MenuPage {
   const { game, place, keyMap, padMap, wideAvailable } = v;
-  const t = controlsTable(keyMap, padMap);
+  const t = controlsTable(keyMap, padMap, game.buttonNames, !controllerFirst(), game.rightStick);
   // A handheld: the controller column only, and no Esc.
   const pad = controllerFirst();
   const rows = [...t.game, ...t.player.slice(0, 1)];
@@ -210,9 +228,9 @@ export function welcomePage(id: string, v: PageView): MenuPage {
   const body = `<p>The game's buttons:</p>${table}<p>${game.buttonsHelp ? `${game.buttonsHelp} ` : ""}${opens} the menu at any time: save states, display, sound, controls, and this page again under Advanced &gt; Help.${wideAvailable ? " Display &gt; View sets how much of the map you see." : ""}</p>`;
   return {
     id,
-    title: `Welcome to ${place.title ?? game.title}`,
+    title: `${place.title ?? game.title}: buttons`,
     wide: true,
     body,
-    items: [{ id: "resume", label: "Start playing", kind: "action" }],
+    items: [{ id: "resume", label: "Back to the game", kind: "action" }],
   };
 }

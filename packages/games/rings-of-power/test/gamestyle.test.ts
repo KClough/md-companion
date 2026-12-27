@@ -10,30 +10,34 @@ import { decodeState } from "../../../machine/src/state.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { localPath } from "../../shared/localdata.ts";
-import { gameStyleFromEvent, glyphRows, readGameStyle, styleGlyphs } from "../../shared/gamestyle.ts";
+import { contrast, gameStyleFromEvent, glyphRows, readGameStyle, styleGlyphs } from "../../shared/gamestyle.ts";
 import type { GameStyleView } from "../../shared/gamestyle.ts";
-import { lookFits } from "../../shared/panelstyle.ts";
-import { FONT_TILE, LINE, ROP_STYLE, STONE, ropStyleWatch } from "../gamestyle.ts";
+import { accentOf, lookFits, onScreen } from "../../shared/panelstyle.ts";
+import { FONT_TILE, LINE, ROP_STYLE, STONE, lit, ropStyleWatch } from "../gamestyle.ts";
 import { text } from "../companion/panelstyle.ts";
 
-test("letters in colour 1 on see-through, over the stone's rose, make a readable look", () => {
+test("letters in colour 1 on see-through, read as light ones on the menu's brown, make a readable look", () => {
   const vram = new Uint8Array(0x10000);
   // Every code from '!' to 'z' a bar in colour 1 down its left column.
   for (let code = 0x21; code <= 0x7a; code++) for (let row = 0; row < 8; row++) vram[(FONT_TILE + code) * 32 + row * 4] = 0x10;
   const cram = new Uint16Array(64);
   cram[LINE * 16 + 1] = 0x000;
   cram[LINE * 16 + STONE] = 0x66c;
-  const look = readGameStyle(ROP_STYLE, { vram, cram, reg: new Uint8Array(24) });
+  cram[LINE * 16 + 4] = 0x024;
+  cram[47] = 0xeee;
+  const read = () => readGameStyle(ROP_STYLE, lit({ vram, cram, reg: new Uint8Array(24) }));
+  const look = read();
   assert.ok(look);
-  assert.equal(look.text, "#000000");
+  assert.equal(look.text, "#eeeeee");
   assert.ok(lookFits(look, text));
   const chars = new Set(styleGlyphs(ROP_STYLE, look).map((g) => String.fromCharCode(g.char)));
   for (const c of "AZaz09!?") assert.ok(chars.has(c), c);
   // One tile a letter: its 8 rows sit inside the font's em, so no letter clips a row as tall as its size.
   assert.equal(glyphRows(ROP_STYLE), 8);
-  // A fade's black stone is not kept.
-  cram[LINE * 16 + STONE] = 0;
+  // Neither a look kept with the black letters nor a fade is worn.
   assert.equal(lookFits(readGameStyle(ROP_STYLE, { vram, cram, reg: new Uint8Array(24) })!, text), false);
+  cram[47] = 0x888;
+  assert.equal(lookFits(read()!, text), false);
 });
 
 const romFile = findGames().find((g) => g.known.game.id === "rings-of-power")?.path;
@@ -58,11 +62,13 @@ test("in the temple at Mind the side menu's look reaches the panels within two s
     watch.afterFrame();
   }
   assert.ok(look, "no look read");
-  assert.equal(look.text, "#000000");
-  assert.equal(look.back, "#cc6666");
   assert.ok(lookFits(look, text));
-  assert.match(look.accents ?? "", /red=#aa0000/);
-  assert.match(look.accents ?? "", /blue=#0000aa/);
+  const { back } = onScreen(look, text.backAccent);
+  assert.equal(back, "#442200");
+  // Letters, headings and the marked row's dark letters, by calculation.
+  assert.ok(contrast(look.text, back) >= 7);
+  assert.ok(contrast(accentOf(look, "yellow")!, back) >= 7);
+  assert.equal(accentOf(look, "stone"), "#cc6666");
   const chars = new Set(styleGlyphs(ROP_STYLE, look).map((g) => String.fromCharCode(g.char)));
   for (const c of "ABCXYZabcxyz0123456789") assert.ok(chars.has(c), c);
 });

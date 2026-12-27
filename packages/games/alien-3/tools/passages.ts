@@ -11,9 +11,12 @@ import { encodeState } from "../../../machine/src/state.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { u16 as w } from "../../shared/bytes.ts";
 import { cartridge, press, starts } from "../bot/play.ts";
-import { FLAGS, layout } from "../level.ts";
+import { REV01, layout as layoutOf } from "../level.ts";
 import { beyond, pieces, resting } from "../sprites.ts";
 import { differences, origin, wideView } from "../wideview.ts";
+
+const FLAGS = REV01.flags;
+const layout = (r: Uint8Array) => layoutOf(r, REV01);
 
 const routes: Record<number, string> = {
   1: "1249:Right+B 110:Down 240:Left+B 190:Left 90:Down+Left 140:Right",
@@ -66,7 +69,7 @@ function track(m: Genesis, kind: number, column: number, row: number) {
     if (!frames) assert.deepEqual(resting(r, l, n, kind), actor, "first pose " + kind);
     at = cpu[9] & 65535;
     expected.length = 0;
-    pieces(m, actor.id, actor.x - cpu[3], actor.y - cpu[4], 0, (x, y, size, attr) => {
+    pieces(m, REV01, actor.id, actor.x - cpu[3], actor.y - cpu[4], 0, (x, y, size, attr) => {
       expected.push([x & 65535, y & 65535, size, attr]);
     });
   });

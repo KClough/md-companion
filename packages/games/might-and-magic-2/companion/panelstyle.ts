@@ -29,12 +29,20 @@ export const MM2_PANEL_TEXT: PanelStyleText = {
   }
   /* Map side-column buttons hold long labels ("Cartographer") beside the square map: Size 3 keeps them whole with 7 mm touch height. */
   ${on} .mm2.map:not(.tall) .buttons button { font-size: var(--gs-small); padding: calc(var(--mm) * 0.6) calc(var(--mm) * 1.2); --gs-button-fw: calc(var(--gs-step) * 1.6); }
+  /* Rows of tabs: a thinner frame, and the words clear of it, leave each row one line high. */
+  ${on} .mm2.list > .buttons button { padding: calc(var(--mm) * 0.6) calc(var(--gs-step) * 1.4); --gs-button-fw: calc(var(--gs-step) * 1.6); }
   ${on} .mm2 .pager button { width: calc(var(--mm) * 12); height: calc(var(--mm) * 12); padding: 0; }
   ${on} .mm2 .pager { width: calc(var(--mm) * 12); }
   ${on} .mm2 .title, ${on} .mm2 h2, ${on} .mm2 .codexhead .ct, ${on} .mm2 .codexdetail h2 { color: var(--gs-gold, #eecc44); }
   ${on} .mm2 .member b, ${on} .mm2 .card b { color: var(--gs-text); }
   ${on} .mm2 .nums, ${on} .mm2 .hp { color: var(--gs-text); }
   ${on} .mm2 .warn, ${on} .mm2 .lack, ${on} .mm2 .hurt, ${on} .mm2 .walkline.stopped { color: var(--gs-gold, #eecc44); }
+  /* The lists fill the page and scroll: nothing in them is small or grey. */
+  ${on} .mm2.list .small, ${on} .mm2.list .dim, ${on} .mm2.list .more, ${on} .mm2.list .line { font-size: var(--gs-body); line-height: 1.25; }
+  ${on} .mm2.list .small:not(.warn), ${on} .mm2.list .dim, ${on} .mm2.list .more, ${on} .mm2.list .line.unseen { color: var(--gs-text); }
+  ${on} .mm2 .spells .spell b, ${on} .mm2 .spells .level { color: var(--gs-gold, #eecc44); }
+  ${on} .mm2 .spells .line, ${on} .mm2 .spells .level, ${on} .mm2 .card .odds div, ${on} .mm2 .card div { font-size: var(--gs-body); line-height: 1.25; color: var(--gs-text); }
+  ${on} .compare-table { text-transform: none; }
   ${on} .mm2 .ok, ${on} .mm2 .better, ${on} .mm2 .item.on, ${on} .mm2 .walkline.arrived { color: #7fd08f; }
   ${on} .mm2 .down, ${on} .mm2 .worse { color: #ff8888; }
   ${on} .mm2 button.on { color: var(--gs-gold, #eecc44); }

@@ -5,6 +5,8 @@
 
 import type { Point } from "../../core/session/planner.ts";
 import { STARPORT_SHAPE } from "../../art.ts";
+import { readEnough, sayColony } from "../../colony.ts";
+import type { Colony } from "../../colony.ts";
 import type { SessionView } from "../../session.ts";
 import { esc } from "../html.ts";
 import { systemScale } from "../map.ts";
@@ -19,12 +21,16 @@ import {
   PLANET_WORD,
   STAR_CLASS,
   VERDICT_INK,
+  canLand,
   cellPlace,
+  crushes,
   element,
   many,
   money,
+  namedOre,
   nearStars,
   place,
+  planetNow,
   planetsOf,
   richness,
   tripTo,
@@ -252,18 +258,23 @@ function airAndWater(p: PlanetFacts | undefined, cls = "card"): string {
   return rows.length ? `<div class="${cls} facts">${rows.join("")}</div>` : "";
 }
 
+/** What costs the ship stands before all else that is said of a planet. */
+const crushHtml = (v: SessionView, p: PlanetFacts): string =>
+  crushes(v, p.log) ? `<div class="card" data-key="crush"><b class="h bad">Landing here crushes the ship</b></div>` : "";
+
 /** What the scans found on a planet, in the game's own words, with what its elements sell for. */
 export function planetFacts(s: Scene, p: PlanetFacts, pictured = false): string {
   const { v } = s,
     rich = richness(v, p.log),
-    read = p.log?.readouts ?? {},
-    found = read.LITHOSPHERE ? p.log?.minerals : undefined;
+    named = namedOre(p.log),
+    found = named.length ? p.log?.minerals : undefined;
   return (
+    (pictured ? "" : crushHtml(v, p)) +
     (rich.minerals != null ? gauges(rich.minerals, rich.bio) : "") +
     (found
       ? `<div class="card"><div class="row dim"><span class="grow">Ore here</span><span>MU each</span></div>${found.elements
           .map((e, slot) => ({ ...element(v, e), e, slot }))
-          .filter((e, i, all) => all.findIndex((x) => x.e === e.e) === i)
+          .filter((e, i, all) => named.includes(e.e) && all.findIndex((x) => x.e === e.e) === i)
           .sort((a, b) => (b.price ?? 0) - (a.price ?? 0))
           .map(
             (e) =>
@@ -271,7 +282,7 @@ export function planetFacts(s: Scene, p: PlanetFacts, pictured = false): string 
           )
           .join("")}</div>`
       : p.log?.minerals
-        ? `<p class="dim">Analyse names the air, the water and the ore.</p>`
+        ? `<p class="dim">The sensors missed the air, the water and the ore: Scan again. A trained Science officer misses less.</p>`
         : "") +
     (pictured ? "" : airAndWater(p)) +
     (p.log?.landings
@@ -280,10 +291,17 @@ export function planetFacts(s: Scene, p: PlanetFacts, pictured = false): string 
   );
 }
 
+/** Whether Interstel would take the planet or fine the captain. The game's own readings come first: nothing is told before them. */
+export function colonyHtml(c: Colony | null | undefined, read: boolean): string {
+  if (!c || !read) return "";
+  const x = sayColony(c);
+  return `<div class="card" data-key="colony"><b class="h ${x.good == null ? "dim" : x.good ? "ok" : "bad"}">${esc(x.head)}</b>${x.lines.map((t) => `<span>${esc(t)}</span>`).join("")}</div>`;
+}
+
 /** The planet the ship is at, or was last. */
 function planetHere(s: Scene): PlanetFacts | undefined {
   const { v } = s,
-    ref = v.state!.planet ?? v.state!.lastPlanet;
+    ref = planetNow(v.state!);
   return ref
     ? planetsOf(v, s.art, v.state!.location.galaxy!).find((x) =>
         ref.index ? x.index === ref.index : Math.hypot(x.x - ref.x, x.y - ref.y) < 250,
@@ -303,14 +321,15 @@ function planetHtml(s: Scene): string {
       : `<b class="spot" style="color:${PLANET_INK[p?.state ?? "unvisited"]}">${p?.station ? "Trade, crew, repairs" : PLANET_WORD[p?.state ?? "unvisited"]}</b>`) +
     airAndWater(p, "spot low");
   const scanned = !!p?.log?.minerals,
-    analysed = !!p?.log && Object.keys(p.log.readouts).some((x) => x in NAMES || x === "LITHOSPHERE");
+    read = !!p?.log?.readouts.LITHOSPHERE,
+    analysed = !!p?.log?.readouts.TEMPERATURE;
   const command = (id: string, cls: string) => {
     const c = v.pilot?.known ? v.pilot.commands.find((x) => x.id === id) : undefined;
     return c ? button(c.label, "command", { id }, { off: c.off, cls: `grow ${cls}` }) : "";
   };
   const orders =
     state.location.inOrbit && !p?.station
-      ? `<div class="row acts">${command("scan", scanned ? "" : "go")}${command("analyse", scanned && !analysed ? "go" : "")}</div><div class="row acts">${command("logplanet", "")}${command("land", analysed ? "go" : "")}</div>`
+      ? `<div class="row acts">${command("scan", read ? "" : "go")}${command("analyse", read && !analysed ? "go" : "")}</div><div class="row acts">${command("logplanet", "")}${command("land", canLand(v, p?.log ?? null) ? "go" : "")}</div>`
       : "";
   return split(
     "planet",
@@ -318,9 +337,17 @@ function planetHtml(s: Scene): string {
     `<div class="scroll gap" data-key="planet${p?.index ?? ""}">${
       p?.station
         ? `<b class="h">Starport</b><p class="dim">Fly onto it to dock.</p>`
-        : p && (scanned || analysed)
-          ? planetFacts(s, p, true)
-          : `${gauges(null, null)}<b class="h lead">Not scanned yet</b><p class="dim">Scan counts minerals and life. Analyse then names the air, the water and the ore.</p>`
+        : p && (scanned || read || analysed)
+          ? crushHtml(v, p) +
+            (readEnough(p.log?.readouts)
+              ? colonyHtml(state.colony?.index === p.index ? state.colony : null, true)
+              : state.colony && read
+                ? `<p class="dim">Analyse, and what Interstel would say of it shows here.</p>`
+                : "") +
+            planetFacts(s, p, true)
+          : !p
+            ? `<p class="dim">Coming into orbit.</p>`
+            : `${gauges(null, null)}<b class="h lead">Not scanned yet</b><p class="dim">Scan reads the minerals, the life, the air, the water and the ore. Analyse then reads the weather and the gravity.</p>`
     }</div>${orders}${views(s)}`,
   );
 }

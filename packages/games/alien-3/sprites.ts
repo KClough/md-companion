@@ -1,6 +1,6 @@
 import { s16, u16 as w, u32 } from "../shared/bytes.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
-import { FLAGS, type Level } from "./level.ts";
+import type { Level, Revision } from "./level.ts";
 
 type SpriteSource = Pick<Genesis, "ram" | "rom">;
 
@@ -8,13 +8,14 @@ type SpriteSource = Pick<Genesis, "ram" | "rom">;
 // base tile in RAM, even when several frames use the same space in VRAM.
 export function pieces(
   m: SpriteSource,
+  rev: Revision,
   id: number,
   x: number,
   y: number,
   colour: number,
   emit: (x: number, y: number, size: number, attr: number) => void,
 ) {
-  const table = 0x46342,
+  const table = rev.frames,
     rom = m.rom;
   const at = table + u32(rom, table + 4 * id);
   if (at + 4 > rom.length) return;
@@ -28,13 +29,14 @@ export function pieces(
       y += s16(rom, p + 4);
       const offset = table + u32(rom, table + 4 * part);
       if (offset + 4 > rom.length || s16(rom, offset) < 0) break;
-      ordinary(m, part, offset, x, y, colour, emit);
+      ordinary(m, rev, part, offset, x, y, colour, emit);
     }
-  } else ordinary(m, id, at, x, y, colour, emit);
+  } else ordinary(m, rev, id, at, x, y, colour, emit);
 }
 
 function ordinary(
   m: SpriteSource,
+  rev: Revision,
   id: number,
   at: number,
   x: number,
@@ -43,7 +45,7 @@ function ordinary(
   emit: (x: number, y: number, size: number, attr: number) => void,
 ) {
   const rom = m.rom;
-  const first = w(m.ram, 0xdc80 + id * 2) | colour;
+  const first = w(m.ram, rev.tiles + id * 2) | colour;
   const count = rom[at + 3] + 1;
   if (!first || count > 72 || at + 4 + 8 * count > rom.length) return;
   for (let i = 0, p = at + 4; i < count; i++, p += 8) {
@@ -63,7 +65,7 @@ export function resting(r: Uint8Array, l: Level, n: number, kind: number) {
     // $CE3E only makes these inside a passage. $14606 tests the
     // square to the right for a ladder, then faces Ripley on that axis.
     if (!l.layer) return null;
-    if ((r[FLAGS + n + l.height] & 31) === 7) return { id: y + 4 < s16(r, 0x3350) ? 0x1c : 0x18, x: x + 8, y: y - 28 };
+    if ((r[l.at.flags + n + l.height] & 31) === 7) return { id: y + 4 < s16(r, 0x3350) ? 0x1c : 0x18, x: x + 8, y: y - 28 };
     return { id: x + 8 < player ? 8 : 12, x: x - 24, y: y - 28 };
   }
   if (l.layer) return null;
@@ -78,7 +80,7 @@ export function resting(r: Uint8Array, l: Level, n: number, kind: number) {
       if (!w(r, 0x334a) || dy < 112 || dy > 224 || dx < -64 || dx > 96) return null;
       // $1799C and $17A30 check the landing square before yielding.
       // When it is already solid the ground routine supplies the pose.
-      const below = r[FLAGS + n + 4] & 31;
+      const below = r[l.at.flags + n + 4] & 31;
       if (below > 0 && below <= 9) return { id: dx < 0 ? 4 : 0, x: x - 24, y };
       return { id: dx >= 32 ? 0x36 : 0x37, x: x - 24, y };
     }
@@ -94,7 +96,7 @@ export function resting(r: Uint8Array, l: Level, n: number, kind: number) {
       return { id: player < x ? 12 : 8, x, y: y - 24 };
     case 24: {
       // $D08A, $17A98. $11F9A treats placement codes as empty.
-      const ground = r[FLAGS + n - l.height - 1] & 31;
+      const ground = r[l.at.flags + n - l.height - 1] & 31;
       const face = x - 16 < player ? 4 : 0;
       if (!ground || ground > 9) return { id: 8 + face, x: x - 16, y: y - 24 };
       // Both branches at $17BAA and $17BDE give the first hanging
@@ -134,30 +136,30 @@ export function beyond(m: SpriteSource, l: Level, cx: number, cy: number, width:
   }
   // The chip already has the pieces of nearby actors, including any that
   // straddle the boundary. Repeat only the normal frames culled at $12D18.
-  for (let a = 0x918; a < 0x4db8; a += 144) {
+  for (let a = 0x918; a < l.at.actorsEnd; a += 144) {
     const flags = w(r, a + 2);
     if ((flags & 0x1051) !== 1) continue;
     const x = s16(r, a + 4) - cx,
       y = s16(r, a + 8) - cy - shift;
     if (x > -64 && x < 320 && y > -128 && y < 224) continue;
-    pieces(m, w(r, a + 42) + w(r, a + 44), x, y, (r[a + 1] & 8) << 10, add);
+    pieces(m, l.at, w(r, a + 42) + w(r, a + 44), x, y, (r[a + 1] & 8) << 10, add);
   }
   // Before activation the grid still holds the spawn code. The game clears
   // it at $CDEA, so the live actor takes over without a second copy.
   for (let x = Math.max(0, (cx + left - 64) >> 4); x < Math.min(l.width, ((cx + left + width + 64) >> 4) + 1); x++) {
     for (let y = Math.max(0, (cy + top - 64) >> 4); y < Math.min(l.height, ((cy + top + height + 80) >> 4) + 1); y++) {
-      const tag = r[FLAGS + x * l.height + y];
+      const tag = r[l.at.flags + x * l.height + y];
       if ((tag & 32) !== l.layer) continue;
       const kind = tag & 31,
         px = x * 16 - cx,
         py = y * 16 - cy - shift;
       // $CF60 and $1B728, $CED0 and $1AFB0. The prisoner's shared
       // animation is clocked from bits 3 and 4 of the level tick.
-      if (kind === 11) pieces(m, 0x4f + ((r[0x801] >> 3) & 3), px, py - 52, 0, add);
-      else if (kind >= 12 && kind <= 17) pieces(m, 0xca + kind - 12, px, py - 8, 0, add);
+      if (kind === 11) pieces(m, l.at, 0x4f + ((r[0x801] >> 3) & 3), px, py - 52, 0, add);
+      else if (kind >= 12 && kind <= 17) pieces(m, l.at, 0xca + kind - 12, px, py - 8, 0, add);
       else if (kind >= 18) {
         const pose = resting(r, l, x * l.height + y, kind);
-        if (pose) pieces(m, pose.id, pose.x - cx, pose.y - cy - shift, 0, add);
+        if (pose) pieces(m, l.at, pose.id, pose.x - cx, pose.y - cy - shift, 0, add);
       }
     }
   }

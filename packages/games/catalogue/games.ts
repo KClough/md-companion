@@ -15,6 +15,17 @@ import type { SaveMemory } from "../../machine/src/cartridge.ts";
 /** 8 KB on the odd bytes at $200001, kept by a battery: the usual Genesis save memory. */
 const ODD_8K: SaveMemory = { start: 0x200001, end: 0x203fff, lane: "odd", battery: true };
 
+export const aerobiz = catalogued({
+  id: "aerobiz",
+  title: "Aerobiz",
+  // By the verified files only: the Japanese one's header sum is wrong as sold.
+  codes: [],
+  size: 0x100000,
+  files: { "104AD3C6F5AABA08270FAF427991D6A256C6E67C": "US (dump)", B4E5752453CB3E4B3F6CB4FD9AD6473B4B8ADDD4: "Japan (dump)" },
+  regions: { B4E5752453CB3E4B3F6CB4FD9AD6473B4B8ADDD4: "japan" },
+  save: "ram",
+  runs: "runs",
+});
 export const aerobizSupersonic = catalogued({
   id: "aerobiz-supersonic",
   title: "Aerobiz Supersonic",
@@ -46,20 +57,38 @@ export const alexKidd = catalogued({
 export const alien3 = catalogued({
   id: "alien-3",
   title: "Alien 3",
-  // Only revision 01 has been checked against the map and object readers.
+  // The two revisions checked against the map and object readers; revision 01 first, as the one played most here.
   codes: [],
   size: 0x80000,
-  files: { "26959752D0683298146C2A89599FA598D009651B": "US/Europe revision 01 (dump)" },
+  files: {
+    "26959752D0683298146C2A89599FA598D009651B": "US/Europe revision 01 (dump)",
+    "1F4B969592F98D2692CB06ECA550DA9C03062593": "US/Europe revision 00 (dump)",
+  },
+  save: "none",
+  runs: "runs",
+});
+export const alisiaDragoon = catalogued({
+  id: "alisia-dragoon",
+  title: "Alisia Dragoon",
+  // Known by the verified files only: every country's copy carries the same serial, and their code lies elsewhere.
+  codes: [],
+  size: 0x100000,
+  files: {
+    "69BF7A9EBCB851E0D571F93B26D785CA87621B01": "US (dump)",
+    C8A3667631FDBD4D0073E42ADA9F7199D09C0CFA: "Europe (dump)",
+    "04CF02A0004F2EBA16AF781DD55B946176BB9DBF": "Japan (dump)",
+  },
+  regions: { "04CF02A0004F2EBA16AF781DD55B946176BB9DBF": "japan" },
   save: "none",
   runs: "runs",
 });
 export const alienSoldier = catalogued({
   id: "alien-soldier",
   title: "Alien Soldier",
-  codes: ["MK-01186"],
+  codes: ["MK-01186", "G-004130"],
   size: 0x200000,
-  files: { FA141778BD6540775194D77318F27D2A934E1AC1: "Europe (Steam)" },
-  regions: { FA141778BD6540775194D77318F27D2A934E1AC1: "europe" },
+  files: { FA141778BD6540775194D77318F27D2A934E1AC1: "Europe (Steam)", "8F6EB584ED9487B8504FBC21D86783F58E6C9CD6": "Japan" },
+  regions: { FA141778BD6540775194D77318F27D2A934E1AC1: "europe", "8F6EB584ED9487B8504FBC21D86783F58E6C9CD6": "japan" },
   save: "none",
   runs: "runs",
 });
@@ -153,6 +182,34 @@ export const beyondOasis = catalogued({
     "54296F5CF1917C568BB29B0086641C282B8884BD": "japan",
   },
 });
+export const bramStokersDracula = catalogued({
+  id: "bram-stokers-dracula",
+  title: "Bram Stoker's Dracula",
+  codes: ["T-93016"],
+  size: 0x100000,
+  files: { "4EDE0E75054655ACAB63F2A41B8C57E1CF137E58": "US (dump)", D1E2BB4FEBF973E3510118D2EA71B4C6594480A9: "Europe (dump)" },
+  regions: { D1E2BB4FEBF973E3510118D2EA71B4C6594480A9: "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const bubsy = catalogued({
+  id: "bubsy",
+  title: "Bubsy in Claws Encounters of the Furred Kind",
+  codes: ["T-119026"],
+  size: 0x200000,
+  files: { "719140754763E5062947EF9E76EE748CFAD38202": "US/Europe (dump)" },
+  save: "none",
+  runs: "runs",
+});
+export const bubsy2 = catalogued({
+  id: "bubsy-2",
+  title: "Bubsy II",
+  codes: ["T-119136"],
+  size: 0x200000,
+  files: { "0CFB6C619798BA47F35069DEA094FBC96F974ECB": "US/Europe (dump)" },
+  save: "none",
+  runs: "runs",
+});
 export const buckRogers = catalogued({
   id: "buck-rogers",
   title: "Buck Rogers: Countdown to Doomsday",
@@ -161,6 +218,16 @@ export const buckRogers = catalogued({
   files: { "89C39F00745F2A8798FE985AD8CE28411B977F9E": "US/Europe (dump)" },
   save: "ram",
   undeclaredSave: ODD_8K,
+  runs: "runs",
+});
+export const chakan = catalogued({
+  id: "chakan",
+  title: "Chakan: The Forever Man",
+  // Known by the verified file only: no other copy has been compared.
+  codes: [],
+  size: 0x100000,
+  files: { "7EAE088F0B15E4BCD9A6A38849DF5A20446BE548": "US/Europe (dump)" },
+  save: "none",
   runs: "runs",
 });
 export const castleOfIllusion = catalogued({
@@ -187,6 +254,25 @@ export const castlevaniaBloodlines = catalogued({
   save: "none",
   runs: "runs",
 });
+export const chuckRock = catalogued({
+  id: "chuck-rock",
+  title: "Chuck Rock",
+  codes: ["T-70036"],
+  size: 0x100000,
+  files: { "832A18EB028630E31B5BACD05F9694F4A827268B": "Europe (dump)" },
+  regions: { "832A18EB028630E31B5BACD05F9694F4A827268B": "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const chuckRock2 = catalogued({
+  id: "chuck-rock-2",
+  title: "Chuck Rock II: Son of Chuck",
+  codes: ["T-115016"],
+  size: 0x100000,
+  files: { F5DC902A3D722842A4FB536644102DE600E7DCA3: "US (dump)" },
+  save: "none",
+  runs: "runs",
+});
 export const columns = catalogued({
   id: "columns",
   title: "Columns",
@@ -196,12 +282,45 @@ export const columns = catalogued({
   save: "none",
   runs: "runs",
 });
+export const comixZone = catalogued({
+  id: "comix-zone",
+  title: "Comix Zone",
+  codes: ["MK-1569", "G-4132"],
+  size: 0x200000,
+  files: {
+    E8747EEFDF61172BE9DA8787BA5BE447EC73180F: "US (dump)",
+    "9523CF8E485A3246027F5A02ECBCEE3C5BA690F0": "Europe (dump)",
+    "44F8C2A102971D0AFCB0D9BD9081CCF51FF830A9": "Japan (dump)",
+  },
+  // Each release stops at its own screen on any other console.
+  regions: {
+    "9523CF8E485A3246027F5A02ECBCEE3C5BA690F0": "europe",
+    "44F8C2A102971D0AFCB0D9BD9081CCF51FF830A9": "japan",
+  },
+  sixButton: true,
+  save: "none",
+  runs: "runs",
+});
 export const crackDown = catalogued({
   id: "crack-down",
   title: "Crack Down",
   codes: ["T-47046"],
   size: 0x80000,
   files: { "949CD961A99E9C35388CF6A4DB5E866102ED27A2": "US (Steam)" },
+  save: "none",
+  runs: "runs",
+});
+// The module in crue-ball/ is this line plus widescreen, a page and buttons, for the US/Europe copy; the Japanese one plays plainly.
+export const crueBall = catalogued({
+  id: "crue-ball",
+  title: "Crue Ball",
+  codes: ["T-50386"],
+  size: 0x80000,
+  files: {
+    F0C62F1BEB4126D1D1D1B634D11FCD81F2723704: "US/Europe (dump)",
+    "1CEB4370DACAA8E3AB4B8BEB6FF008DB269D0387": "Japan (dump)",
+  },
+  regions: { "1CEB4370DACAA8E3AB4B8BEB6FF008DB269D0387": "japan" },
   save: "none",
   runs: "runs",
 });
@@ -260,6 +379,16 @@ export const ecco2 = catalogued({
   save: "none",
   runs: "runs",
 });
+// The module in ecco-jr/ is this line plus a wide view and a map, under the same id.
+export const eccoJr = catalogued({
+  id: "ecco-jr",
+  title: "Ecco Jr.",
+  codes: ["MK-1554"],
+  size: 0x100000,
+  files: { "0B493EF23874F82606D4FD22C2380B289247AA9F": "US (dump)" },
+  save: "none",
+  runs: "runs",
+});
 export const fantasticDizzy = catalogued({
   id: "fantastic-dizzy",
   title: "Fantastic Dizzy",
@@ -269,6 +398,20 @@ export const fantasticDizzy = catalogued({
     DDDA3664E0E7E2999815CCE50E3C02170A8FEC52: "US/Europe (dump a1)",
     B320174D3B43F30B477818A27B4DA30462A52003: "US/Europe (dump c)",
   },
+  save: "none",
+  runs: "runs",
+});
+export const ghoulsNGhosts = catalogued({
+  id: "ghouls-n-ghosts",
+  title: "Ghouls 'n Ghosts",
+  codes: ["00004013"],
+  size: 0xa0000,
+  files: {
+    AAB6D20F01DB51576B1D7CAFAB46E613DDDF7F8A: "US/Europe revision 02 (dump)",
+    "3A3E9EB5CAAF6CFB75E99ED2843D58B3DDA7284F": "US/Europe revision 01 (dump)",
+    A08A5764DC8651D31EF72466028CFB87FB6DD166: "Japan (dump)",
+  },
+  regions: { A08A5764DC8651D31EF72466028CFB87FB6DD166: "japan" },
   save: "none",
   runs: "runs",
 });
@@ -318,6 +461,15 @@ export const goldenAxe3 = catalogued({
   save: "none",
   runs: "runs",
 });
+export const greendog = catalogued({
+  id: "greendog",
+  title: "Greendog: The Beached Surfer Dude!",
+  codes: ["MK-1035"],
+  size: 0x80000,
+  files: { FE47514E9AEECABAED954A65D7241079DFEC3D9E: "US/Europe (dump)" },
+  save: "none",
+  runs: "runs",
+});
 export const gunstarHeroes = catalogued({
   id: "gunstar-heroes",
   title: "Gunstar Heroes",
@@ -333,7 +485,43 @@ export const herzogZwei = catalogued({
   // Known by the verified file only: altered copies around carry the same serial.
   codes: [],
   size: 0x80000,
-  files: { "8F7262102C2B2334F0BC88EE6FD6B08797919176": "US/Europe (dump)" },
+  files: {
+    "8F7262102C2B2334F0BC88EE6FD6B08797919176": "US/Europe (dump)",
+    "851BE7ABAD64A4FB05E4C51CE26FBE5EFE12EA42": "Japan (dump)",
+  },
+  regions: { "851BE7ABAD64A4FB05E4C51CE26FBE5EFE12EA42": "japan" },
+  save: "none",
+  runs: "runs",
+});
+export const fantasia = catalogued({
+  id: "fantasia",
+  title: "Fantasia",
+  codes: ["MK-1021"],
+  size: 0x80000,
+  files: {
+    E3BA172D93505F8E0C1763B600F68AF11B68F261: "US/Japan revision 01 (dump)",
+    E1D84357EB8DFB972F22E80B8D26A0B66167F69E: "US (dump)",
+    CE0F0813878700E78B3819FF0DB49BD297ADD09E: "Europe (dump)",
+  },
+  regions: { CE0F0813878700E78B3819FF0DB49BD297ADD09E: "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const hook = catalogued({
+  id: "hook",
+  title: "Hook",
+  codes: ["T-93026"],
+  size: 0x100000,
+  files: { "67031AF6EC4B771BD8D69A44C9945562A063593E": "US (dump)" },
+  save: "none",
+  runs: "runs",
+});
+export const jamesPond2 = catalogued({
+  id: "james-pond-2",
+  title: "James Pond II: Codename RoboCod",
+  codes: ["T-50296"],
+  size: 0x80000,
+  files: { E00C9AB1F22AEED3031ED9DD985539AA6E31A7A4: "US/Europe (dump)" },
   save: "none",
   runs: "runs",
 });
@@ -356,14 +544,97 @@ export const kidChameleon = catalogued({
   save: "none",
   runs: "runs",
 });
+// The module in faery-tale-adventure/ is this line plus its second-screen pages, under the same id.
+export const faeryTale = catalogued({
+  id: "faery-tale-adventure",
+  title: "The Faery Tale Adventure",
+  codes: ["T-50156"],
+  size: 0x80000,
+  files: { "5D9A448D741743C7E75E5FE462E0DA0EA3D18A13": "US and Europe (dump)" },
+  save: "none",
+  runs: "runs",
+});
 // The module in landstalker/ is this line plus a wide view, under the same id.
+export const lemmingsGame = catalogued({
+  id: "lemmings",
+  title: "Lemmings",
+  codes: ["T-15063", "MK-1704"],
+  size: 0x100000,
+  files: {
+    "61D468378C06A3D1044A8E11255294B46D0C094D": "Japan/US revision 01 (dump)",
+    "83AEBF600069CF053282E813D3AB4910F586706E": "Japan/US revision 00 (dump)",
+    F4B86031E348EDB4DCFFAF969998F368955828CE: "Europe (dump)",
+  },
+  regions: { F4B86031E348EDB4DCFFAF969998F368955828CE: "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const humansGame = catalogued({
+  id: "the-humans",
+  title: "The Humans",
+  codes: ["T-83046"],
+  size: 0x100000,
+  files: { "21AD6238EDF0AA0563782EF17439B0C73A668059": "US (dump)" },
+  save: "none",
+  runs: "runs",
+});
+export const lemmings2Game = catalogued({
+  id: "lemmings-2",
+  title: "Lemmings 2: The Tribes",
+  codes: ["T-113036"],
+  size: 0x200000,
+  files: { "1DE84F5C9B25F6AF4C2C3E18BB710B9572FC0A10": "US (dump)" },
+  // The same product code; only its header's region, Europe alone, and its checksum tell it apart.
+  regions: { B56F9E78DEE0186C8F8103C7D125E8B497EB0196: "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const cannonFodderGame = catalogued({
+  id: "cannon-fodder",
+  title: "Cannon Fodder",
+  codes: ["T-070366"],
+  size: 0x180000,
+  files: { CED5F0967E30C3B4C4C2A81007A7DB2910B1885D: "Europe (dump)" },
+  regions: { CED5F0967E30C3B4C4C2A81007A7DB2910B1885D: "europe" },
+  save: "none",
+  runs: "runs",
+});
 export const landstalker = catalogued({
   id: "landstalker",
   title: "Landstalker",
   codes: ["MK-1353"],
   size: 0x200000,
-  files: { "24345E29427B000B90DF778965DD8834300A9DDE": "US (Steam, dump)" },
+  files: {
+    "24345E29427B000B90DF778965DD8834300A9DDE": "US (Steam, dump)",
+    "86DB4B22B54E8583E35717927AD66B7535BF33B4": "France (dump)",
+  },
+  regions: { "86DB4B22B54E8583E35717927AD66B7535BF33B4": "europe" },
   save: "ram",
+  runs: "runs",
+});
+export const microMachines = catalogued({
+  id: "micro-machines",
+  title: "Micro Machines",
+  // Its header has neither a name nor a product code: known by the checked files only.
+  codes: [],
+  size: 0x80000,
+  files: {
+    "6C822AB42A37657AA2A4E70E44B201F8E8365A98": "US/Europe (dump)",
+    // Blue menus; everything lies 4 bytes earlier. It runs, without the widescreen and the page.
+    BBCF8A40E7BFE09225FDC8FC3F22F8B8CC710D06: "US/Europe, other edition (dump)",
+  },
+  save: "none",
+  runs: "runs",
+});
+export const newZealandStory = catalogued({
+  id: "new-zealand-story",
+  title: "The New Zealand Story",
+  codes: ["T-11013"],
+  size: 0x80000,
+  files: {
+    "07B75C12667C6C5620AA9143B4C5F35B76B15418": "Japan (dump)",
+  },
+  save: "none",
   runs: "runs",
 });
 export const mightAndMagic = catalogued({
@@ -426,12 +697,53 @@ export const ringsOfPower = catalogued({
   eeprom: "ea",
   runs: "runs",
 });
+export const rangerX = catalogued({
+  id: "ranger-x",
+  title: "Ranger X",
+  codes: ["MK-1076", "G-004097"],
+  size: 0x100000,
+  files: {
+    "2611C818ECB53EDC7D561FCE1A349ACAD6ABFF4A": "US (dump)",
+    "53908EE1C47F0D9D49E81FC295379552E2198948": "Europe (dump)",
+    "0006F55E826148CFF9E717B582A39A04ADF100DF": "Japan (dump)",
+  },
+  regions: { "53908EE1C47F0D9D49E81FC295379552E2198948": "europe", "0006F55E826148CFF9E717B582A39A04ADF100DF": "japan" },
+  save: "none",
+  runs: "runs",
+});
+export const robocopVersusTheTerminator = catalogued({
+  id: "robocop-versus-the-terminator",
+  title: "RoboCop Versus The Terminator",
+  codes: ["T-70166", "T-70216"],
+  size: 0x200000,
+  files: {
+    B67B708006145406F2A8DACB237517EDEDEC359A: "US (dump)",
+    "21348F50CCB0031108CE3FB999026688E9BEF4ED": "Europe (dump)",
+  },
+  regions: { "21348F50CCB0031108CE3FB999026688E9BEF4ED": "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const riskyWoods = catalogued({
+  id: "risky-woods",
+  title: "Risky Woods",
+  codes: [],
+  size: 0x100000,
+  files: { "5664FEBF187D26274996C888778B0FF5268474F2": "US/Europe (dump)" },
+  save: "none",
+  runs: "runs",
+});
 export const ristar = catalogued({
   id: "ristar",
   title: "Ristar",
-  codes: ["MK-1555"],
+  codes: ["MK-1555", "G-4126"],
   size: 0x200000,
-  files: { "1D15FF596DD4F3B2C1212A2E0C6E2B72F62C001E": "US/Europe (Steam)" },
+  files: {
+    "1D15FF596DD4F3B2C1212A2E0C6E2B72F62C001E": "US/Europe (Steam)",
+    A4DD8DC0B673AFE7372BA9C05C8D6090302DCF4E: "Japan/Korea (dump)",
+  },
+  // It stops with a message on any other console.
+  regions: { A4DD8DC0B673AFE7372BA9C05C8D6090302DCF4E: "japan" },
   save: "none",
   runs: "runs",
 });
@@ -440,7 +752,82 @@ export const revengeOfShinobi = catalogued({
   title: "The Revenge of Shinobi",
   codes: ["00001105"],
   size: 0x80000,
-  files: { B1044E3B782351E69EBA0ABC94A3F08C379C27BC: "World (Steam)" },
+  files: {
+    B1044E3B782351E69EBA0ABC94A3F08C379C27BC: "World (Steam)",
+    "7ED6F142884A08BB3C07A2E6E35405440343502F": "World revision 03 (dump)",
+    "76AF6CA97DF08F2370F3A7FC2311781A0F147F4B": "World revision 02 (dump)",
+    A88546E159BC882BF05EBA66C09A3B21DEE4154E: "World revision 01 (dump)",
+    D5807A44D2059AA4FF27ECB7BDC749FBB0382550: "World revision 00 (dump)",
+  },
+  save: "none",
+  runs: "runs",
+});
+export const jurassicPark = catalogued({
+  id: "jurassic-park",
+  title: "Jurassic Park",
+  codes: ["MK-1056"],
+  size: 0x200000,
+  files: {
+    E7A1F49D362B5C7E13D9C7942D4A83FE003CFBD2: "US (dump)",
+    "2DCA183DDB79805B6300D8FCCA1163FCE88DD9DB": "Europe (dump)",
+    D5D0E2ED4C00435EC4A343583BB399B07927DE21: "Japan (dump)",
+  },
+  regions: { "2DCA183DDB79805B6300D8FCCA1163FCE88DD9DB": "europe", D5D0E2ED4C00435EC4A343583BB399B07927DE21: "japan" },
+  save: "none",
+  runs: "runs",
+});
+export const shadowDancer = catalogued({
+  id: "shadow-dancer",
+  title: "Shadow Dancer: The Secret of Shinobi",
+  codes: ["00001114"],
+  size: 0x80000,
+  files: { C5F096B08470A564A737140B71247748608C32B6: "World (dump)" },
+  save: "none",
+  runs: "runs",
+});
+export const rockNRollRacing = catalogued({
+  id: "rock-n-roll-racing",
+  title: "Rock n’ Roll Racing",
+  codes: ["T-125056"],
+  size: 0x100000,
+  files: {
+    "9793572B6D64C85C1ADD0721C3BE388AC18777D6": "US (dump)",
+    C4D84425C007711F006A67D6577FD90F421605E5: "Europe (dump)",
+  },
+  regions: { C4D84425C007711F006A67D6577FD90F421605E5: "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const legendOfGalahad = catalogued({
+  id: "legend-of-galahad",
+  title: "The Legend of Galahad",
+  codes: ["T-50406"],
+  size: 0x100000,
+  files: { "3368AF01DA1F3F9E0EA7C80783170AEB08F5C24D": "US, Europe (dump)" },
+  save: "none",
+  runs: "runs",
+});
+export const theTerminator = catalogued({
+  id: "the-terminator",
+  title: "The Terminator",
+  codes: ["T-70026"],
+  size: 0x100000,
+  files: { C8EE275F2E30AAF6AD713C6CD915A4EDE65328E0: "Europe (dump)" },
+  regions: { C8EE275F2E30AAF6AD713C6CD915A4EDE65328E0: "europe" },
+  save: "none",
+  runs: "runs",
+});
+export const rocketKnightAdventures = catalogued({
+  id: "rocket-knight-adventures",
+  title: "Rocket Knight Adventures",
+  codes: ["T-95046", "T-95063"],
+  size: 0x100000,
+  files: {
+    "49634BB09C38FA03549577F977E6AFB6CEBAAC48": "US (dump)",
+    CB741F868B0EBA17819A27E37CDA96F33674C342: "Europe (dump)",
+    "76D33C8549CD86CB1A4D17AC6EB8DD47C2F07D03": "Japan (dump)",
+  },
+  regions: { CB741F868B0EBA17819A27E37CDA96F33674C342: "europe", "76D33C8549CD86CB1A4D17AC6EB8DD47C2F07D03": "japan" },
   save: "none",
   runs: "runs",
 });
@@ -544,6 +931,16 @@ export const spaceHarrier2 = catalogued({
   codes: ["00004002"],
   size: 0x80000,
   files: { DB4285E4FFB69AA9F1CA68C4103FBFD0843F7B86: "Japan/US (Steam)" },
+  save: "none",
+  runs: "runs",
+});
+export const speedball2 = catalogued({
+  id: "speedball-2",
+  title: "Speedball 2: Brutal Deluxe",
+  codes: ["T-69026", "T-70086"],
+  size: 0x80000,
+  files: { "4598F1714FD05E74AB758C09263F7948C8CA1883": "US (dump)", "9C989B31DE7DE38BC488F825575B7F6C1DB9DBEE": "Europe (dump)" },
+  regions: { "9C989B31DE7DE38BC488F825575B7F6C1DB9DBEE": "europe" },
   save: "none",
   runs: "runs",
 });
@@ -672,6 +1069,20 @@ export const toejamAndEarl = catalogued({
   codes: [],
   size: 0x100000,
   files: { "7F82D8B57FFF88BDCA5D8AFF85B01E231DC1239A": "US revision 00 (dump)" },
+  save: "none",
+  runs: "runs",
+});
+export const vectorman = catalogued({
+  id: "vectorman",
+  title: "Vectorman",
+  // Known by whole files only: every copy around carries the same serial, whatever was altered.
+  codes: [],
+  size: 0x200000,
+  files: {
+    "57A64D08028B539DC236A693D383F2E1269A5DD4": "US/Europe (dump)",
+    "3E03440567D0A1950BC312312964A40937598C20": "US/Europe, console check altered (dump)",
+    "5A7AA211195534C963B7A282F66F2F240BC74CE9": "US/Europe, region letter altered (dump)",
+  },
   save: "none",
   runs: "runs",
 });

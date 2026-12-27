@@ -2,7 +2,7 @@
 // Address structure reference: https://github.com/OriginalSwayze/crusader-of-centy-recomp/blob/main/runtime/src/widescreen.c
 // Confirmed independently against both console name-table scroll and tile entries.
 import { placeHud } from "./hud.ts";
-import type { WideViewRules } from "../../machine/src/game.ts";
+import type { OwnSizePiece, WideViewRules } from "../../machine/src/game.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
 import { wideRenderer, type MapSource, type WideRenderer } from "../../wideview/render.ts";
 import { s16, u16 } from "../shared/bytes.ts";
@@ -29,12 +29,13 @@ export function field(machine: Genesis): Field | null {
   const { ram, vdp } = machine;
   const { reg, vram, vsram } = vdp;
   const area = u16(ram, 0xfe76);
-  if (!area || area === 0xffff || !u16(ram, 0xac00) || u16(ram, 0xa4de)) return null;
+  if (area === 0xffff || !u16(ram, 0xac00) || u16(ram, 0xa4de)) return null;
   if (!(reg[12] & 1) || reg[16] !== 1 || reg[11] & 7) return null;
   const stride = u16(ram, 0xa518),
     rows = u16(ram, 0xa51c) + 1;
   if (!stride || stride & 1 || u16(ram, 0xa51a) !== stride - 2 || MAP + stride * rows > CAMERA_FIELDS) return null;
 
+  if (area === 0) return world(machine, stride, rows);
   const bx = s16(ram, 0xa504),
     by = s16(ram, 0xa506);
   const px = u16(ram, 0xa50c),
@@ -55,6 +56,19 @@ export function field(machine: Genesis): Field | null {
   return { area, layer, stride, rows, x, y, hs, vs };
 }
 
+/**
+ * The world map: the same blocks and layout on plane A, but its routine keeps no block registers. The
+ * plane stands a whole number of blocks away from the world, so the camera's rounding finds the place.
+ */
+function world({ ram, vdp }: Genesis, stride: number, rows: number): Field | null {
+  const hs = u16(vdp.vram, (vdp.reg[13] & 63) << 10) & 511;
+  const vs = vdp.vsram[0] & 255;
+  const x = Math.round((s16(ram, 0xa4f2) + hs) / 16) * 16 - hs;
+  const y = Math.round((s16(ram, 0xa4f6) - vs) / 16) * 16 + vs;
+  if (x < 0 || y < 0 || x + 320 > stride * 8 || y + 224 > rows * 16) return null;
+  return { area: 0, layer: 0, stride, rows, x, y, hs, vs };
+}
+
 /** A map word selects four tile words, in reading order, from the block dictionary. */
 export function mapEntry(ram: Uint8Array, stride: number, rows: number, x: number, y: number): number {
   if (x < 0 || y < 0 || x >= stride || y >= rows * 2) return 0;
@@ -68,6 +82,8 @@ export class CentyWideView implements WideViewRules, MapSource {
   forceConsole = false;
   panelsAtEdges = true;
   readonly movesPanels = true;
+  drawsOwnSize = false;
+  ownSizePieces: OwnSizePiece[] = [];
   scene = "console";
   readonly originX = new Int32Array(2);
   readonly originY = new Int32Array(2);
@@ -112,11 +128,15 @@ export class CentyWideView implements WideViewRules, MapSource {
     const current = this.current;
     if (!current) return 0;
     if (layer === current.layer) return mapEntry(this.machine.ram, current.stride, current.rows, cellX, cellY);
-    // In the town the moving shadow layer is stored complete in the other hardware plane.
-    // Unchecked areas use the ground map alone in the margins until their overlay is verified.
-    return current.area === 1 && current.layer === 1
-      ? u16(this.machine.vdp.vram, this.overlay + ((cellY & 31) * 64 + (cellX & 63)) * 2)
-      : 0;
+    // The world map's other layer (the roads found, the names) is written for the console's own picture only,
+    // with old scraps around it: the land beside it goes without.
+    if (current.area === 0) {
+      const from = this.originX[layer];
+      if (cellX < from >> 3 || cellX > (from + 319) >> 3) return 0;
+    }
+    // The other layer (shadows, clouds, snow) stands whole in its hardware plane in every area and
+    // scrolls at its own speed. The field routines only ever stream the ground, so it repeats truly.
+    return u16(this.machine.vdp.vram, this.overlay + ((cellY & 31) * 64 + (cellX & 63)) * 2);
   }
 
   cover(cellX: number, cellY: number): number {
@@ -129,11 +149,15 @@ export class CentyWideView implements WideViewRules, MapSource {
     // is still drawn. Never let the stale layout supply margins.
     this.spriteSet.fill(0);
     if (!this.place() || renderer.mapMismatches(this, this.primary, 0) !== 0) return false;
-    if (this.panelsAtEdges) placeHud(this.machine, this.spriteSet, this.spriteEntry, this.viewWidth, this.viewHeight);
+    if (this.panelsAtEdges) {
+      const { spriteSet, spriteEntry, viewWidth, viewHeight, drawsOwnSize } = this;
+      this.ownSizePieces = placeHud(this.machine, spriteSet, spriteEntry, viewWidth, viewHeight, drawsOwnSize);
+    }
     return true;
   }
 
   beforeFrame(): boolean {
+    this.ownSizePieces = []; // none unless this frame's picture is drawn wide (ready)
     const renderer = wideRenderer(this.machine);
     if (!renderer) return false;
     const requested = !this.forceConsole && (this.viewWidth > 320 || this.viewHeight > 224);

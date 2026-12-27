@@ -66,6 +66,9 @@ export const SHADOWRUN_PANEL_TEXT: PanelStyleText = {
   ${on} .sr-deck.skinny *, ${on} .sr-head.skinny *, ${on} .sr-goals.skinny *{font-size:var(--gs-small)}
   ${on} .sr-deck.skinny .sr-title, ${on} .sr-goals.skinny .sr-goal-title{font-size:var(--gs-body)}
   ${on} .sr-deck .sr-tag{color:var(--gs-steel)}
+  /* A counter's table: better in white, worse in red, each with its word; the answer's title follows. */
+  ${on} .sr-deck .sr-word.good{color:var(--gs-white)}
+  ${on} .sr-deck .sr-word.bad, ${on} .sr-deck .sr-answer.bad .sr-title{color:#ff8680}
   /* Keep metallic button/tab bevels crisp without crowding 7 mm touch targets or tab titles. */
   ${on}, ${surface} { --gs-button-fw: calc(var(--gs-step) * 1.6); }
   ${surface} .pp-nav .pp-name, ${surface} .pp-tabs button, ${surface} .pp-list button, ${surface} .pp-back-game {

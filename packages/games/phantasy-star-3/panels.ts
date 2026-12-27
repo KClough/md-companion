@@ -50,6 +50,11 @@ import type {
 } from "../phantasy-star-4/panels.ts";
 import { u16 as word, u32 } from "../shared/bytes.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import type { CompareView } from "./compare.ts";
+import type { BattleView } from "./battle.ts";
+import type { FamilyView, WorldsView } from "./generations.ts";
+import type { Asked } from "./companion/storypanels.ts";
+import { isJapanese, kanaName } from "./japanese.ts";
 
 export const PARTY_LESS_ONE = 0xd026;
 export const PARTY_RECORDS = 0xd050;
@@ -74,8 +79,22 @@ export const LEADER_X = 0x08;
 export const LEADER_Y = 0x0a;
 export const PLACE_OFFSET = 128;
 
-/** The party in the game's order, from one snapshot; empty when the record does not look like one. */
-export function partyView(ram: Uint8Array): MemberView[] {
+/** A name of at most `most` codes ended by $FC, as this copy writes it: plain letters, or the Japanese codes. */
+export function nameAt(from: Uint8Array, at: number, most: number, japanese: boolean): string {
+  let length = 0;
+  while (length < most && from[at + length] !== NAME_END) length++;
+  const codes = from.subarray(at, at + length);
+  if (japanese) return kanaName(codes);
+  return Array.from(codes, (b) => (b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : " "))
+    .join("")
+    .trim();
+}
+
+/**
+ * The party in the game's order, from one snapshot; empty when the record does not look like one.
+ * `japanese`: the ROM is a Japanese copy (japanese.ts).
+ */
+export function partyView(ram: Uint8Array, japanese = false): MemberView[] {
   const count = word(ram, PARTY_LESS_ONE) + 1;
   if (count < 1 || count > MAX_PARTY) return [];
   const out: MemberView[] = [];
@@ -83,19 +102,13 @@ export function partyView(ram: Uint8Array): MemberView[] {
     const offset = word(ram, PARTY_RECORDS + i * 2);
     if (offset < RECORD_BYTES || offset > RECORD_BYTES * MAX_PARTY || offset % RECORD_BYTES) return [];
     const base = RECORDS + offset;
-    let name = "";
-    for (let k = 0; k < 8; k++) {
-      const b = ram[base + NAME_AT + k];
-      if (b === NAME_END) break;
-      name += b >= 0x20 && b < 0x7f ? String.fromCharCode(b) : " ";
-    }
     const hp = word(ram, base + HP_AT);
     const hpMax = word(ram, base + HP_MAX_AT);
     const level = word(ram, base + LEVEL_AT);
     if (hpMax === 0 || level === 0 || hpMax > 9999 || level > 999) return [];
     const usesTech = (ram[base + CHARACTER_ID] & TECH_USERS) !== 0;
     out.push({
-      name: name.trim() || String(i + 1),
+      name: nameAt(ram, base + NAME_AT, 8, japanese) || String(i + 1),
       level,
       hp,
       hpMax,
@@ -325,10 +338,14 @@ export class ExploredMap {
 /** The scene number of a battle (the byte pair at $D022). */
 export const SCENE = 0xd022;
 export const BATTLE_SCENE = 562;
+/** The scene of the very last battle, drawn over a ground of its own ($5710 sets it). */
+const LAST_BATTLE = 0x3b2;
+/** True while a battle is on. */
+export const inBattle = (ram: Uint8Array): boolean => word(ram, SCENE) === BATTLE_SCENE || word(ram, SCENE) === LAST_BATTLE;
 
 /** What the game is doing, for following it: "battle" (the battle scene), "walking" (a map with no battle or text box, as ExploredMap.take reads it), "other". */
 export function sceneOf(ram: Uint8Array): Scene {
-  if (word(ram, SCENE) === BATTLE_SCENE) return "battle";
+  if (inBattle(ram)) return "battle";
   return LAYOUT.onMap(ram) && word(ram, WINDOW_ROUTINE) & 0x8000 ? "walking" : "other";
 }
 /**
@@ -338,23 +355,23 @@ export function sceneOf(ram: Uint8Array): Scene {
  * $FC); at +$3C a long ROM pointer to the enemy's data, whose word at +$0A is its full hit points.
  */
 export const ENEMY_OBJECTS = 0xc980;
-const ENEMY_SLOTS = 8;
+export const ENEMY_SLOTS = 8;
+const ROM_HEADER_END = 0x200;
 
 /** The enemies of the battle under way; call only in battle. Names and full hit points come from the ROM. Pure. */
 export function enemiesView(ram: Uint8Array, rom: Uint8Array | null): EnemyView[] {
   const out: EnemyView[] = [];
+  const japanese = isJapanese(rom);
   for (let n = 0; n < ENEMY_SLOTS; n++) {
     const o = ENEMY_OBJECTS + n * 0x40;
     if (!(ram[o] & 0x80)) continue;
-    const nameAt = u32(ram, o + 0x34);
+    const named = u32(ram, o + 0x34);
     const dataAt = u32(ram, o + 0x3c);
-    // Other objects (attack effects) share the table: an enemy's two pointers lie in the ROM.
-    if (!rom || nameAt >= rom.length || dataAt + 0x0c > rom.length) continue;
-    let name = "";
-    for (let k = 0; k < 12 && rom[nameAt + k] !== 0xfc; k++)
-      name += rom[nameAt + k] >= 0x20 && rom[nameAt + k] < 0x7f ? String.fromCharCode(rom[nameAt + k]) : " ";
+    // Other objects share the table (attack effects; a technique's has 0 in both places): an enemy's two
+    // pointers lie in the ROM, past its vectors and header.
+    if (!rom || named < ROM_HEADER_END || dataAt < ROM_HEADER_END || named >= rom.length || dataAt + 0x0c > rom.length) continue;
     out.push({
-      name: name.trim() || `Enemy ${out.length + 1}`,
+      name: nameAt(rom, named, 12, japanese) || `Enemy ${out.length + 1}`,
       hp: Math.max(0, (word(ram, o + 0x32) << 16) >> 16),
       hpMax: word(rom, dataAt + 0x0a),
     });
@@ -373,7 +390,7 @@ export interface Spot {
 
 /** The party and plane A's camera on the map in work RAM; null off a map or in a battle. */
 export function spotOf(ram: Uint8Array): Spot | null {
-  if (!LAYOUT.onMap(ram) || word(ram, SCENE) === BATTLE_SCENE) return null;
+  if (!LAYOUT.onMap(ram) || inBattle(ram)) return null;
   const [columns, rows] = LAYOUT.size(ram);
   const [cameraX, cameraY] = LAYOUT.cameras(ram);
   const x = word(ram, LEADER + LEADER_X) - PLACE_OFFSET;
@@ -390,21 +407,24 @@ export function spotOf(ram: Uint8Array): Spot | null {
  * handler (the long at +4) is ROM $17F3E. That handler takes the chest's number from the subtype byte
  * (+1) and keeps it in the byte at +$32, places the object from the table at ROM $180B6 (6 bytes a
  * chest), and draws it open when the flag byte $FFBCA0 + number is set (the public disassembly's
- * `treasure_chest_flags`; opening the cell's two chests set $FFBCA0 and $FFBCA1).
+ * `treasure_chest_flags`; opening the cell's two chests set $FFBCA0 and $FFBCA1). On the Japanese
+ * cartridge the handler is $17DB8.
  */
 export const OBJECTS = 0xc300;
 export const OBJECTS_END = 0xc980;
 export const OBJECT_BYTES = 0x40;
 export const CHEST_HANDLER = 0x17f3e;
+export const CHEST_HANDLER_JP = 0x17db8;
 export const CHEST_NUMBER_AT = 0x32;
 export const CHEST_FLAGS = 0xbca0;
 
 /** The chests in the object table, in the map's pixels, open or shut. */
-export function chestsOf(ram: Uint8Array): ChestDetail[] {
+export function chestsOf(ram: Uint8Array, japanese = false): ChestDetail[] {
   const out: ChestDetail[] = [];
+  const handler = japanese ? CHEST_HANDLER_JP : CHEST_HANDLER;
   const [columns, rows] = LAYOUT.size(ram);
   for (let o = OBJECTS; o < OBJECTS_END; o += OBJECT_BYTES) {
-    if (!(ram[o] & 0x80) || u32(ram, o + 4) !== CHEST_HANDLER) continue;
+    if (!(ram[o] & 0x80) || u32(ram, o + 4) !== handler) continue;
     const x = word(ram, o + LEADER_X) - PLACE_OFFSET;
     const y = word(ram, o + LEADER_Y) - PLACE_OFFSET;
     if (x < 0 || y < 0 || x >= columns << 5 || y >= rows << 5) continue;
@@ -420,6 +440,13 @@ export interface PanelViews {
   scene?: Scene;
   /** In battle the enemies; absent out of battle (the party panel then shows the compact battle view). */
   enemies?: EnemyView[];
+  /** The same battle in figures (battle.ts); absent out of battle. */
+  fight?: BattleView;
+  /** The family so far and the marriage to come, and the worlds with their tunnels (generations.ts). */
+  family?: FamilyView;
+  worlds?: WorldsView;
+  /** What the player asked to be shown on those two pages (companion/storypanels.ts). */
+  asked?: Asked;
   /** The game's window font and colours once read from the console, for "Second screen theme: Game" (gamestyle.ts). */
   gameStyle?: GameStyleView | null;
   /** Outside battle, where the story flags tell it: what to do next (goals.ts). */
@@ -431,4 +458,6 @@ export interface PanelViews {
   unexplored?: UnexploredMode;
   /** On a map whose picture is not built yet: the Map panel says "Loading". */
   loading?: boolean;
+  /** What the choice on the console's screen changes, or a level just gained (compare.ts); absent otherwise. */
+  compare?: CompareView;
 }

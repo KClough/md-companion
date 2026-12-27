@@ -11,16 +11,20 @@ import { SF_STYLE, sfLookFits } from "../gamestyle.ts";
 export const SF_PANEL_TEXT: PanelStyleText = {
   bodyMm: 5,
   headMm: 6.2,
-  heads: [".sf1 > b", ".sf1 .card b"],
-  small: [".sf1 .note"],
-  muted: [".sf1 .note", ".sf1 .dear"],
+  heads: [".sf1 > b", ".sf1 .card b", ".sf1 h3", ".sf1 .num"],
+  muted: [],
+  digitColumns: [".sf1 table"],
   buttons: [".sf1 button"],
   accept: sfLookFits,
   extraCss: (on) => `
   ${on} .sf1 { color: var(--gs-text); line-height: 1.2; font-family: var(--gs-font), system-ui, sans-serif; }
   ${on} .sf1 > b, ${on} .sf1 .card b { color: var(--gs-gold, #eeaa44); }
-  ${on} .sf1 .card b.dear { color: var(--gs-peach, #eeccaa); }
+  ${on} .sf1 .card b.dear { color: #ffaaa5; }
+  ${on} .sf1.page h3 { color: var(--gs-gold, #eeaa44); }
+  ${on} .sf1.page h3.bad { color: #ffaaa5; }
+  ${on} .sf1.page .key { font-family: inherit; }
   ${on} .sf1 .card { border-top: 2px solid var(--gs-bronze, #884400); }
+  ${on} .sf1 .force .card { border: 2px solid var(--gs-bronze, #884400); }
   ${on} .sf1 .low { color: #ff8b82; }
   ${on} .sf1 .up { color: #56d364; }
   /* Buttons are thumb targets: 12 units (98 px, 7 mm on the Duo). */

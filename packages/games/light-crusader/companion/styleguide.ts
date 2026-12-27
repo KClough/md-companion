@@ -22,20 +22,20 @@ export const STYLE_GUIDE: StyleGuideData = {
     },
     small: {
       scale: "small",
-      where: "the jump figures' names, element names, the map's key and notes",
-      sample: [["Height above floor"]],
+      where: "the jump figures' names, element names, the keys of the diagram and the map, and notes",
+      sample: [["Jump reach"]],
     },
     heading: {
       scale: "head",
-      where: "the floor and room line, on the Status panel and in the margin",
-      sample: [["Floor B1  Room 3", "gold"]],
+      where: "the floor, on the Map and Status panels and in the margin",
+      sample: [["Floor B1", "gold"]],
     },
     figures: {
       scale: "body",
-      where: "height, landing time and floor heights on the Jump panel",
+      where: "landing time and the floor under it on the Jump panel",
       sample: [
-        ["24 px  ", "gold"],
-        ["Landing in 9", "sky"],
+        ["2 blocks up  ", "gold"],
+        ["In 9 frames", "sky"],
       ],
     },
     tab: {

@@ -4,14 +4,16 @@ export const text: PanelStyleText = {
   bodyMm: 5,
   headMm: 6.2,
   heads: [".centy h3"],
-  buttons: [],
+  buttons: [".centy button"],
   muted: [],
+  waitForLetters: true,
   extraCss: (on, surface) => `
  ${surface} .pp-tabs button, ${surface} .pp-nav button, ${surface} .pp-title {text-transform:uppercase}
  ${on} .centy {text-transform:uppercase;line-height:1.35}
  ${on} .centy h3{color:var(--gs-vine)}
  ${on} .centy section{border-color:var(--gs-vine)}
- ${on} .centy b{color:var(--gs-text)}
+ ${on} .centy b{color:var(--gs-vine)}
+ ${on} .centy .bar > b{color:var(--gs-text)}
  `,
 };
 export const look = panelStyle("crusader-of-centy", CENTY_STYLE, text);

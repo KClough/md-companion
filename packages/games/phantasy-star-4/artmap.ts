@@ -32,13 +32,14 @@ import { facing, leaderX, leaderY, winOf } from "./bot/read.ts";
 import { isMapMode, MapCopy, MODE_MAP, WorldTables } from "./map.ts";
 import { chestsInPlay, FEET, nextLevelReader, panelViews } from "./panels.ts";
 import { shopCursor, shopShade } from "./shop.ts";
-import type { ArtPanelView, ChestDetail, MapStyle, NextLevel, PanelViews, UnexploredMode } from "./panels.ts";
+import type { AreaView, ArtPanelView, ChestDetail, MapStyle, NextLevel, PanelViews, UnexploredMode } from "./panels.ts";
 import { MISMATCH_LIMIT } from "../shared/widesize.ts";
 import { readStoreRecord, writeStoreRecord } from "../../companion-kit/src/storekept.ts";
-import { gameStyleFromEvent, gameStyleWatch } from "../shared/gamestyle.ts";
+import { gameStyleFromEvent } from "../shared/gamestyle.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
-import { PS4_STYLE } from "./gamestyle.ts";
+import { styleWatch } from "./gamestyle.ts";
 import type { Explored } from "../shared/explored.ts";
+import { SentOnce, firstKey } from "../shared/sentonce.ts";
 import { factsField, factsFrom, knowledgeOf } from "./discovery.ts";
 import { moreOf, rewardScale } from "./screen.ts";
 import { choices } from "./guidance.ts";
@@ -50,17 +51,20 @@ export const KEPT_NAME = "explored.json";
 export interface PS4Settings {
   mapStyle: MapStyle;
   unexplored: UnexploredMode;
+  /** The Battle page shows the combinations that can be done now (one tap there). */
+  combos?: boolean;
 }
 
 export const DEFAULT_PS4_SETTINGS: PS4Settings = { mapStyle: "art", unexplored: "shown" };
 
-export type PS4PanelAction = { mapStyle?: MapStyle; unexplored?: UnexploredMode };
+export type PS4PanelAction = { mapStyle?: MapStyle; unexplored?: UnexploredMode; combos?: boolean };
 
 export function ps4SettingsFrom(raw: unknown): PS4Settings {
   const r = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
   return {
     mapStyle: r.mapStyle === "simple" ? "simple" : "art",
     unexplored: r.unexplored === "hidden" ? "hidden" : "shown",
+    ...(r.combos === true ? { combos: true } : {}),
   };
 }
 
@@ -89,6 +93,7 @@ export function actOnMapSettings(settings: PS4Settings, action: unknown, store: 
   if ((a.mapStyle === "art" || a.mapStyle === "simple") && next.mapStyle !== a.mapStyle) next = { ...next, mapStyle: a.mapStyle };
   if ((a.unexplored === "shown" || a.unexplored === "hidden") && next.unexplored !== a.unexplored)
     next = { ...next, unexplored: a.unexplored };
+  if (typeof a.combos === "boolean" && (next.combos ?? false) !== a.combos) next = { ...next, combos: a.combos };
   if (next !== settings && store) void store.set(PS4_SETTINGS_FILE, new TextEncoder().encode(JSON.stringify(next))).catch(() => {});
   return next;
 }
@@ -227,7 +232,7 @@ export function ps4ArtMapFacts(): ArtMapFacts {
 export function watch(machine: Genesis, sink: Parameters<ReturnType<typeof artMapWatch>>[1]) {
   const art = artMapWatch(ps4ArtMapFacts(), { rowsPerFrame: ROWS_PER_FRAME, calmFrames: CALM_FRAMES })(machine, sink);
   // The window font, colours and frame for "Second screen theme: Game" (shared/gamestyle.ts).
-  const style = gameStyleWatch(PS4_STYLE)(machine, sink);
+  const style = styleWatch(machine, sink);
   let cursor = 0;
   // What the party has found out of each kind of enemy (discovery.ts): sent when it changes, and now
   // and then for a page that opened since.
@@ -283,6 +288,9 @@ export class PS4PanelObserver implements PageObserver<PanelViews> {
   private readonly next: NextLevel | null;
   private settings: PS4Settings;
   private base: PanelViews;
+  /** The map's cells (up to 64 K characters) as last sent, with their key. */
+  private cells = { key: firstKey(), cells: "" };
+  private readonly once = new SentOnce<{ key: number; cells: string }>();
   private built: { key: string; map: number; width: number; height: number } | null = null;
   private storedKey = "";
   private readonly chestHeld = { map: -1, all: [] as ChestDetail[] };
@@ -376,7 +384,15 @@ export class PS4PanelObserver implements PageObserver<PanelViews> {
   }
 
   act(action: unknown): void {
+    if (this.once.asked(action)) return;
     this.settings = actOnMapSettings(this.settings, action, this.store);
+  }
+
+  /** The area, with its cells only when they are new or a panel asked for them. */
+  private sentArea(area: AreaView): AreaView {
+    if (this.cells.cells !== area.cells) this.cells = { key: this.cells.key + 1, cells: area.cells };
+    const sent = this.once.part(this.cells);
+    return { ...area, cells: "cells" in sent ? sent.cells : "", cellsKey: sent.key };
   }
 
   views(): PanelViews {
@@ -430,11 +446,12 @@ export class PS4PanelObserver implements PageObserver<PanelViews> {
           this.portraits,
           this.next,
           choices,
+          this.settings.combos === true,
         )
       : null;
     return {
       ...this.base,
-      area,
+      area: area.on ? this.sentArea(area) : area,
       shop,
       goal: choices.guidance === "off" || this.base.scene !== "walking" ? undefined : this.base.goal,
       more,

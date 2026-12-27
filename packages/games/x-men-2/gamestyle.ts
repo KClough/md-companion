@@ -12,12 +12,12 @@
 // who never sits through the text screens never has it in video memory. When the live game has
 // not shown it after a while, a hidden console runs from power-on with no buttons pressed: the
 // opening stage ends by itself and the credits page shows the font a little over half a minute of
-// game time later. The hidden console runs a bounded number of frames, a few per frame of play,
+// game time later. The hidden console runs a bounded number of frames, spread over play,
 // and is dropped as soon as the look is read.
 
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis } from "../../machine/src/genesis.ts";
-import { GAME_STYLE_EVENT, contrast, gameStyleWatch } from "../shared/gamestyle.ts";
+import { GAME_STYLE_EVENT, contrast, gameStyleWatch, hiddenPace } from "../shared/gamestyle.ts";
 import type { GameStyleFacts } from "../shared/gamestyle.ts";
 
 const FONT_TILE = 0x6c0;
@@ -62,7 +62,7 @@ export function xmenFontVdp(vdp: Vdp): Vdp | null {
 
 /** Frames of play with no font before the hidden console starts (not the first seconds after power-on). */
 export const WAIT_FRAMES = 600;
-/** Frames the hidden console runs for each frame of play, and the most it runs in all. */
+/** Hidden frames run per live frame while the device has no look stored (see hiddenPace), and the most it runs in all. */
 const STEPS = 2;
 export const HIDDEN_FRAMES = 3600;
 
@@ -73,6 +73,7 @@ export function xmenStyleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
   let hidden: Genesis | null = null;
   let waited = 0;
   let tried = false;
+  const pace = hiddenPace(feed, STEPS);
   const inner = gameStyleWatch(XMEN2_STYLE, (m) => found ?? (last = xmenFontVdp((hidden ?? m).vdp)))(machine, {
     get holding() {
       return feed.holding;
@@ -88,12 +89,12 @@ export function xmenStyleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
   });
   return {
     afterFrame() {
-      if (!found && !tried && ++waited > WAIT_FRAMES) {
+      if (!found && !tried && !feed.lookSame && ++waited > WAIT_FRAMES) {
         hidden = new Genesis(machine.rom, { render: false, battery: false });
         tried = true;
       }
       if (hidden) {
-        for (let i = 0; i < STEPS; i++) hidden.runFrame();
+        for (let n = pace(); n > 0; n--) hidden.runFrame();
         if (hidden.frame >= HIDDEN_FRAMES) hidden = null;
       }
       inner.afterFrame();

@@ -11,9 +11,8 @@ export const STYLE_GUIDE: StyleGuideData = {
   presses: [[120, ""]],
   roles: {
     body: { scale: "body", where: "Status labels", sample: [["HEALTH"], ["CONTINUES"]] },
-    small: { scale: "small", where: "The note outside a level", sample: [["THE STATUS SHOWS WHILE A LEVEL IS PLAYED."]] },
     heading: { scale: "head", where: "Level name", sample: [["AGRABAH MARKET"]] },
-    figures: { scale: "large", where: "Status figures", sample: [["7 OF 8"], ["10"]] },
+    figures: { scale: "large", where: "Not used: figures and sentences are plain letters", sample: [["HEALTH"]] },
     tab: { scale: "body", where: "Panel names", sample: [["STATUS"]] },
     button: { scale: "body", where: "Saves and Tweaks buttons", sample: [["QUICK SAVE"]] },
   },

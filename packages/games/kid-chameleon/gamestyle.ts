@@ -3,7 +3,7 @@
 // can skip the story. test/style.test.ts compares it with the story's letters.
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis } from "../../machine/src/genesis.ts";
-import { GAME_STYLE_EVENT, type GameStyleFacts, type GameStyleView, readUnframedStyle } from "../shared/gamestyle.ts";
+import { GAME_STYLE_EVENT, type GameStyleFacts, type GameStyleView, hiddenPace, readUnframedStyle } from "../shared/gamestyle.ts";
 import { u16 } from "../shared/bytes.ts";
 import { GAME_MODE } from "./wideview.ts";
 
@@ -28,6 +28,7 @@ export function styleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
   let look: GameStyleView | null | undefined;
   let intro: Genesis | undefined;
   let sent = false;
+  const pace = hiddenPace(feed, 1);
   return {
     afterFrame() {
       if (sent || feed.holding) return;
@@ -35,8 +36,12 @@ export function styleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
         // A saved position can start well after the font was overwritten.
         // Advance a separate, untouched boot only when we missed the intro.
         if (!intro && machine.frame < 650) return;
-        if (!intro && (machine.frame > 650 || u16(machine.ram, GAME_MODE) !== 0x18)) intro = new Genesis(machine.rom);
+        if (!intro && (machine.frame > 650 || u16(machine.ram, GAME_MODE) !== 0x18)) {
+          if (feed.lookSame) return;
+          intro = new Genesis(machine.rom);
+        }
         if (intro) {
+          if (!pace()) return;
           intro.runFrame();
           if (intro.frame < 650) return;
         }

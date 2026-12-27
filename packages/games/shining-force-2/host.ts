@@ -21,7 +21,7 @@
 //   /companion/field/<n>.png       a battlefield's picture
 //   /companion/art/<name>.png      a picture of the game's own art, as the panels ask for it
 //   /companion/seen?map=<n>        the squares seen of a map (seen.ts encoding; for the wide view)
-//   POST /companion/label  {what: "map" | "speaker" | "playthrough", index, label}: the player's own names
+//   POST /companion/label  {what: "map" | "speaker" | "playthrough" | "secrets", index, label}: the player's own names
 
 import { existsSync, readFileSync, statSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";

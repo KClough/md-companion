@@ -9,6 +9,7 @@ import { Genesis, buttonMask } from "../../../machine/src/genesis.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
+import { before } from "../../shared/widesize.ts";
 import { game } from "../module.ts";
 import {
   CAM_Y,
@@ -19,6 +20,7 @@ import {
   WORLD_X,
   cellEntry,
   chunkAt,
+  groundSpan,
   inPlay,
   layoutSane,
   planeAMismatches,
@@ -62,6 +64,22 @@ function makeStage(): { rom: Uint8Array; ram: Uint8Array } {
   rom[0x70207] = 0x00;
   return { rom, ram };
 }
+
+test("the wide picture stays on the stage's ground, and a scene of one screen stands in the middle", () => {
+  const { rom, ram } = makeStage();
+  const row = 0x70000 + 14;
+  // Stage 1: 1920 pixels of ground, the camera's last stop 16 short of its end.
+  rom.fill(1, row + 1, row + 13);
+  assert.deepEqual(groundSpan(rom, ram), [0, 1920]);
+  assert.deepEqual(
+    [-1, 0, 40, 600, 1584].map((at) => before(320, 160, 1920, at)),
+    [0, 0, 40, 80, 144],
+  );
+  // The last screen of a longer map, with nothing before it.
+  rom.fill(0, row + 1, row + 11);
+  assert.deepEqual(groundSpan(rom, ram), [1600, 1920]);
+  assert.equal(before(320, 160, 320, 0), 80);
+});
 
 test("chunked map reader decodes 16x16 metatiles with baseTile + attr and masks border chunk 0", () => {
   const { rom, ram } = makeStage();

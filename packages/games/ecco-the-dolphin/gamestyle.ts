@@ -11,12 +11,11 @@
 // power-on loads it with its ocean-blue palette by frame 420 without any button press. Later
 // levels (Ice Zone, The Marble Sea, Welcome to the Machine) overwrite or recolour those tiles, so
 // when the live console does not carry the font (for example after loading a saved state there),
-// a hidden console runs from power-on at four frames per live frame until it reads the font and
-// ocean palette, then stops.
+// a hidden console runs from power-on until it reads the font and ocean palette, then stops.
 
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis, buttonMask } from "../../machine/src/genesis.ts";
-import { contrast, steadyStyleWatch, readUnframedStyle } from "../shared/gamestyle.ts";
+import { contrast, hiddenPace, steadyStyleWatch, readUnframedStyle } from "../shared/gamestyle.ts";
 import type { GameStyleFacts, GameStyleView } from "../shared/gamestyle.ts";
 
 const MARKS: Record<number, string> = {
@@ -58,9 +57,17 @@ export function readEccoStyle(source: Uint8Array, cram: Uint16Array): GameStyleV
   return look && contrast(look.text, look.back) >= 4.5 ? look : null;
 }
 
-/** Hidden frames run per live frame when booting a clean copy to read the font from power-on. */
+/** Hidden frames run per live frame while the device has no look stored (see hiddenPace). */
 const PER_FRAME = 4;
+/** The most frames a clean copy booted from power-on runs to read the font. */
 const MAX_BOOT_FRAMES = 600;
+/**
+ * With a look stored, no copy is booted before this live frame, so that the live console gets through its own opening
+ * and title first.
+ */
+const TITLE_FRAMES = 600;
+/** Readings (two a second) in which a loaded position may show a look of its own before the copy's is sent again. */
+const SETTLE = 9;
 
 /**
  * Watches for Ecco the Dolphin's look on the live console; if the current level has overwritten
@@ -74,18 +81,26 @@ export function eccoStyleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
 /** Both games can overwrite the alphabet in play. Read it from the opening sequence if needed. */
 export function oceanStyleWatch(machine: Genesis, feed: WatchFeed, wait: number, presses: [number, string][]): GameWatch {
   let hidden: Genesis | null = null;
+  /** The copy that showed the look. It is read again after a loaded position, in place of a second run. */
+  let shown: Genesis | null = null;
   let step = 0;
   let left = 0;
   let frames = 0;
+  const pace = hiddenPace(feed, PER_FRAME);
   return steadyStyleWatch(machine, feed, readEccoStyle, {
     clearFallback() {
       hidden = null;
       step = left = frames = 0;
     },
     fallback(misses, sample) {
-      if (misses < wait || step >= presses.length) return;
+      if (feed.lookSame || misses < wait || (feed.lookKept && machine.frame < TITLE_FRAMES) || step >= presses.length) return;
+      if (shown) {
+        // The level's own look, if it has one, gets time to show first, so that the colours change only once.
+        if (misses >= wait + SETTLE) sample(shown);
+        return;
+      }
       hidden ??= new Genesis(machine.rom, { render: false });
-      for (let i = 0; i < PER_FRAME && step < presses.length; i++) {
+      for (let n = pace(); n > 0 && !shown && step < presses.length; n--) {
         if (!left) {
           const [duration, buttons] = presses[step]!;
           left = duration;
@@ -93,12 +108,9 @@ export function oceanStyleWatch(machine: Genesis, feed: WatchFeed, wait: number,
         }
         hidden.runFrame();
         if (--left === 0) step++;
-        if (++frames % 30 === 0 && sample(hidden)) {
-          hidden = null;
-          return;
-        }
+        if (++frames % 30 === 0 && sample(hidden)) shown = hidden;
       }
-      if (step >= presses.length) hidden = null;
+      if (shown || step >= presses.length) hidden = null;
     },
   });
 }

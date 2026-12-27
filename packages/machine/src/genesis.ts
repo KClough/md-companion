@@ -17,6 +17,8 @@ import {
   interruptDelayAfterEnable,
   readZ80BusReqByte,
   readZ80BusReqWord,
+  REFRESH_PERIOD_MCLK,
+  REFRESH_STALL_MCLK,
   refreshStall,
   statusReadOffset,
   z80BusGranted,
@@ -477,31 +479,116 @@ export class Genesis implements Bus, VdpHost {
 
   private runTo(mclk: number, onStep?: (cpu: M68k) => void): void {
     const cpu = this.cpu;
-    while (this.clock() < mclk && !cpu.halted) {
-      if (cpu.stopped && cpu.irqLevel <= cpu.imask) {
+    // The Z80 may have written work RAM since the last call, so a waiting loop is examined afresh.
+    this.waitPc = -1;
+    const mayPass = this.passWaits && !onStep && this.cpuSpeed === 1;
+    // No refresh is due before this time, so most instructions skip the calculation.
+    let nextRefresh = 0;
+    let from: number;
+    while ((from = this.clock()) < mclk && !cpu.halted) {
+      if (cpu.irqLevel > cpu.imask) {
+        cpu.checkInterrupt();
+        if (cpu.stopped) continue;
+        from = this.clock();
+      } else if (cpu.stopped) {
         cpu.cycles = Math.ceil((mclk - this.clockAdjust) / MCLK_PER_CPU_CYCLE);
         break;
       }
-      cpu.checkInterrupt();
-      if (cpu.stopped) continue;
-      this.busNow = this.clock() - this.frameStartMclk;
+      this.busNow = from - this.frameStartMclk;
       if (onStep) onStep(cpu);
       if (this.execFlags !== null) {
         const at = cpu.pc >>> 1;
         if (at < this.execFlags.length && this.execFlags[at] !== 0) {
           const hook = this.execHooks.get(cpu.pc);
-          if (hook) hook(this);
+          if (hook) {
+            this.effects = (this.effects + 1) | 0;
+            hook(this);
+          }
         }
       }
-      const from = this.clock();
       this.vdpWritten = false;
       if (this.cpuSpeed === 1) cpu.step();
       else this.fastStep();
       // The refresh stall over the instruction's time (timing.ts §4). A VDP port write takes none.
       // The whole instruction counts as bus time or none, internal cycles included: a choice, with no public source either way.
-      if (this.refresh) cpu.cycles += refreshStall(from, this.clock(), !this.vdpWritten) / MCLK_PER_CPU_CYCLE;
+      const to = this.clock();
+      if (to >= nextRefresh && this.refresh) {
+        const stall = refreshStall(from, to, !this.vdpWritten) / MCLK_PER_CPU_CYCLE;
+        cpu.cycles += stall;
+        this.refreshed += stall;
+        nextRefresh = (Math.floor(to / REFRESH_PERIOD_MCLK) + 1) * REFRESH_PERIOD_MCLK;
+      }
+      // A branch back (Bcc or BRA, not BSR).
+      if (mayPass && cpu.pc <= cpu.opcodePc && cpu.opcode >>> 12 === 6 && cpu.opcode >>> 8 !== 0x61) this.passWait(mclk);
     }
   }
+
+  /**
+   * Called after a branch back. Skips the passes of a loop that only waits, mostly for the vertical interrupt. If the
+   * loop is back at the same instruction with the same registers, and since the last time no memory changed and only
+   * ROM and work RAM were read, every further pass is the same until something else happens, and nothing else does
+   * before `mclk`. Those passes are counted, with their time and their refresh stalls, but not executed. The last one
+   * before `mclk` is left to be executed.
+   */
+  private passWait(mclk: number): void {
+    const cpu = this.cpu;
+    const r = cpu.r;
+    const seen = this.waitRegs;
+    if (cpu.pc !== this.waitPc || this.effects !== this.waitEffects) {
+      this.waitPc = cpu.pc;
+      this.waitEffects = this.effects;
+      this.waitSr = -1; // registers are recorded from the second pass on, as most loops write and are never compared
+      return;
+    }
+    const sr = cpu.getSR();
+    let same = sr === this.waitSr && cpu.otherSp === this.waitSp;
+    for (let i = 0; i < 16 && same; i++) same = r[i] === seen[i];
+    if (same && cpu.irqLevel <= cpu.imask && !cpu.irqInhibit && !cpu.stopped && !cpu.halted) {
+      const cycles = cpu.cycles - this.waitCycles - (this.refreshed - this.waitRefreshed);
+      const pass = cycles * MCLK_PER_CPU_CYCLE;
+      // So short a pass meets one refresh at most, so the stall of the whole pass is that of its instructions.
+      if (cycles > 0 && pass < REFRESH_PERIOD_MCLK - REFRESH_STALL_MCLK) {
+        const instructions = cpu.instructions - this.waitInstructions;
+        const start = this.clock();
+        let now = start;
+        for (;;) {
+          const end = now + pass;
+          const next = this.refresh ? end + refreshStall(now, end, true) : end;
+          if (next >= mclk) break;
+          now = next;
+          cpu.instructions += instructions;
+        }
+        cpu.cycles += (now - start) / MCLK_PER_CPU_CYCLE;
+      }
+    } else {
+      for (let i = 0; i < 16; i++) seen[i] = r[i];
+      this.waitSr = sr;
+      this.waitSp = cpu.otherSp;
+    }
+    this.waitCycles = cpu.cycles;
+    this.waitRefreshed = this.refreshed;
+    this.waitInstructions = cpu.instructions;
+  }
+  /**
+   * False: waiting loops are executed pass by pass like any other code, to check `passWait`. The results are meant to
+   * be the same.
+   */
+  passWaits = true;
+  /**
+   * Counts work RAM writes (a word write only if it changes something), all other writes, reads outside ROM and work
+   * RAM, and calls of `onExec`: see `passWait`.
+   */
+  private effects = 0;
+  /** CPU cycles of refresh stalls so far. */
+  private refreshed = 0;
+  private waitPc = -1;
+  private waitEffects = 0;
+  private waitSr = -1;
+  private waitSp = 0;
+  private waitCycles = 0;
+  private waitRefreshed = 0;
+  private waitInstructions = 0;
+  private readonly waitRegs = new Int32Array(16);
 
   /** One instruction with its own time divided by `cpuSpeed` (see there). */
   private fastStep(): void {
@@ -592,7 +679,10 @@ export class Genesis implements Bus, VdpHost {
 
   read16(a: number): number {
     if (a < 0x400000) {
-      if (this.eeprom && a >= 0x200000) return this.eeprom.output();
+      if (this.eeprom && a >= 0x200000) {
+        this.effects = (this.effects + 1) | 0;
+        return this.eeprom.output();
+      }
       if (a + 1 >= this.winStart && a <= this.winEnd) return (this.saveRead(a) << 8) | this.saveRead(a + 1);
       return this.romWord(a);
     }
@@ -600,6 +690,7 @@ export class Genesis implements Bus, VdpHost {
       a &= 0xffff;
       return (this.ram[a] << 8) | this.ram[(a + 1) & 0xffff];
     }
+    this.effects = (this.effects + 1) | 0;
     const page = a >> 16;
     if (page >= 0xc0 && page <= 0xdf) return this.vdpRead16(a);
     if (page === 0xa0) return (this.zRead(a) << 8) | this.zRead(a);
@@ -620,13 +711,17 @@ export class Genesis implements Bus, VdpHost {
   read8(a: number): number {
     if (a < 0x400000) {
       // The half of the word read16 gives (the cartridge has no A0 line).
-      if (this.eeprom && a >= 0x200000) return a & 1 ? this.eeprom.output() & 0xff : this.eeprom.output() >> 8;
+      if (this.eeprom && a >= 0x200000) {
+        this.effects = (this.effects + 1) | 0;
+        return a & 1 ? this.eeprom.output() & 0xff : this.eeprom.output() >> 8;
+      }
       // The cartridge has no A0 line: a byte read selects the same word as read16 does.
       if ((a | 1) >= this.winStart && (a & ~1) <= this.winEnd) return this.saveRead(a);
       if (this.romMask >= 0) return this.rom[a & this.romMask];
       return a < this.rom.length ? this.rom[a] : 0xff;
     }
     if (a >= 0xe00000) return this.ram[a & 0xffff];
+    this.effects = (this.effects + 1) | 0;
     const page = a >> 16;
     if (page >= 0xc0 && page <= 0xdf) {
       const w = this.vdpRead16(a & ~1);
@@ -648,10 +743,18 @@ export class Genesis implements Bus, VdpHost {
   write16(a: number, v: number): void {
     if (a >= 0xe00000) {
       a &= 0xffff;
-      this.ram[a] = v >> 8;
-      this.ram[(a + 1) & 0xffff] = v & 0xff;
+      const ram = this.ram;
+      const hi = v >> 8;
+      const lo = v & 0xff;
+      // Writing the same value again changes nothing (a waiting loop that calls a routine pushes the same return
+      // address each time).
+      if (ram[a] === hi && ram[(a + 1) & 0xffff] === lo) return;
+      this.effects = (this.effects + 1) | 0;
+      ram[a] = hi;
+      ram[(a + 1) & 0xffff] = lo;
       return;
     }
+    this.effects = (this.effects + 1) | 0;
     const page = a >> 16;
     if (page >= 0xc0 && page <= 0xdf) {
       this.vdpWrite16(a, v);
@@ -695,6 +798,7 @@ export class Genesis implements Bus, VdpHost {
   }
 
   write8(a: number, v: number): void {
+    this.effects = (this.effects + 1) | 0;
     if (a >= 0xe00000) {
       this.ram[a & 0xffff] = v;
       return;
@@ -748,6 +852,7 @@ export class Genesis implements Bus, VdpHost {
    * bytes of an odd-lane chip, or the other way round) reads $FF.
    */
   private saveRead(a: number): number {
+    this.effects = (this.effects + 1) | 0;
     if (a < this.saveStart || a > this.saveEnd) return 0xff;
     if (this.saveLane !== 0 && (a & 1) !== (this.saveLane & 1)) return 0xff;
     this.batteryReads++;

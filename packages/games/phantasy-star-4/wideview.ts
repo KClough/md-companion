@@ -117,6 +117,7 @@ export class WideView implements WideViewRules, MapSource {
   readonly scrollX = new Int32Array(2);
   readonly scrollY = new Int32Array(2);
   primary = 0;
+  readonly skipsUnseen = true;
   readonly coverRgb = new Uint8Array(COVER_RGB);
   maskLeft = 0;
   parkedY = -1;

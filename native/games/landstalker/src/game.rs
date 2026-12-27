@@ -1,0 +1,152 @@
+// SPDX-License-Identifier: GPL-3.0-only
+use shared::facts::*;
+
+pub static GAME: Game = Game {
+    id: "landstalker",
+    title: "Landstalker",
+    six_button: false,
+    speed_steps: false,
+    tall_table: false,
+    button_names: Table(&[]),
+    touch_names: Table(&[]),
+    right_stick: Table(&[]),
+    title_buttons: &[],
+    buttons_help: None,
+    pad: Table(&[]),
+    keys: Table(&[]),
+    settings: Table(&[]),
+    save: None,
+    no_save: false,
+    eeprom: None,
+};
+/// Several layouts, each recognised by itself.
+pub static CARTRIDGES: &[Cartridge] = &[
+    Cartridge {
+        title: "Landstalker",
+        codes: &["MK-1353"],
+        other_codes: &[],
+        size: 0x200000,
+        files: &[],
+        builds: &[],
+        layout_of: Some("US"),
+        layout_samples: &[
+            Sample { at: 0x19b8, hex: "4a3900ff11466b0e082d0006000467000080600005b0082d" },
+            Sample { at: 0x1a48, hex: "4a7900ff12de660808b9000700ff1146322d001c303900ff" },
+            Sample { at: 0xa77e, hex: "40006004408060844084608841046108" },
+            Sample { at: 0xaf7e, hex: "4460646444e064e444e464e845646568" },
+            Sample { at: 0xb77e, hex: "00150016001700180019001a001b001c" },
+            Sample { at: 0xbb7e, hex: "01600161016201630164016501660167" },
+            Sample { at: 0x23644, hex: "207900022e84d1c7" },
+            Sample { at: 0x1f0, hex: "55" },
+        ],
+        runs: "runs",
+        needs: None,
+    },
+    Cartridge {
+        title: "Landstalker",
+        codes: &["MK-1353"],
+        other_codes: &[],
+        size: 0x200000,
+        files: &[],
+        builds: &[],
+        layout_of: Some("French"),
+        layout_samples: &[
+            Sample { at: 0x19b8, hex: "4a3900ff11466b0e082d0006000467000080600005b0082d" },
+            Sample { at: 0x1a48, hex: "4a7900ff12de660808b9000700ff1146322d001c303900ff" },
+            Sample { at: 0xa77e, hex: "40006004408060844084608841046108" },
+            Sample { at: 0xaf7e, hex: "4460646444e064e444e464e845646568" },
+            Sample { at: 0xb77e, hex: "00150016001700180019001a001b001c" },
+            Sample { at: 0xbb7e, hex: "01600161016201630164016501660167" },
+            Sample { at: 0x2365a, hex: "207900022e84d1c7" },
+        ],
+        runs: "runs",
+        needs: None,
+    },
+];
+pub static TWEAKS: &[Tweak] = &[
+    Tweak {
+        id: "steering",
+        label: "Straight steering",
+        normal: "Original",
+        hint: "One direction alone always walks the same way, and the other three follow round from Up. Two directions together work as before.",
+        six_button: false,
+        pad: Table(&[]),
+        keys: Table(&[]),
+        choices: &[
+            Choice {
+                value: "on",
+                label: "Up walks up-right",
+                suggest: None,
+                patch: Patch {
+                    id: "steering",
+                    edits: &[
+                        Edit {
+                            at: 0x18fc,
+                            expect: &[0x10, 0x39, 0x00, 0xff, 0x0f, 0x8e],
+                            put: &[0x10, 0x39, 0x00, 0xff, 0x0f, 0x8e],
+                        },
+                        Edit { at: 0x193a, expect: &[0x60, 0x00, 0x00, 0x7c], put: &[0x60, 0x00, 0x01, 0x0c] },
+                        Edit { at: 0x193e, expect: &[0x60, 0x00, 0x00, 0xc0], put: &[0x60, 0x00, 0x04, 0xb2] },
+                        Edit { at: 0x1946, expect: &[0x60, 0x00, 0x00, 0xdc], put: &[0x60, 0x00, 0x06, 0x34] },
+                        Edit { at: 0x1956, expect: &[0x60, 0x00, 0x00, 0x84], put: &[0x60, 0x00, 0x03, 0x04] },
+                        Edit { at: 0x197a, expect: &[0x60, 0x00, 0x00, 0x84], put: &[0x60, 0x00, 0x04, 0x76] },
+                        Edit { at: 0x197e, expect: &[0x60, 0x00, 0x00, 0x38], put: &[0x60, 0x00, 0x00, 0xc8] },
+                        Edit { at: 0x1986, expect: &[0x60, 0x00, 0x00, 0x54], put: &[0x60, 0x00, 0x02, 0xd4] },
+                        Edit { at: 0x1996, expect: &[0x60, 0x00, 0x00, 0x8c], put: &[0x60, 0x00, 0x05, 0xe4] },
+                    ],
+                },
+                moves: true,
+            },
+            Choice {
+                value: "left",
+                label: "Up walks up-left",
+                suggest: None,
+                patch: Patch {
+                    id: "steering-left",
+                    edits: &[
+                        Edit {
+                            at: 0x18fc,
+                            expect: &[0x10, 0x39, 0x00, 0xff, 0x0f, 0x8e],
+                            put: &[0x10, 0x39, 0x00, 0xff, 0x0f, 0x8e],
+                        },
+                        Edit { at: 0x193a, expect: &[0x60, 0x00, 0x00, 0x7c], put: &[0x60, 0x00, 0x06, 0x40] },
+                        Edit { at: 0x193e, expect: &[0x60, 0x00, 0x00, 0xc0], put: &[0x60, 0x00, 0x03, 0x1c] },
+                        Edit { at: 0x1946, expect: &[0x60, 0x00, 0x00, 0xdc], put: &[0x60, 0x00, 0x04, 0xaa] },
+                        Edit { at: 0x1956, expect: &[0x60, 0x00, 0x00, 0x84], put: &[0x60, 0x00, 0x00, 0xf0] },
+                        Edit { at: 0x197a, expect: &[0x60, 0x00, 0x00, 0x84], put: &[0x60, 0x00, 0x02, 0xe0] },
+                        Edit { at: 0x197e, expect: &[0x60, 0x00, 0x00, 0x38], put: &[0x60, 0x00, 0x05, 0xfc] },
+                        Edit { at: 0x1986, expect: &[0x60, 0x00, 0x00, 0x54], put: &[0x60, 0x00, 0x00, 0xc0] },
+                        Edit { at: 0x1996, expect: &[0x60, 0x00, 0x00, 0x8c], put: &[0x60, 0x00, 0x04, 0x5a] },
+                    ],
+                },
+                moves: true,
+            },
+        ],
+    },
+    // The picture draws this mark itself, and reads the choice from two unused bytes of the header (`mark.rs`).
+    Tweak {
+        id: "jump-shadow",
+        label: "Jump shadow",
+        normal: "Original",
+        hint: "While Nigel is in the air, a diamond or a shadow shows the ground straight under him. The original game shows nothing there.",
+        six_button: false,
+        pad: Table(&[]),
+        keys: Table(&[]),
+        choices: &[
+            Choice {
+                value: "on",
+                label: "Diamond",
+                suggest: None,
+                patch: Patch { id: "jump-shadow", edits: &[Edit { at: 0x1c8, expect: b"  ", put: b"JD" }] },
+                moves: false,
+            },
+            Choice {
+                value: "shadow",
+                label: "Shadow",
+                suggest: None,
+                patch: Patch { id: "jump-shadow-dark", edits: &[Edit { at: 0x1c8, expect: b"  ", put: b"JS" }] },
+                moves: false,
+            },
+        ],
+    },
+];

@@ -4,11 +4,13 @@ import { readFileSync } from "node:fs";
 import { Genesis, buttonMask } from "../../../machine/src/genesis.ts";
 import { writePatch } from "../../../machine/src/patch.ts";
 import { findGames } from "../../library.ts";
-import { u32 } from "../../shared/bytes.ts";
+import { u16, u32 } from "../../shared/bytes.ts";
 import { decodePiece, word, wideView, matches } from "../wideview.ts";
 import { opening, stretch } from "../bot/opening.ts";
 import { HOUSE_RULES } from "../houserules.ts";
 import { cityLadders, price, status } from "../companion/pagepanels.ts";
+import { puzzles } from "../companion/puzzles.ts";
+import { buy, kit, pointed } from "../companion/shop.ts";
 import { readLook } from "../gamestyle.ts";
 import { drawWide } from "../../../wideview/render.ts";
 const found = findGames().find((g) => g.known.game.id === "gods");
@@ -101,3 +103,62 @@ for (let n = 1; n <= 4; n++)
     assert.ok(pieces > 0);
     assert.equal(status(m.ram).lives, 2);
   });
+
+test("A purchase does what the page before it said", { skip: !found }, () => {
+  const m = new Genesis(new Uint8Array(readFileSync(found!.path)));
+  const steps = opening(2);
+  play(m, steps.slice(0, steps.length - 18));
+  // A strong knife in hand, so that the star takes its place and brings gold back; then a second star.
+  m.ram.set([0, 0], 0xef8c);
+  m.ram[0xf552 + 9] = 3;
+  const [star, fireball] = [0xc5, 0xc2];
+  play(m, [
+    [8, "Right"],
+    [22, ""],
+    [8, "Right"],
+    [22, ""],
+    [8, "Down"],
+    [40, ""],
+  ]);
+  for (const id of [star, star, fireball]) {
+    // A thing that is no longer to be had moves the others up: the cursor goes on to what is wanted.
+    for (let i = 0; pointed(m.ram) !== id && i < 12; i++)
+      play(m, [
+        [8, "Right"],
+        [22, ""],
+      ]);
+    assert.equal(pointed(m.ram), id);
+    const before = kit(m.ram);
+    const { after } = buy(m.ram, before, id);
+    for (let i = 0; i < 3 && JSON.stringify(kit(m.ram)) === JSON.stringify(before); i++)
+      play(m, [
+        [6, "A"],
+        [40, ""],
+      ]);
+    assert.deepEqual(kit(m.ram), after);
+  }
+});
+test("The door the map speaks of opens once all it asks for is true", { skip: !found }, () => {
+  const rom = new Uint8Array(readFileSync(found!.path));
+  const m = new Genesis(rom);
+  play(m, opening(1));
+  const door = () =>
+    puzzles(rom, m.ram).find((s) => s.title === "Opens the door" && Math.hypot(s.places[0]![0] - 176, s.places[0]![1] - 520) < 20);
+  const spot = door()!;
+  assert.deepEqual(
+    spot.needs.map((n) => n.ok),
+    [false, false],
+  );
+  const wall = 0x885e + (spot.to![1] >> 4) * 128 + (spot.to![0] >> 5);
+  assert.equal(m.ram[wall], 1);
+  // The key in the bag, the lever over, and the hero on the spot.
+  m.ram.set([0, 0x13], 0xf22e);
+  m.ram[0x62f6 + 20 * 6 + 5]! |= 1;
+  assert.ok(door()!.needs.every((n) => n.ok));
+  m.ram.set([spot.places[0]![0] >> 8, (spot.places[0]![0] - 16) & 255], 0xf18c);
+  m.ram.set([(spot.places[0]![1] - 24) >> 8, (spot.places[0]![1] - 24) & 255], 0xf18e);
+  play(m, [[12, ""]]);
+  assert.equal(m.ram[wall], 0);
+  assert.equal(door(), undefined);
+  assert.ok(u16(m.ram, 0xef3e) > 0);
+});

@@ -2,10 +2,11 @@
 // Browser only; shared by the PC companion column (page.ts) and the no-server panels
 // (pagepanels.ts).
 
+import type { MapMark } from "../labyrinth.ts";
+import { turnSquare } from "../../shared/crawlmap.ts";
+import { FACING_NAMES } from "../panels.ts";
 import type { AutomapView, Facing, PartyView } from "../panels.ts";
-
-export const MAP_LEGEND =
-  "White: party. Blue: exit/open door. Amber: locked door. Green/orange: stairs up/down. Gold: chest (outline: opened). Cyan: fountain. Purple circle: pit. Purple square: other.";
+import { BACK_COLOUR, MARK_COLOUR } from "./pages.ts";
 
 const TIP: Record<Facing, [number, number]> = {
   N: [0, -1],
@@ -14,13 +15,44 @@ const TIP: Record<Facing, [number, number]> = {
   W: [-1, 0],
 };
 
+/** What the player's choices add to the map: the marks with their letters, the way to the goal and the way back. */
+export interface Places {
+  marks: readonly MapMark[];
+  path: readonly { x: number; y: number }[];
+  back: readonly { x: number; y: number }[];
+  family: string;
+}
+
+/** The map with direction `turn` (0 north to 3 west) up: squares, places and the party go round, letters stay upright. */
+export function turnMap(v: AutomapView, shown: Places, turn: number): { map: AutomapView; shown: Places } {
+  if (!turn || !v.on) return { map: v, shown };
+  const at = <T extends { x: number; y: number }>(q: T): T => ({ ...q, ...turnSquare(q.x, q.y, v.width, v.height, turn) });
+  const cells = Array.from<string>({ length: v.width * v.height });
+  for (let y = 0; y < v.height; y++)
+    for (let x = 0; x < v.width; x++) {
+      const q = at({ x, y });
+      cells[q.y * v.width + q.x] = v.cells[y * v.width + x]!;
+    }
+  const party = v.party && { ...at(v.party), facing: FACING_NAMES[(FACING_NAMES.indexOf(v.party.facing) - turn) & 3]! };
+  return {
+    map: { ...v, cells: cells.join(""), party },
+    shown: { ...shown, marks: shown.marks.map(at), path: shown.path.map(at), back: shown.back.map(at) },
+  };
+}
+
 /** Draws the 32x32 labyrinth floor grid onto a canvas context, `cell` pixels per square. */
-export function drawAutomap(ctx: CanvasRenderingContext2D, v: AutomapView, cell: number): void {
+export function drawAutomap(ctx: CanvasRenderingContext2D, v: AutomapView, cell: number, shown: Places | null = null): void {
   const w = v.width * cell;
   const h = v.height * cell;
   ctx.fillStyle = "#0b0d12";
   ctx.fillRect(0, 0, w, h);
   if (!v.on || v.cells.length < v.width * v.height) return;
+
+  // A wall is seen once a square beside it, or at its corner, has been walked.
+  const walked = (x: number, y: number) => {
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) if (v.cells[(y + dy) * v.width + x + dx] === ",") return true;
+    return false;
+  };
 
   for (let y = 0; y < v.height; y++) {
     const py = y * cell;
@@ -30,18 +62,19 @@ export function drawAutomap(ctx: CanvasRenderingContext2D, v: AutomapView, cell:
       const px = x * cell;
 
       if (code === "#") {
-        ctx.fillStyle = "#5a6375";
+        const seen = walked(x, y);
+        ctx.fillStyle = seen ? "#7a859c" : "#262b36";
         ctx.fillRect(px, py, cell, cell);
-        if (cell >= 4) {
-          ctx.fillStyle = "#6f7a90";
+        if (seen && cell >= 4) {
+          ctx.fillStyle = "#98a3ba";
           ctx.fillRect(px, py, cell, 1);
           ctx.fillRect(px, py, 1, cell);
         }
         continue;
       }
 
-      // Base floor fill (clearly brighter for visited squares, darker for unvisited).
-      ctx.fillStyle = code === "," ? "#3e5f8f" : "#151b28";
+      // The floor: bright where walked, nearly black where not.
+      ctx.fillStyle = code === "," ? "#3e6bb0" : "#0d1016";
       ctx.fillRect(px, py, cell, cell);
 
       if (code === "." || code === ",") continue;
@@ -95,6 +128,8 @@ export function drawAutomap(ctx: CanvasRenderingContext2D, v: AutomapView, cell:
     }
   }
 
+  if (shown) drawPlaces(ctx, shown, cell);
+
   if (v.party) {
     const cx = v.party.x * cell + cell / 2;
     const cy = v.party.y * cell + cell / 2;
@@ -112,6 +147,39 @@ export function drawAutomap(ctx: CanvasRenderingContext2D, v: AutomapView, cell:
     ctx.closePath();
     ctx.fill();
     ctx.stroke();
+  }
+}
+
+/** The way as a green line through the squares, the way back as gold steps, and each mark's letter on its colour. */
+function drawPlaces(ctx: CanvasRenderingContext2D, { marks, path, back, family }: Places, cell: number): void {
+  const thick = Math.max(2, Math.round(cell * 0.3));
+  const edge = Math.floor((cell - thick) / 2);
+  ctx.fillStyle = MARK_COLOUR.way;
+  path.forEach(({ x, y }, i) => {
+    const next = path[i + 1] ?? { x, y };
+    ctx.fillRect(
+      Math.min(x, next.x) * cell + edge,
+      Math.min(y, next.y) * cell + edge,
+      Math.abs(next.x - x) * cell + thick,
+      Math.abs(next.y - y) * cell + thick,
+    );
+  });
+  ctx.fillStyle = BACK_COLOUR;
+  for (const { x, y } of back.slice(1)) ctx.fillRect(x * cell + edge, y * cell + edge, thick, thick);
+  // Whole steps of the game's letters, as tall as the square takes.
+  const px = Math.max(1, Math.floor(cell / 7)) * 10;
+  ctx.font = `${px}px ${family}`;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "alphabetic";
+  for (const m of marks) {
+    ctx.fillStyle = MARK_COLOUR[m.kind];
+    ctx.fillRect(m.x * cell, m.y * cell, cell, cell);
+    ctx.fillStyle = "#000000";
+    ctx.fillText(
+      m.letter,
+      Math.round(m.x * cell + (cell - ctx.measureText(m.letter).width) / 2),
+      Math.round(m.y * cell + (cell - px * 0.8) / 2 + px * 0.7),
+    );
   }
 }
 

@@ -1,8 +1,7 @@
 // Kid Chameleon: the layout reader follows the measured format on an invented level; the view stays
 // off on the title and in the demo; and (with a local game file, skipped without it) buttons reach
-// play, where the wide view grows, the middle of its picture is the console's, the empty far layer
-// is a blank pattern (pattern 0 is not blank in this game), and work RAM stays equal to a plain
-// machine's.
+// play, where the wide view grows, the middle of its picture is the console's and work RAM stays equal
+// to a plain machine's.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -25,6 +24,7 @@ import {
   inPlay,
   layoutEntry,
 } from "../wideview.ts";
+import { isDark } from "../../shared/fog.ts";
 import { drawWide } from "../../../wideview/render.ts";
 
 function word(mem: Uint8Array, at: number, value: number): void {
@@ -88,7 +88,7 @@ test("the layout reader: theme patterns, the block table, priority, and cells ou
   assert.equal(layoutEntry(rom, ram, 0, 0), 0, "a skin past the block table");
 });
 
-test("the far layer points at a blank pattern, not pattern 0, which this game fills with other data", () => {
+test("an empty cell points at a blank pattern, not pattern 0, which this game fills with other data", () => {
   const vram = new Uint8Array(0x10000).fill(0x11);
   assert.equal(blankPattern(vram), 0, "no blank pattern at all: 0");
   vram.fill(0, 5 * 32, 6 * 32);
@@ -235,12 +235,8 @@ test("buttons reach play; the wide view grows there, keeps the console's middle 
         grown++;
         assert.equal(r.outWidth, 640);
         assert.equal(r.outHeight, 360);
-        assert.equal(contradictions(wide), 0);
-        const far = (rules as unknown as { tile(layer: number, x: number, y: number): number }).tile(1, 0, 0) & 0x7ff;
-        assert.ok(
-          wide.vdp.vram.subarray(far << 5, (far << 5) + 32).every((b) => b === 0),
-          "the far layer's pattern is blank",
-        );
+        // The size changes in the dark, before the level is laid out.
+        if (!isDark(wide)) assert.equal(contradictions(wide), 0);
         for (let y = 0; y < 224; y += 7) {
           for (let x = 0; x < 320; x++) {
             assert.equal(r.pixels[(r.top + y) * r.outWidth + r.left + x], p.pixels[y * 320 + x], `middle differs at frame ${plain.frame}`);

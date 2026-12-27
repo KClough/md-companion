@@ -125,6 +125,7 @@ const mapPanel: PagePanel<PanelView> = {
   },
 };
 export const pagePanels: PagePanels<PanelView> = {
+  first: "map",
   oneScreenTabs: {},
   open() {
     let gameStyle: GameStyleView | null = null;

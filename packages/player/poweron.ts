@@ -15,7 +15,7 @@ import { drawWide } from "../wideview/render.ts";
 import type { AudioOutput } from "./audio.ts";
 import { OFF_ON, values } from "./choices.ts";
 import type { playerDisplay } from "./display.ts";
-import { oneOf } from "./menu.ts";
+import { PC_VERSION, aboutInfo, oneOf } from "./menu.ts";
 import type { TestReport } from "./report.ts";
 import type { RewindHistory } from "./rewind.ts";
 import { newTag } from "./session.ts";
@@ -36,8 +36,6 @@ export interface PowerParts {
   history: RewindHistory;
   settings: Record<string, string>;
   query: URLSearchParams;
-  /** A timer drives the frames (?bg=1): automated checks, which never get the welcome. */
-  timed: boolean;
   /** The page's parts on `window` at a test address, or null. */
   debug: Record<string, unknown> | null;
   audio: AudioOutput;
@@ -57,7 +55,6 @@ export interface PowerParts {
   applyCompanion: (mode: string, fromUser: boolean) => void;
   refreshAutos: () => Promise<void>;
   finishRewind: () => void;
-  welcome: () => void;
   notice: (text: string) => void;
   say: (text: string, ms?: number) => void;
   log: (text: string) => void;
@@ -65,9 +62,9 @@ export interface PowerParts {
 }
 
 export function powerControl(parts: PowerParts) {
-  const { game, place, state, records, clock, loop, history, settings, query, timed, debug, audio, display, remembered } = parts;
+  const { game, place, state, records, clock, loop, history, settings, query, debug, audio, display, remembered } = parts;
   const { unexploredChosen, panelRightChosen, request, fetchBytes, readSave, setOwner, saveBattery, slotEvent } = parts;
-  const { applyCompanion, refreshAutos, finishRewind, welcome, notice, say, log, report } = parts;
+  const { applyCompanion, refreshAutos, finishRewind, notice, say, log, report } = parts;
   const { worldZoom, wantView, syncCanvas } = display;
   /** True once "Unexplored areas" has been given the rules' default (see build). */
   let unexploredDefaulted = false;
@@ -96,13 +93,31 @@ export function powerControl(parts: PowerParts) {
     audio.clear();
     state.feed = new CompanionFeed(state.machine, newTag, game.atTitle ? (m) => game.atTitle!(m) : undefined);
     const made = state.feed;
+    // The look the panels stored for this game (games/shared/panelstyle.ts), and what it was read with: the app's
+    // version and the cartridge's serial number and checksum.
+    const { version } = aboutInfo();
+    const lookFrom = `${version} ${Array.from(state.rom!.subarray(0x180, 0x190), (b) => b.toString(16).padStart(2, "0")).join("")}`;
+    let lookKept = false;
+    let lookSame = false;
+    try {
+      const look = localStorage.getItem(`sfp.${game.id}.lastLook`);
+      lookKept = look !== null;
+      // A development page has no version of its own, so it always searches.
+      lookSame = look !== null && version !== PC_VERSION && (JSON.parse(look) as { from?: unknown } | null)?.from === lookFrom;
+    } catch {
+      // no storage, or the stored look cannot be read
+    }
     state.watch = game.watch
       ? game.watch(state.machine, {
-          push: (kind, fields, data) =>
-            kind === "save_slot" ? (slotEvent(fields), made.push(kind, fields, data)) : made.push(kind, fields, data),
+          push(kind, fields, data) {
+            if (kind === "save_slot") slotEvent(fields);
+            made.push(kind, kind === "game_style" ? { ...fields, from: lookFrom } : fields, data);
+          },
           get holding() {
             return made.holding;
           },
+          lookKept,
+          lookSame,
           get tag() {
             return made.tag;
           },
@@ -118,7 +133,8 @@ export function powerControl(parts: PowerParts) {
     state.wideView = game.wideView ? game.wideView(state.machine) : null;
     if (state.wideView && state.wideView.aid) {
       const key = `house.${state.wideView.aid.id}`;
-      settings[key] = oneOf(settings[key] ?? query.get(key) ?? remembered(key), values(OFF_ON), "off");
+      const looks = [...values(OFF_ON), ...(state.wideView.aid.more ?? []).map((look) => look.value)];
+      settings[key] = oneOf(settings[key] ?? query.get(key) ?? remembered(key), looks, "off");
     }
     if (state.wideView && state.wideView.cartridgeLoad) state.wideView.cartridgeLoad(records.viewCartText);
     // Until the player has chosen, "Unexplored areas" starts where the game's rules say (once:
@@ -146,7 +162,6 @@ export function powerControl(parts: PowerParts) {
     syncCanvas();
   };
 
-  let firstStart = true;
   const powerOn = async () => {
     if (state.refused) return;
     // The old machine's newest save of the game's own is written before it is replaced.
@@ -202,6 +217,7 @@ export function powerControl(parts: PowerParts) {
     }
     // A power cycle starts from the save memory the old machine holds (its newest saves, even if the file write failed); the first power-on reads the file.
     const battery = state.machine && state.machine.battery ? state.machine.battery.slice() : await readSave("/save/battery");
+    if (!state.machine?.battery) records.batteryFile = battery && battery.slice();
     state.feed = null;
     build(battery ?? true, null);
     // Developer shortcut (?dev=name): start from a prepared test position.
@@ -223,13 +239,6 @@ export function powerControl(parts: PowerParts) {
       }
     }
     void refreshAutos(); // for "Continue from autosave" on the title screen
-    if (firstStart) {
-      firstStart = false;
-      // The first visit opens with the controls, once. (Not in automated checks: ?bg=1.)
-      if (!remembered("welcomed") && !timed && query.get("welcome") !== "0") {
-        welcome();
-      }
-    }
   };
   return powerOn;
 }

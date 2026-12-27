@@ -1,5 +1,5 @@
-// Light Crusader: ROM and saved-state integration tests on both the US (60 Hz) and European
-// (50 Hz PAL) verified dumps. Finds cartridges via library.ts or genesis-roms/Light Crusader, and saved
+// Light Crusader: ROM and saved-state integration tests on the US and European verified dumps, and
+// from power-on on the Japanese and Korean ones. Finds cartridges via library.ts or genesis-roms/Light Crusader, and saved
 // states via shared/localdata.ts; skips cleanly only when a file is absent.
 
 import { test } from "node:test";
@@ -11,20 +11,24 @@ import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { RoomView, roomTile } from "../wideview.ts";
 import { readCartridge } from "../../../machine/src/cartridge.ts";
 import { resolveConsole, versionRegister } from "../../../machine/src/game.ts";
-import { decodeState } from "../../../machine/src/state.ts";
+import { decodeState, encodeState } from "../../../machine/src/state.ts";
 import { sha1Hex } from "../../../machine/src/hash.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { rank } from "../../identify.ts";
 import { MAIN, localPath } from "../../shared/localdata.ts";
-import { SHA1_EU, SHA1_US, game, identify, region } from "../module.ts";
+import { SHA1_EU, SHA1_JP, SHA1_KR, SHA1_US, game, identify, region } from "../module.ts";
 import { openCompanion } from "../companion.ts";
+import { LANGUAGE, LANGUAGES_AT, shownNames } from "../names.ts";
+import { u32 } from "../../shared/bytes.ts";
 import { HERO_FOOT, HERO_Z, ITEM_NAME_COUNT, ROOM, inPlay, readJump, readNames, readStatus } from "../panels.ts";
 
-/** Find verified US and Europe cartridges by SHA-1 (checking library.ts first, then genesis-roms/Light Crusader). */
-function findRomCopies(): { us: Uint8Array | null; eu: Uint8Array | null; others: Uint8Array[] } {
+/** Find the verified cartridges by SHA-1 (checking library.ts first, then genesis-roms/Light Crusader). */
+function findRomCopies() {
   let us: Uint8Array | null = null;
   let eu: Uint8Array | null = null;
+  let jp: Uint8Array | null = null;
+  let kr: Uint8Array | null = null;
   const others: Uint8Array[] = [];
   const candidates: string[] = [];
 
@@ -49,15 +53,25 @@ function findRomCopies(): { us: Uint8Array | null; eu: Uint8Array | null; others
     const hash = sha1Hex(rom);
     if (hash === SHA1_US && !us) us = rom;
     else if (hash === SHA1_EU && !eu) eu = rom;
+    else if (hash === SHA1_JP) jp = rom;
+    else if (hash === SHA1_KR) kr = rom;
     else others.push(rom);
   }
-  return { us, eu, others };
+  return { us, eu, jp, kr, others };
 }
 
-const { us: US_ROM, eu: EU_ROM, others: OTHER_ROMS } = findRomCopies();
+const { us: US_ROM, eu: EU_ROM, jp: JP_ROM, kr: KR_ROM, others: OTHER_ROMS } = findRomCopies();
 const STATE_DIR = localPath("states/light-crusader");
-const hasState = (name: string) => existsSync(join(STATE_DIR, name));
-const loadStateBytes = (name: string) => new Uint8Array(readFileSync(join(STATE_DIR, name)));
+/** The Japanese and Korean positions in the throne room are played to from power-on. */
+const PLAYED: Record<string, Uint8Array | null> = { "jp-throne.state": JP_ROM, "kr-throne.state": KR_ROM };
+const played = new Map<string, Uint8Array>();
+const hasState = (name: string) => !!PLAYED[name] || existsSync(join(STATE_DIR, name));
+function loadStateBytes(name: string): Uint8Array {
+  const rom = PLAYED[name];
+  if (!rom) return new Uint8Array(readFileSync(join(STATE_DIR, name)));
+  if (!played.has(name)) played.set(name, encodeState(toThrone(rom).snapshot()));
+  return played.get(name)!;
+}
 
 function makeMachine(rom: Uint8Array, battery?: Uint8Array): Genesis {
   const cartridge = readCartridge(rom);
@@ -66,7 +80,7 @@ function makeMachine(rom: Uint8Array, battery?: Uint8Array): Genesis {
   return new Genesis(rom, { render: false, sound: false, battery: battery ?? true, cartridge, version });
 }
 
-test("US and Europe dumps are both supported, Europe sets 50 Hz PAL, and Japan/Korea dumps are not claimed", {
+test("US and Europe dumps are both supported, Europe sets 50 Hz PAL, and altered Japanese copies are not claimed", {
   skip: US_ROM && EU_ROM ? false : "US or Europe Light Crusader ROM not found",
 }, () => {
   const idUs = identify(US_ROM!);
@@ -89,7 +103,7 @@ test("US and Europe dumps are both supported, Europe sets 50 Hz PAL, and Japan/K
   assert.equal(usNames.spells.length, 16);
   assert.deepEqual(usNames, euNames);
 
-  // Any Japan or Korea dumps (product code G-005545) in the folder must not be claimed.
+  // Altered copies with the Japanese and Korean product code are not claimed.
   for (const rom of OTHER_ROMS) {
     const serial = new TextDecoder().decode(rom.subarray(0x180, 0x18e));
     if (serial.includes("G-005545")) {
@@ -117,7 +131,7 @@ test("status and floor-height readers match saved US and Europe states across Th
   assert.equal(inPlay(mUs.ram), true);
   const sUs = readStatus(mUs.ram, names);
   assert.equal(sUs.room, 0x0000);
-  assert.equal(sUs.roomCode, "Village $00");
+  assert.equal(sUs.roomCode, "Castle and town");
   assert.deepEqual([sUs.hp, sUs.hpMax, sUs.gold], [100, 100, 200]);
   assert.deepEqual([sUs.attack, sUs.defence], [24, 10]);
   assert.equal(sUs.itemCount, 8);
@@ -149,7 +163,7 @@ test("status and floor-height readers match saved US and Europe states across Th
   mUs.restore(decodeState(loadStateBytes("us-b1-fight.state")) as MachineState);
   const sFight = readStatus(mUs.ram, names);
   assert.equal(sFight.room, 0x0101);
-  assert.equal(sFight.roomCode, "Floor B1 $01");
+  assert.equal(sFight.roomCode, "Floor B1");
   assert.deepEqual([sFight.hp, sFight.hpMax, sFight.gold], [97, 100, 200]);
   assert.equal(readJump(mUs.ram).floorUnder, 32);
 
@@ -160,7 +174,7 @@ test("status and floor-height readers match saved US and Europe states across Th
   assert.equal(views.jump?.floorUnder, 32);
 });
 
-test("jump helper matches exact landing frame and landing floor height on every airborne frame in US and Europe", {
+test("jump helper gives the exact landing frame and floor in two jumps from the throne room, on the dais and off it, on every release found", {
   skip: US_ROM && EU_ROM && hasState("us-throne.state") && hasState("eu-throne.state") ? false : "ROM or states missing",
 }, () => {
   const verifyJump = (rom: Uint8Array, stateFile: string, holdDown: boolean, expectedLandingFloor: number) => {
@@ -198,11 +212,19 @@ test("jump helper matches exact landing frame and landing floor height on every 
   verifyJump(EU_ROM!, "eu-throne.state", false, 96);
   verifyJump(US_ROM!, "us-throne.state", true, 32);
   verifyJump(EU_ROM!, "eu-throne.state", true, 32);
+  for (const [rom, state] of [
+    [JP_ROM, "jp-throne.state"],
+    [KR_ROM, "kr-throne.state"],
+  ] as const) {
+    if (!rom) continue;
+    verifyJump(rom, state, false, 96);
+    verifyJump(rom, state, true, 32);
+  }
 });
 
-test("battery save survives a full power cycle and reloads by buttons on both US and Europe", {
+test("battery save survives a full power cycle and reloads by buttons on every release", {
   skip: US_ROM && EU_ROM && hasState("us-throne.state") && hasState("eu-throne.state") ? false : "ROM or states missing",
-  timeout: 60000,
+  timeout: 180000,
 }, () => {
   const u16 = (m: Genesis, a: number) => (m.ram[a] << 8) | m.ram[a + 1];
   const dirFor = (dx: number, dy: number) => {
@@ -241,7 +263,10 @@ test("battery save survives a full power cycle and reloads by buttons on both US
   for (const [label, rom, stateFile] of [
     ["US", US_ROM!, "us-throne.state"],
     ["Europe", EU_ROM!, "eu-throne.state"],
+    ["Japan", JP_ROM, "jp-throne.state"],
+    ["Korea", KR_ROM, "kr-throne.state"],
   ] as const) {
+    if (!rom) continue;
     const m = makeMachine(rom);
     m.restore(decodeState(loadStateBytes(stateFile)) as MachineState);
     // Walk from Throne Room ($0000) to Castle Save Room ($0003) and step on the save pad.
@@ -281,17 +306,154 @@ test("battery save survives a full power cycle and reloads by buttons on both US
   }
 });
 
-test("Starting gold changes new files on both consoles", { skip: !US_ROM || !EU_ROM, timeout: 60000 }, () => {
-  for (const rom of [US_ROM!, EU_ROM!]) {
+/** Through the opening to the throne room, until David answers the pad. */
+function toThrone(rom: Uint8Array): Genesis {
+  const m = makeMachine(rom);
+  pressThroughTitles(m);
+  const hold = (button: string, frames: number) => {
+    m.setButtons(0, button ? buttonMask(button) : 0);
+    for (let i = 0; i < frames; i++) m.runFrame();
+  };
+  for (let i = 0; i < 120; i++) {
+    hold("C", 6);
+    hold("", 30);
+    if (((m.ram[ROOM] << 8) | m.ram[ROOM + 1]) !== 0 || !inPlay(m.ram)) continue;
+    const before = m.snapshot();
+    const y = readJump(m.ram).y;
+    hold("Down", 20);
+    const free = readJump(m.ram).y !== y;
+    m.restore(before);
+    if (free && !readJump(m.ram).airborne) break;
+  }
+  hold("", 60);
+  return m;
+}
+
+/**
+ * Names as the cartridges show them, by item number. They are the game's text, so they are kept in a
+ * private file outside the repository; without it the test that needs them is skipped and says so.
+ */
+interface ShownNames {
+  japan: Record<string, string>;
+  korea: Record<string, string>;
+  /** By the language's place in the European cartridge's list. */
+  europe: Record<string, Record<string, string>>;
+}
+const NAMES_FILE = localPath("expected/light-crusader/names.json");
+const SHOWN: ShownNames | null = existsSync(NAMES_FILE) ? JSON.parse(readFileSync(NAMES_FILE, "utf8")) : null;
+
+/** Start and C in turn from power-on until play starts. */
+function pressThroughTitles(m: Genesis): void {
+  for (let f = 0; f < 8000 && !inPlay(m.ram); f++) {
+    m.setButtons(0, f % 36 < 6 ? buttonMask(f % 72 < 36 ? "Start" : "C") : 0);
+    m.runFrame();
+  }
+}
+
+test("Japan and Korea are recognised and start on a Japanese console, with the player's own choice first", {
+  skip: !JP_ROM || !KR_ROM || !US_ROM,
+  timeout: 120000,
+}, () => {
+  for (const [rom, version] of [
+    [JP_ROM!, "Japan"],
+    [KR_ROM!, "Korea"],
+  ] as const) {
+    const id = identify(rom);
+    assert.equal(id.support, "supported");
+    assert.equal(id.version, version);
+    assert.equal(id.extras, undefined);
+    assert.doesNotMatch(id.message, /50 frames/);
+    assert.ok(rank(identify(US_ROM!), region(US_ROM!)) > rank(id, region(rom)), "the US copy is still preferred");
+    const console = (setting?: string) => resolveConsole(region(rom), readCartridge(rom).regions, setting);
+    assert.equal(console(), "japan");
+    assert.equal(console("60"), "overseas");
+    assert.equal(console("50"), "europe");
+    assert.equal(console("japan"), "japan");
+
+    // Auto reaches play; the 60 setting still gives the console that stops at the game's own screen.
+    const auto = makeMachine(rom);
+    pressThroughTitles(auto);
+    assert.ok(inPlay(auto.ram), version + " plays in Auto");
+    assert.equal(auto.vdp.linesPerFrame, 262);
+    const overseas = new Genesis(rom, { battery: true, version: versionRegister(console("60")) });
+    pressThroughTitles(overseas);
+    assert.equal(inPlay(overseas.ram), false);
+
+    // A changed copy keeps the plain player.
+    const changed = rom.slice();
+    changed[0x30000] ^= 1;
+    assert.equal(identify(changed).support, "not-this-game");
+    assert.equal(region(changed), undefined);
+
+    // Every place that has a name has a whole one.
+    const names = shownNames(rom, auto.ram)!;
+    for (let i = 1; i <= 0x57; i++) if (i < 0x24 || (i > 0x26 && i < 0x39) || i > 0x3f) assert.ok(names.items[i], version + " item " + i);
+    const card = openCompanion({ rom, kept: {}, keep() {} }).observe(auto.ram).status!;
+    assert.equal(card.items[0].name, names.items[5]);
+    assert.deepEqual([card.hp, card.hpMax, card.gold, card.itemCount], [100, 100, 200, 8]);
+  }
+});
+
+test("Names follow the language chosen in the European game", { skip: !EU_ROM, timeout: 60000 }, () => {
+  const m = makeMachine(EU_ROM!);
+  pressThroughTitles(m);
+  assert.deepEqual(shownNames(EU_ROM!, m.ram)!.items.slice(1, 0x24), readNames(EU_ROM!).items.slice(1, 0x24));
+  assert.deepEqual(shownNames(EU_ROM!, m.ram)!.spells, readNames(EU_ROM!).spells);
+  const ram = m.ram.slice();
+  const list = u32(EU_ROM!, LANGUAGES_AT);
+  const seen = new Set<string>();
+  for (const i of [2, 3, 4]) {
+    ram.set(EU_ROM!.subarray(list + i * 4, list + i * 4 + 4), LANGUAGE);
+    seen.add(shownNames(EU_ROM!, ram)!.items[7]);
+  }
+  assert.equal(seen.size, 3, "each language has its own");
+  ram.fill(0, LANGUAGE, LANGUAGE + 4);
+  assert.equal(shownNames(EU_ROM!, ram), null);
+});
+
+test("Names are the ones the game's own menu shows, in Japanese, Korean, German, Spanish and French", {
+  skip: !SHOWN
+    ? "the private file of expected names, local/expected/light-crusader/names.json, is not here"
+    : JP_ROM && KR_ROM && EU_ROM
+      ? false
+      : "the Japanese, Korean or European ROM not found",
+  timeout: 60000,
+}, () => {
+  let checked = 0;
+  const check = (names: { items: string[] }, wanted: Record<string, string>) => {
+    for (const [i, name] of Object.entries(wanted)) {
+      assert.equal(names.items[Number(i)], name);
+      checked++;
+    }
+  };
+  for (const [rom, wanted] of [
+    [JP_ROM!, SHOWN!.japan],
+    [KR_ROM!, SHOWN!.korea],
+  ] as const) {
+    const m = makeMachine(rom);
+    pressThroughTitles(m);
+    check(shownNames(rom, m.ram)!, wanted);
+  }
+  const m = makeMachine(EU_ROM!);
+  pressThroughTitles(m);
+  const ram = m.ram.slice();
+  const list = u32(EU_ROM!, LANGUAGES_AT);
+  for (const [i, wanted] of Object.entries(SHOWN!.europe)) {
+    ram.set(EU_ROM!.subarray(list + Number(i) * 4, list + Number(i) * 4 + 4), LANGUAGE);
+    check(shownNames(EU_ROM!, ram)!, wanted);
+  }
+  assert.ok(checked >= 7, "the private file holds two names each for Japan and Korea and one for each language");
+});
+
+test("Starting gold changes new files on every release", { skip: !US_ROM || !EU_ROM, timeout: 120000 }, () => {
+  for (const rom of [US_ROM!, EU_ROM!, JP_ROM, KR_ROM]) {
+    if (!rom) continue;
     const rule = game.houseRules![0];
     assert.equal(rule.patchFor!(new Uint8Array(rom.length)), null);
     for (const on of [false, true]) {
       const m = makeMachine(rom);
       if (on) assert.equal(m.applyPatch(rule.patchFor!(rom)!), "done");
-      for (let f = 0; f < 8000 && !inPlay(m.ram); f++) {
-        m.setButtons(0, f % 36 < 6 ? buttonMask(f % 72 < 36 ? "Start" : "C") : 0);
-        m.runFrame();
-      }
+      pressThroughTitles(m);
       assert.ok(inPlay(m.ram));
       assert.equal(readStatus(m.ram, readNames(rom)).gold, on ? 400 : 200);
     }
@@ -333,12 +495,16 @@ test("the room stream reads both halves of a pair at a signed offset and clips o
   assert.equal(roomTile(r, 0, 0, 128), 0);
 });
 
-for (const name of ["us-throne", "eu-throne", "us-shop", "us-b1-fight"]) {
-  const rom = name.startsWith("eu") ? EU_ROM : US_ROM;
+for (const name of ["us-throne", "eu-throne", "us-shop", "us-b1-fight", "jp-throne", "kr-throne"]) {
+  const rom = { us: US_ROM, eu: EU_ROM, jp: JP_ROM, kr: KR_ROM }[name.slice(0, 2)];
   const file = name + ".state";
   test("Fill checks both scrolling planes, console pixels and work RAM in " + name, { skip: !rom || !hasState(file) }, (t) => {
     const make = () => {
-      const m = new Genesis(rom!, { render: drawWide, battery: true, version: name.startsWith("eu") ? 0xe0 : 0xa0 });
+      const m = new Genesis(rom!, {
+        render: drawWide,
+        battery: true,
+        version: versionRegister(resolveConsole(region(rom!), "", undefined)),
+      });
       m.restore(decodeState(loadStateBytes(file)) as MachineState);
       return m;
     };

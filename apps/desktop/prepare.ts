@@ -35,15 +35,33 @@ function strip(name: string): void {
   writeFileSync(resolve(buildDir, name.replace(/\.ts$/, ".js")), js);
 }
 
-/** The app's release number, kept in one place for both programs: the Android build's versionName. */
-export function appVersion(gradle = readFileSync(resolve(here, "..", "android", "app", "build.gradle"), "utf8")): string {
-  const v = /versionName\s+['"]([^'"]+)['"]/.exec(gradle)?.[1];
-  if (!v) throw new Error("no versionName in apps/android/app/build.gradle");
-  return v;
+/** The program's release number, from package.json: "0.70.0" is "0.70". */
+export function appVersion(pkg = readFileSync(resolve(here, "../../package.json"), "utf8")): string {
+  const v: unknown = JSON.parse(pkg).version;
+  if (typeof v !== "string" || !v) throw new Error("no version in package.json");
+  return v.replace(/^(\d+\.\d+)\.0$/, "$1");
+}
+
+/** The name given with `--dev`, such as 0.71-dev1; empty without the switch. */
+export function devName(argv: readonly string[]): string {
+  const at = argv.indexOf("--dev");
+  if (at < 0) return "";
+  const name = argv[at + 1] ?? "";
+  if (!/^\d+\.\d+-dev\d+$/.test(name)) throw new Error("--dev wants a name such as 0.71-dev1");
+  return name;
+}
+
+/** The three numbers the packer wants: "0.70" is "0.70.0", "0.71-dev1" is "0.71.0-dev1". */
+export function packVersion(release: string): string {
+  const [numbers, dev] = release.split("-");
+  const three = numbers.split(".").concat("0", "0").slice(0, 3).join(".");
+  return dev ? `${three}-${dev}` : three;
 }
 
 /** The program's own files, beside the page and package.json: all the packer may take from the build folder. */
-export const programFiles = ["guard", "files", "cfg", "portable", "launch", "main", "preload"].map((name) => `${name}.js`);
+export const programFiles = ["guard", "files", "cfg", "portable", "older", "olderpage", "launch", "main", "preload"].map(
+  (name) => `${name}.js`,
+);
 
 export function prepare(): string {
   mkdirSync(buildDir, { recursive: true });

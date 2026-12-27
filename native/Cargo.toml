@@ -1,0 +1,10 @@
+[workspace]
+members = ["app", "archive", "engine", "games/*", "host", "linux", "menus", "pages", "program", "state", "tools/convert", "ui", "widescreen"]
+exclude = ["tools/say"]
+resolver = "2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"

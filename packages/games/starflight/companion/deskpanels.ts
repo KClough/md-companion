@@ -397,6 +397,19 @@ function buildBridge(m: Mount): void {
   });
 }
 
+/** The Ship panel's one button: the part to save for, or no longer. */
+const buildShip =
+  (html: string) =>
+  (m: Mount): void => {
+    m.el.innerHTML = html;
+    $(m, ".ship").addEventListener("click", (ev) => {
+      const b = (ev.target as HTMLElement).closest<HTMLElement>("button[data-buy]");
+      if (!b) return;
+      act({ on: "plan", body: { do: "buy", id: b.dataset.buy } });
+      refresh();
+    });
+  };
+
 export const mapPanel: PagePanel<SessionView> = { ...panel("map", "Map", "map", buildMap, fillMap), tabLabel: mapTabLabel };
 export const bridgePanel = panel(
   "bridge",
@@ -413,7 +426,7 @@ export const shipPanel = panel(
   "ship",
   "Ship",
   "pane on p-ship",
-  (m) => (m.el.innerHTML = '<h3>Ship</h3><div class="scroll ship"></div>'),
+  buildShip('<h3>Ship</h3><div class="scroll ship"></div>'),
   (m) => void put($(m, ".ship"), shipHtml(m.views, ui)),
 );
 export const crewPanel = panel(
@@ -429,7 +442,7 @@ export const shipCrewPanel = panel(
   "ship",
   "Ship",
   "pane on p-ship",
-  (m) => (m.el.innerHTML = '<div class="scroll ship"></div>'),
+  buildShip('<div class="scroll ship"></div>'),
   (m) => void put($(m, ".ship"), shipHtml(m.views, ui) + '<h3 class="crewhead">Crew</h3>' + crewHtml(m.views, ui)),
 );
 

@@ -23,7 +23,7 @@ export const TERMINAL_STYLE = `
 .sr-deck button:focus-visible {outline:2px solid var(--gold);outline-offset:-3px}
 .sr-deck button:disabled {cursor:default;opacity:.55}
 .sr-deck button[aria-pressed=true]{color:var(--gold); box-shadow:inset 0 calc(var(--mm)*-.6) var(--gold)}
-.sr-deck:has(.sr-selector) .sr-photo{width:calc(var(--mm)*27)}
+.sr-deck:has(.sr-selector) .sr-photo,.sr-deck:has(.sr-offer) .sr-photo{width:calc(var(--mm)*27)}
 .sr-deck .sr-photo {display:block;image-rendering:pixelated;width:calc(var(--mm)*32);height:auto;max-width:32%;align-self:flex-start;background:#000;box-shadow:0 0 0 1px var(--rule)}
 .sr-deck .sr-person {display:flex;align-items:center;gap:calc(var(--mm)*2.6);padding:calc(var(--mm)*1.6);background:linear-gradient(110deg,var(--glass),transparent);border-top:1px solid var(--rule)}
 .sr-deck .sr-person .sr-details {flex:1}
@@ -46,6 +46,21 @@ export const TERMINAL_STYLE = `
 .sr-deck .sr-history[hidden]{display:none}
 .sr-deck .sr-stocks{display:grid;gap:calc(var(--mm)*.6)}
 .sr-deck .sr-stockline{border-bottom:1px solid #324655;padding:calc(var(--mm)*.5) 0;display:grid;grid-template-columns:minmax(0,1fr) auto}
+.sr-deck .sr-stockline.picked{border-left:calc(var(--mm)*.65) solid var(--gold);padding-left:calc(var(--mm)*1)}
+.sr-deck .sr-turn{width:100%}
+.sr-deck .sr-asked{display:flex;flex-wrap:wrap;gap:calc(var(--mm)*.4) calc(var(--mm)*3)}
+.sr-deck:has(.sr-turn){gap:calc(var(--mm)*1.1)}
+.sr-deck .sr-offerrow{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.35fr) minmax(0,1.1fr) minmax(0,.55fr);align-items:center;column-gap:calc(var(--mm)*1);border-bottom:1px solid #324655;padding:calc(var(--mm)*.3) calc(var(--mm)*1.2)}
+.sr-deck .sr-offerrow.heads{padding:0 calc(var(--mm)*1.2) calc(var(--mm)*.5);align-items:end}
+.sr-deck .sr-offerrow .good{color:var(--ice)}
+.sr-deck .sr-offerrow .bad{color:#ff8680}
+.sr-deck .sr-offerrow .same{color:var(--rule)}
+.sr-deck .sr-word{display:flex;align-items:center;justify-content:flex-end;gap:calc(var(--mm)*.8)}
+.sr-deck .sr-way{flex:none;width:calc(var(--mm)*2.4);height:calc(var(--mm)*2);background:currentColor;clip-path:polygon(50% 0,100% 100%,0 100%)}
+.sr-deck .sr-way.down{clip-path:polygon(0 0,100% 0,50% 100%)}
+.sr-deck .sr-answer{display:grid;gap:calc(var(--mm)*.5);line-height:1.08}
+.sr-deck .sr-answer.bad{border-left-color:#ff8680}
+.sr-deck .sr-answer.bad .sr-title{color:#ff8680}
 .sr-deck .sr-note {color:var(--ice);line-height:1.26}
 .sr-deck.skinny .sr-attributes {grid-template-columns: minmax(0,1fr);row-gap:0}
 .sr-deck.skinny {gap:calc(var(--mm)*1);font-size:calc(var(--mm)*3.9)}
@@ -58,6 +73,10 @@ export const TERMINAL_STYLE = `
 .sr-deck.skinny .sr-person {align-items:flex-start;gap:calc(var(--mm)*1.5)}
 .sr-deck.skinny .sr-photo {max-width:25%}
 .sr-deck.skinny .sr-line{flex-wrap:wrap}
+.sr-deck.skinny .sr-offerrow{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}
+.sr-deck.skinny .sr-word{order:-1}
+.sr-deck.skinny .sr-offerrow > :first-child{order:-2}
+.sr-deck.skinny .heads > :first-child,.sr-deck.skinny .heads > :last-child{display:none}
 `;
 
 export function node<K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, text = ""): HTMLElementTagNameMap[K] {
@@ -92,12 +111,13 @@ export function nav(title: string, sub: string, kind: string, step: (delta: numb
   return bar;
 }
 /** Page long lists in whole rows, with one stable pair of targets. Keep
- * the buttons themselves mounted so that a second D-pad press works. */
-export function pages(rows: HTMLElement[], perPage: number, label: string, tag: "div" | "ul" = "div", cls = ""): HTMLElement {
+ * the buttons themselves mounted so that a second D-pad press works.
+ * `first`: a row the page shown at the start holds. */
+export function pages(rows: HTMLElement[], perPage: number, label: string, tag: "div" | "ul" = "div", cls = "", first = 0): HTMLElement {
   const body = div("sr-details"),
     group = node(tag, cls);
   const count = Math.ceil(rows.length / perPage);
-  let at = 0;
+  let at = Math.min(Math.max(0, count - 1), Math.floor(first / perPage));
   const caption = div("sr-tag");
   const step = (by: number) => {
     at = (at + by + count) % count;

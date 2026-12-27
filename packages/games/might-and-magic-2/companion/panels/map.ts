@@ -10,7 +10,7 @@ import { wayFor } from "../../walk.ts";
 import type { PageViews, PanelAction } from "../../views.ts";
 import { drawAutomap, drawWorldMap } from "../draw.ts";
 import { el } from "../../../shared/dom.ts";
-import { canWalk, nextOf, setting, sizeCanvas, walkLine, walking } from "./shared.ts";
+import { canWalk, nextOf, sayLevel, setting, sizeCanvas, walkLine, walking } from "./shared.ts";
 import type { PanelAct } from "./shared.ts";
 
 /** A touch held this long on a square asks for the pin list when it is let go. */
@@ -279,7 +279,8 @@ export function drawMap(root: HTMLElement, v: PageViews, size: PanelSize, act: P
   parts.walk.disabled = !canWalk(v) || here || !way;
   parts.walkLine.textContent = walkLine(v, !!target);
   parts.walkLine.className = `small walkline ${v.walk?.state ?? ""}`;
-  parts.mode.textContent = `Automap: ${AUTOMAP_MODES.find((m) => m.value === v.settings.automap)?.label ?? ""}`;
+  const automap = AUTOMAP_MODES.find((m) => m.value === v.settings.automap)?.label ?? "";
+  sayLevel(parts.mode, "Automap", automap, `Automap: ${v.settings.automap === "with" ? "Skill" : automap}`);
   parts.pins.hidden = !pinsOpen || !target;
   if (!parts.pins.hidden && target) {
     const note = map.notes.find((n) => n.x === target!.x && n.y === target!.y);

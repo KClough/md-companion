@@ -180,7 +180,12 @@ test("the catalogue's panel draws the player on the US version and one line on P
   const panels = known.pagePanels!;
   assert.deepEqual(
     panels.panels.map((p) => [p.id, p.title]),
-    [["status", "Status"]],
+    [
+      ["status", "Status"],
+      ["weapons", "Weapons"],
+      ["heroes", "Heroes"],
+      ["ways", "Ways"],
+    ],
   );
   const drawn = async (rom: Uint8Array) => {
     const a = await app(rom);

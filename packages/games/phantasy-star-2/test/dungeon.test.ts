@@ -2,6 +2,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { findGames } from "../../library.ts";
+import { Atlas, Maze, dungeonOf, placeName } from "../atlas.ts";
+import { foldPlan, placesOf, spread } from "../companion/plan.ts";
+import { storyAim } from "../goals.ts";
 import { FloorBook, isDungeon } from "../dungeon.ts";
 import { GAME_MODE, MAP_HEIGHT, MAP_INDEX, MAP_WIDTH, MODE_MAP } from "../wideview.ts";
 
@@ -119,4 +124,41 @@ test("in a town every block the top screen shows is seen, the wide view's margin
   assert.equal(seenRow(), "00004444444444000000");
   // A picture 424 wide starting 52 pixels left of the camera: blocks 2 to 15.
   assert.equal(seenRow({ left: 52, top: 0, width: 424, height: 224, pixelAspect: 1 }), "00444444444444440000");
+});
+
+const found = findGames().find((g) => g.known.game.id === "phantasy-star-2");
+test("every way inside a dungeon has its letter at both ends, and every story step a way to it", {
+  skip: !found && "needs the game",
+}, () => {
+  const atlas = new Atlas(new Uint8Array(readFileSync(found!.path)));
+  let pairs = 0;
+  for (const map of [0x17, 0x1b, 0x32, 0x36, 0x53]) {
+    const maze = new Maze(atlas, map);
+    for (const m of maze.maps)
+      for (const s of maze.signs.get(m)!) {
+        const back = s.kind === "way" ? maze.partner(m, s) : null;
+        if (!back) continue;
+        pairs++;
+        assert.equal(back.letter, s.letter, `${placeName(m)} ${s.letter}`);
+      }
+  }
+  assert.ok(pairs > 100, `${pairs} pairs`);
+  // Walked in the running game from Shure's door to the top floor with fights off.
+  const shure = new Maze(atlas, 0x17);
+  const aim = storyAim(new Uint8Array(0x10000), shure.maps)!;
+  assert.deepEqual(
+    shure.route({ map: 0x17, x: 49, y: 38 }, aim.at)!.map((l) => placeName(l.map)),
+    ["Shure 1F", "Shure 2F", "Shure 3F", "Shure 4F"],
+  );
+  assert.equal(dungeonOf(4), null);
+});
+
+test("a long floor is folded, no cell is lost, and marks do not cover each other", () => {
+  const f = foldPlan(200, 30, 1200, 640);
+  assert.ok(f.n > 1);
+  for (let x = 0; x < 200; x++) assert.ok(placesOf(f, 200, 30, x, 7).length > 0);
+  const mark = (x: number, y: number) => ({ cls: "", text: "A", x, y, w: 40, h: 40 });
+  const marks = [mark(100, 100), mark(110, 104), mark(104, 130)];
+  spread(marks, [], 400, 400);
+  for (const [i, a] of marks.entries()) for (const b of marks.slice(i + 1)) assert.ok(Math.abs(a.x - b.x) > 39 || Math.abs(a.y - b.y) > 39);
 });

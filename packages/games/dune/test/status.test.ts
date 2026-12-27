@@ -36,7 +36,7 @@ test("missions 5 and 9: no quota; the other house's power, units and buildings; 
   assert.equal(five.quota, 0);
   assert.deepEqual(summary(five), ["Atreides* 1500 0/0 8 1", "Ordos 1000 285/500 18 22"]);
   const nine = readStatus(ram("harkonnen-mission9")!, true);
-  assert.deepEqual(summary(nine), ["Harkonnen* 2500 0/0 11 1", "House 4 4010 580/800 25 32"]);
+  assert.deepEqual(summary(nine), ["Harkonnen* 2500 0/0 11 1", "Emperor 4010 580/800 25 32"]);
   assert.equal(nine.sandworms, 2);
 });
 

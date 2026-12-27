@@ -52,6 +52,6 @@ export function identify(rom: Uint8Array): GameIdentity {
     id.support === "known-unverified" &&
     versions.some(([name, , core]) => name === id.version && core === coreFingerprint(bytes, ROM_SIZE));
   if (checked && rom.length === ROM_SIZE && save?.start === 0x200001 && save.end === 0x203fff && save.lane === "odd" && save.battery)
-    return { ...id, message: FACTS.title + ", " + id.version + ". Compatible cartridge with wide view." };
-  return { ...id, version: null, support: "not-this-game", message: "This copy has not been checked for the wide view." };
+    return { ...id, message: FACTS.title + ", " + id.version + ". Compatible cartridge with widescreen." };
+  return { ...id, version: null, support: "not-this-game", message: "This copy has not been checked for widescreen." };
 }

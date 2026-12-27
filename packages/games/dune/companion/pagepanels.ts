@@ -25,8 +25,9 @@ import type { DuneViews } from "../artmap.ts";
 import { CLEAR, decodeUnits } from "../sprites.ts";
 import { SQUARE_PIXELS } from "../panels.ts";
 import { MARK_COLOURS, drawDune, duneReady, nearView, wholeMap } from "./draw.ts";
-import { BUILD_STYLE, buildPanel } from "./buildpanel.ts";
-import { STATUS_STYLE, statusPanel } from "./statuspanel.ts";
+import { buildPanel } from "./buildpanel.ts";
+import { PAGES_STYLE, goalPanel, rulesPanel } from "./pages.ts";
+import { statusPanel } from "./statuspanel.ts";
 import { el } from "../../shared/dom.ts";
 import { look } from "./panelstyle.ts";
 
@@ -44,6 +45,7 @@ const STYLE = `
   .dune .key i { flex: none; display: inline-block; width: calc(var(--mm) * 3.2); height: calc(var(--mm) * 3.2); box-sizing: border-box; }
   .dune .note { font-size: calc(var(--mm) * 4); line-height: calc(var(--mm) * 5.2); color: #9aa3b5; }
   .dune .note.refused { position: absolute; top: 0; background: #0b0d12; color: #ffb38a; pointer-events: none; }
+  .dune .warn { position: absolute; top: 0; left: 0; max-width: 100%; color: #ffb38a; border-color: #ffb38a; z-index: 1; }
   .dune [hidden] { display: none !important; }
 `;
 
@@ -152,6 +154,8 @@ interface MapState {
   ground: HTMLButtonElement;
   wholeBtn: HTMLButtonElement;
   note: HTMLElement;
+  /** The most urgent warning over the map; a tap takes the top screen there. */
+  warn: HTMLButtonElement;
   view: DuneViews | null;
   size: PanelSize | null;
   tools: PanelTools | undefined;
@@ -232,7 +236,8 @@ function makeState(root: HTMLElement): MapState {
   const wholeBtn = el("button", "whole", "Whole map");
   const zoom = el("button", "zoom");
   const ground = el("button", "ground");
-  for (const b of [toggle, wholeBtn, zoom, ground]) b.type = "button";
+  const warn = el("button", "warn");
+  for (const b of [toggle, wholeBtn, zoom, ground, warn]) b.type = "button";
   const key = el("div", "key");
   // A dot a unit, a square a building; blue the player's, red others'; the white box the top screen.
   const rows: [string, string[]][] = [
@@ -263,7 +268,7 @@ function makeState(root: HTMLElement): MapState {
     toggle.setAttribute("aria-expanded", String(!options.hidden));
   });
   controls.append(options, toggle);
-  box.append(artBox, controls, wholeBtn, note);
+  box.append(artBox, controls, wholeBtn, note, warn);
   root.replaceChildren(box);
   const s: MapState = {
     box,
@@ -276,6 +281,7 @@ function makeState(root: HTMLElement): MapState {
     ground,
     wholeBtn,
     note,
+    warn,
     view: null,
     size: null,
     tools: undefined,
@@ -286,6 +292,10 @@ function makeState(root: HTMLElement): MapState {
   const gestured = () => setTimeout(() => showWhole(s), 0);
   artCanvas.addEventListener("pointerup", gestured);
   artCanvas.addEventListener("wheel", gestured);
+  warn.addEventListener("click", () => {
+    const w = s.view?.warnings?.[0];
+    if (w) jumpTo(s, w.x, w.y);
+  });
   wholeBtn.addEventListener("click", () => {
     whole++;
     paint(s);
@@ -400,6 +410,9 @@ function paint(s: MapState): void {
   if (!ready) s.wholeBtn.hidden = true;
   s.zoom.textContent = near ? "Zoom: near the view" : "Zoom: whole map";
   s.ground.textContent = kept(ALL_KEY) === "1" ? "Ground: shown" : "Ground: as the game";
+  const warning = mission ? view.warnings?.[0] : undefined;
+  s.warn.hidden = !warning || !!view.jump.note;
+  s.warn.textContent = warning?.text ?? "";
   s.note.hidden = ready && !view.jump.note;
   s.note.classList.toggle("refused", ready && !!view.jump.note);
   s.note.textContent = noRadar ? NO_RADAR : !ready ? "No mission: the map shows during one." : view.jump.note;
@@ -450,15 +463,29 @@ const mapPanel: PagePanel<DuneViews> = {
   },
 };
 
+/** Seconds of the game's clock a mission's Goal comes forward, and until when the map follows it. */
+export const GOAL_SECONDS = 25;
+const MAP_SECONDS = 30;
+
+export function followed(views: DuneViews): string | null {
+  if (views.build?.menu.open) return "build";
+  const goal = views.goal;
+  if (!goal?.on || !views.playing) return null;
+  if (goal.seconds < GOAL_SECONDS) return "goal";
+  return goal.seconds < MAP_SECONDS && !waitsForRadar(views) ? "map" : null;
+}
+
 export const pagePanels: PagePanels<DuneViews> = {
   oneScreenTabs: { side: "left" },
   observe: async (context) => new DunePanelObserver(context.store, context.rom),
-  style: STYLE + BUILD_STYLE + STATUS_STYLE + look.css,
-  // The Build panel (buildpanel.ts): the build options as buttons. The Status panel (statuspanel.ts).
+  style: STYLE + PAGES_STYLE + look.css,
+  // The Build panel (buildpanel.ts): what the buildings offer, compared. The Status panel (statuspanel.ts):
+  // warnings and both sides. Goal and Rules (pages.ts): the mission, and the rules the game does not tell.
   // Every panel wears the game's own look by default (panelstyle.ts); Display > Second screen theme gives the Standard look.
-  panels: [mapPanel, buildPanel, statusPanel].map((p) => look.wrap(p)),
+  panels: [mapPanel, buildPanel, statusPanel, goalPanel, rulesPanel].map((p) => look.wrap(p)),
   dress: (p) => look.wrap(p),
-  // A building's menu brings the Build panel; otherwise the panel on show stays.
-  follow: (views) => (views.build?.menu.open ? "build" : null),
+  // A building's menu brings the Build panel, a mission's first seconds the Goal, then the map where it
+  // can be seen; otherwise the panel on show stays.
+  follow: (views) => followed(views),
   displaySettings: [...DISPLAY_SETTINGS, look.display],
 };

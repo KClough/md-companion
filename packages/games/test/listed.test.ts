@@ -27,7 +27,7 @@ function found(game: GameModule, host?: string): FoundGame {
 
 const RULE: HouseRule = { id: "r", label: "R", normal: "N", changed: "C", hint: "A change.", patch: { id: "r", edits: [] } };
 
-test("a wide view, a house rule, or a host is a feature; a catalogue line is not", () => {
+test("widescreen, a house rule, or a host is a feature; a catalogue line is not", () => {
   assert.equal(
     hasOwnFeatures(
       known(
@@ -48,7 +48,7 @@ test("a wide view, a house rule, or a host is a feature; a catalogue line is not
   for (const line of CATALOGUE) assert.equal(hasOwnFeatures(line), false, line.game.id);
 });
 
-test("the chooser lists every game, tags the ones with a wide view, Tweaks or a companion, and ?all=1 is gone", () => {
+test("the chooser lists every game, tags the ones with widescreen, Tweaks or a companion, and ?all=1 is gone", () => {
   const view = found(
     mod({
       id: "with-view",
@@ -71,7 +71,7 @@ test("the chooser lists every game, tags the ones with a wide view, Tweaks or a 
   );
   assert.deepEqual(
     chooserEntries(page.games).map((e) => e.tag),
-    ["", "Panels", "Tweaks", "Wide view"],
+    ["", "Panels", "Tweaks", "Widescreen"],
   );
   const html = chooserPage(chooserEntries(page.games));
   assert.doesNotMatch(html, /all=1|Show every game|No game with extras/);
@@ -87,9 +87,19 @@ test("the chooser lists every game, tags the ones with a wide view, Tweaks or a 
     }),
     "host.ts",
   );
-  assert.equal(featureTag(both, true, true), "Wide view + Tweaks + Panels");
-  assert.equal(featureTag(both, true, false), "Wide view + Tweaks");
+  assert.equal(featureTag(both, true, true), "Widescreen + Tweaks + Panels");
+  assert.equal(featureTag(both, true, false), "Widescreen + Tweaks");
   assert.equal(featureTag(both, false, false), "");
+  // Two words at most in the app's list, the ones worth most first.
+  const tag = (more: Partial<GameModule>, panels = false, extras = true) =>
+    featureTag({ ...known(mod(more)), ...(panels ? { pagePanels: { panels: [] } } : {}) } as KnownGame, extras, false);
+  const taps = { label: "", hint: "", controls: "", open: () => null, onWithTouch: true };
+  assert.equal(tag({ menuInput: taps }, true), "Touch + Second screen");
+  assert.equal(tag({ houseRules: [RULE] }, true), "Tweaks + Second screen");
+  assert.equal(tag({}, true), "Second screen");
+  assert.equal(tag({ ...both.game, menuInput: taps }, true), "Widescreen + Touch");
+  assert.equal(tag({ menuInput: { ...taps, typingOnly: true } }), "", "a box for a name is not play by touch");
+  assert.equal(tag({ menuInput: taps }, true, false), "", "a copy that gets no extras");
 });
 
 test("the modules in this app: those with features of their own and Might and Magic II with its companion are listed, including Shining Force II, Kid Chameleon, Landstalker, Ecco: The Tides of Time, Wonder Boy in Monster World, Ys III, Desert Strike, Jungle Strike, Ecco the Dolphin, Crack Down, Gunstar Heroes, BattleTech, Rolo to the Rescue, Castlevania: Bloodlines, Dune, Warriors of the Eternal Sun, Strider, Rings of Power, Shadowrun, Taz-Mania, QuackShot, Bart vs. the Space Mutants, Tiny Toon Adventures, Gods, Fantastic Dizzy, Aladdin, Beyond Oasis, Starflight, Shining in the Darkness, Sword of Vermilion, Light Crusader, Shining Force, X-Men 2: Clone Wars and Alien 3", () => {
@@ -108,12 +118,14 @@ test("the modules in this app: those with features of their own and Might and Ma
       "kid-chameleon",
       "landstalker",
       "ecco-tides-of-time",
+      "ecco-jr",
       "wonder-boy-in-monster-world",
       "ys-3",
       "desert-strike",
       "jungle-strike",
       "ecco-the-dolphin",
       "crack-down",
+      "greendog",
       "gunstar-heroes",
       "might-and-magic-2",
       "battletech",
@@ -122,6 +134,18 @@ test("the modules in this app: those with features of their own and Might and Ma
       "dune",
       "dd-warriors-eternal-sun",
       "strider",
+      "risky-woods",
+      "lemmings",
+      "lemmings-2",
+      "cannon-fodder",
+      "faery-tale-adventure",
+      "the-humans",
+      "ristar",
+      "rock-n-roll-racing",
+      "hook",
+      "james-pond-2",
+      "fantasia",
+      "rocket-knight-adventures",
       "rings-of-power",
       "shadowrun",
       "taz-mania",
@@ -135,17 +159,39 @@ test("the modules in this app: those with features of their own and Might and Ma
       "shining-in-the-darkness",
       "sword-of-vermilion",
       "light-crusader",
+      "speedball-2",
+      "aerobiz",
       "aerobiz-supersonic",
       "shining-force",
       "herzog-zwei",
       "x-men-2",
+      "wonder-boy-3-monster-lair",
+      "ghouls-n-ghosts",
+      "alex-kidd-enchanted-castle",
       "alien-3",
       "theme-park",
       "toejam-and-earl",
       "monster-world-4",
       "crusader-of-centy",
       "contra-hard-corps",
+      "alien-soldier",
+      "alisia-dragoon",
+      "chakan",
+      "micro-machines",
+      "new-zealand-story",
+      "chuck-rock",
+      "chuck-rock-2",
+      "revenge-of-shinobi",
+      "sonic-spinball",
+      "jurassic-park",
+      "crue-ball",
+      "shadow-dancer",
+      "ranger-x",
+      "legend-of-galahad",
+      "the-terminator",
+      "robocop-versus-the-terminator",
       "castle-of-illusion",
+      "vectorman",
       "world-of-illusion",
       "asterix-and-the-great-rescue",
       "the-lost-vikings",
@@ -157,6 +203,11 @@ test("the modules in this app: those with features of their own and Might and Ma
       "streets-of-rage-2",
       "thunder-force-3",
       "streets-of-rage-3",
+      "comix-zone",
+      "buck-rogers",
+      "bram-stokers-dracula",
+      "bubsy",
+      "bubsy-2",
       "starflight",
     ],
   );

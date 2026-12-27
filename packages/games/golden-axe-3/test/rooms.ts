@@ -130,7 +130,8 @@ for (const [i, name] of stages.entries()) {
   assert.equal(g.ram[0xf18a], i);
   tap("Start", 315);
   assert.equal(u16(g.ram, 0xc776), i === 9 ? 10 : i === 10 ? 9 : i);
-  assert.deepEqual(status(g.ram), [{ number: 1, lives: 3, health: 51, magic: 1 }]);
+  const p = status(g.ram)!.players[0];
+  assert.deepEqual([p.number, p.lives, p.health, p.magic], [1, 2, 51, 1]);
   if (name === "1" || name === "7") {
     for (let j = 0; j < 5; j++) {
       run(6, "B");

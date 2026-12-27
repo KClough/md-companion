@@ -11,11 +11,15 @@ export const LS_PANEL_TEXT: PanelStyleText = {
   bodyMm: 5,
   headMm: 6.2,
   heads: [".ls-room h3"],
-  small: [".ls-room .note"],
-  muted: [".ls-room .note"],
+  small: [],
+  muted: [],
   buttons: [".ls-room button"],
   accept: lsLookFits,
-  extraCss: (on) => `
+  // These letters are two tiles tall, 15 rows with the tail of a "g": the low buttons of the bar at the
+  // foot and of the shared pages take them a Size smaller, or the frame has no room round them.
+  extraCss: (on, surface) => `
+  ${surface} .pp-nav .pp-name, ${surface} .pp-nav .pp-title, ${surface} .pp-tabs button,
+  ${on} .kit button, ${on} .kit button * { font-size: var(--gs-small); }
   ${on} .ls-room { color: var(--gs-text); line-height: 1.25; font-family: var(--gs-font), system-ui, sans-serif; }
   ${on} .ls-room h3, ${on} .ls-room b { color: var(--gs-text); font-weight: normal; }
   /* The bevel's grey under the heading, as the box's frame uses it. */

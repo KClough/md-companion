@@ -96,7 +96,7 @@ export class DizzyWideView implements WideViewRules, MapSource {
     label: "Far objects",
     normal: "Original",
     changed: "Show more",
-    hint: "Show creatures, stars, fruit and loose items beyond the console picture in a wide view.",
+    hint: "Show creatures, stars, fruit and loose items beyond the console picture in widescreen.",
   };
   aidOn = false;
   readonly extraEntry = new Int16Array((OBJECT_COUNT + 32 + 160) * 4);

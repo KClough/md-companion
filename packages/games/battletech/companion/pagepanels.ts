@@ -161,7 +161,8 @@ function ensureRadarLoop(s: MapState): void {
   if (s.raf !== null || typeof requestAnimationFrame !== "function") return;
   const tick = (t: number) => {
     s.raf = null;
-    if (!s.box.isConnected || keptLook() !== "radar" || keptFullRadar() || !s.view || !missionReady(s.view)) return;
+    // Not shown (another panel, or the panels closed over the game): stop. The next draw starts the loop again.
+    if (!s.box.getClientRects().length || keptLook() !== "radar" || keptFullRadar() || !s.view || !missionReady(s.view)) return;
     paintRadarFrame(s, t);
     s.raf = requestAnimationFrame(tick);
   };

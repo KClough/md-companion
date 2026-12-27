@@ -3,10 +3,12 @@
 import type { GameModule } from "../../machine/src/game.ts";
 import { worldOfIllusion } from "../catalogue/games.ts";
 import { HOUSE_RULES } from "./houserules.ts";
+import { watch } from "./map.ts";
 import { wideView } from "./wideview.ts";
 
 export const game: GameModule = {
   ...worldOfIllusion,
   houseRules: HOUSE_RULES,
   wideView,
+  watch,
 };

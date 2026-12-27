@@ -144,6 +144,7 @@ const mapPanel: PagePanel<View> = {
   },
 };
 export const pagePanels: PagePanels<View> = {
+  first: "map",
   oneScreenTabs: { top: true },
   observe: async (c) => observe(c.store),
   // In the game's own letters and colours by default (companion/panelstyle.ts); Standard is the choice.

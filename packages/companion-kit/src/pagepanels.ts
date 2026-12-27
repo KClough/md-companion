@@ -98,6 +98,11 @@ export interface PanelSetup {
   kept: Record<string, unknown>;
   /** Keeps a JSON-safe value under a name until the next session. Never throws. */
   keep(name: string, value: unknown): void;
+  /**
+   * The game's companion storage itself, where the page has one: for bytes too big for `keep`
+   * (a map's picture), which a panel on another page reads back with PanelTools.store.
+   */
+  store?: PanelStore | null;
 }
 
 /** An `open` companion for one game page: snapshots in, views out, and what a panel asks of it. */
@@ -158,7 +163,10 @@ export interface PanelDisplaySetting {
   key: string;
   label: string;
   choices: { value: string; label: string }[];
+  /** The value until the player chooses one; read once the game's companion is open. */
   normal: string;
+  /** The full storage key ("sfp.<key>"), for a row whose value a panel's own button changes too: the menu then reads it there each time. */
+  stored?: string;
   hint(): string;
   changed(value: string): void;
 }
@@ -171,6 +179,11 @@ export interface PagePanels<V = unknown> {
   /** Or snapshots in and views out with a ROM, kept records and actions (see above); takes the place of `views`. */
   open?(setup: PanelSetup): PanelLogic<V>;
   panels: PagePanel<V>[];
+  /**
+   * The id of the panel to open on while the player has picked none for this game: the one worth most in
+   * play, where that is not the first in the list. Order and names stay; a page once picked stays the player's.
+   */
+  first?: string;
   /** A stable destination whose contents and name change with the scene, even in a pinned place. */
   context?: {
     slot: string;
@@ -178,7 +191,10 @@ export interface PagePanels<V = unknown> {
     /** Bring this primary destination forward when the scene changes. Defaults to the changing slot. */
     focus?(views: V): string;
   };
-  /** A temporary tab. Bring it forward once on entry, then respect manual picks until it goes away. */
+  /**
+   * A temporary tab. Bring it forward once on entry, then respect manual picks until it goes away; the panel the
+   * player had picked then comes back. It may be one of `panels` itself, which stays in its place.
+   */
   temporary?(views: V): PagePanel<V> | null;
   /**
    * Follow the game: the id of the panel that suits the moment these views show (the map while
@@ -201,14 +217,14 @@ export interface PagePanels<V = unknown> {
   dress?(panel: PagePanel<unknown>): PagePanel<unknown>;
   /**
    * The squares that open the panels over the game on one screen (packages/standalone/overlayer.ts):
-   * present for a game whose status displays were checked against them; `inset` is the game pixels
-   * kept free at the column's edge of a wide picture, for a game whose wide view puts a status
-   * display there (0 when absent); `side` "left" puts the column at the left edge, for a game whose
-   * status panel goes to the right edge; `top` stacks a right-hand column from the top, for a game
-   * whose wide view puts a status display in the bottom-right corner. Absent: no squares, only the
-   * one button (`quick`).
+   * present for a game whose status displays were checked against them. The column always stands at the
+   * screen's edge. `clear` is the rows a status display takes at that edge of a wide picture, from its
+   * top and from its bottom in a picture of 224 rows (tabLayout): the column keeps to the rest of the
+   * edge. `side` "left" puts it at the left edge, for a game whose status panel takes the right one;
+   * `top` stacks a right-hand column from the top, for a game whose wide view puts a status display in
+   * the bottom-right corner. Absent: no squares, only the one button (`quick`).
    */
-  oneScreenTabs?: { inset?: number; side?: "left" | "right"; top?: boolean };
+  oneScreenTabs?: { clear?: { top?: number; bottom?: number }; side?: "left" | "right"; top?: boolean };
   /**
    * A dashboard drawn in the black bar left of the game's picture on a screen wider than it,
    * for a game with no wider view: the player's Display page

@@ -118,10 +118,12 @@ export interface Foe {
   attacks: number;
   /** Each attack does 1 to this much. */
   damage: number;
-  /** What it shrugs off: Fire, Electricity, Acid, Cold, Poison, Sleep. */
+  /** What it shrugs off: Fire, Electricity, Cold, Acid, Sleep, and "Mind spells" (fear, silence, holding, killing at once). */
   resists: string[];
-  /** The chance in a hundred that a spell fails on it. */
+  /** Its resistance to magic, 0 to 100: a spell works when the caster's level and a roll of 1 to 90 reach it. */
   magic: number;
+  /** Bare hands do nothing to it. */
+  bareSafe: boolean;
   /** What its touch does (the game's own words from the ROM), or "". */
   touch: string;
   /** What it may do instead of hitting (the game's own words), with the chance in a hundred; "" and 0 when nothing. */
@@ -142,6 +144,8 @@ export interface Foe {
   itemLevel: number;
 }
 
+/** Magic resistance by the top three bits of the last byte (ROM $BFADB). */
+const MAGIC = [0, 10, 20, 35, 50, 75, 90, 100];
 const scaled = (b: number) => ((b & 31) + 1) * (b & 0x20 ? 10 : 1);
 /** The steps of the packed experience and price bytes: three bits of size, five of number. Size 3 was never seen with a known value. */
 const SIZES = [1, 10, 100, 0, 1000, 10000, 100000, 1000000];
@@ -155,8 +159,9 @@ const SIZES = [1, 10, 100, 0, 1000, 10000, 100000, 1000000];
  * 3 what it does instead of hitting (five bits) and how often in sevenths (top three); 4 touch
  * (five bits), bit 6 missile, bit 7 undead; 5 bit 7 calls friends; 6 attacks less one (low four);
  * 8 armour class, 9 damage, 10 speed (five bits + 1, times ten when bit 5 is set), whose top two
- * bits are: 8 advances and regenerates, 9 fire and electricity, 10 acid and cold; 11 bit 0
- * sleep, bit 1 poison, top three bits the magic resistance in tens.
+ * bits are: 8 advances and regenerates, 9 fire and electricity, 10 cold and acid; 11 bit 0 fear,
+ * silence, holding and killing, bit 1 sleep, bit 2 bare hands, top three bits the magic resistance.
+ * The resistances are as the game's spell code ($1E422, $1C46E) asks for them.
  */
 export function foeAt(rom: Uint8Array, index: number, touch: string[], special: string[]): Foe | null {
   const at = FOE_TABLE + index * FOE_BYTES;
@@ -171,10 +176,10 @@ export function foeAt(rom: Uint8Array, index: number, touch: string[], special: 
   const resists: string[] = [];
   if (b[9] & 0x40) resists.push("Fire");
   if (b[9] & 0x80) resists.push("Electricity");
-  if (b[10] & 0x40) resists.push("Acid");
-  if (b[10] & 0x80) resists.push("Cold");
-  if (b[11] & 0x02) resists.push("Poison");
-  if (b[11] & 0x01) resists.push("Sleep");
+  if (b[10] & 0x40) resists.push("Cold");
+  if (b[10] & 0x80) resists.push("Acid");
+  if (b[11] & 0x02) resists.push("Sleep");
+  if (b[11] & 0x01) resists.push("Mind spells");
   const sevenths = b[3] >> 5;
   return {
     index,
@@ -186,7 +191,8 @@ export function foeAt(rom: Uint8Array, index: number, touch: string[], special: 
     attacks: (b[6] & 15) + 1,
     damage: scaled(b[9]),
     resists,
-    magic: (b[11] >> 5) * 10,
+    magic: MAGIC[b[11] >> 5]!,
+    bareSafe: (b[11] & 4) !== 0,
     touch: b[4] & 31 ? (touch[(b[4] & 31) - 1] ?? "") : "",
     special: sevenths ? (special[b[3] & 31] ?? "") : "",
     specialChance: Math.round((sevenths * 100) / 7),
@@ -230,13 +236,20 @@ export interface Item {
   power: number;
   /** What wearing it adds, as "Luck +15", or "". */
   bonus: string;
+  /** The same as numbers: the statistic (0 Might to 14 Thievery, 15 armour class) and how much (0 for none). */
+  stat: number;
+  amount: number;
+  /** False for what is only carried. */
+  wearable: boolean;
+  /** What using it does: 0 nothing; bit 7 casts spell number (byte & 127) - 1 of the 96; else a figure raised. */
+  use: number;
   /** Its price in gold, or 0 when not decoded. */
   value: number;
 }
 
 /**
  * One record of the item table: 0 the classes barred, 1 what wearing it raises (top four bits,
- * a statistic's number) and by how much (low four), 2 not decoded (what using it does), 3 the
+ * a statistic's number) and by how much (low four), $F0 for a thing never worn, 2 what using it does, 3 the
  * price (five bits times the size in the top three), 4 damage or armour class, 5 always 0.
  */
 export function itemAt(rom: Uint8Array, index: number, names: string[], stats: string[]): Item | null {
@@ -251,6 +264,10 @@ export function itemAt(rom: Uint8Array, index: number, names: string[], stats: s
     barred: b[0],
     power: b[4],
     bonus: amount ? `${stats[b[1] >> 4] ?? "?"} +${amount}` : "",
+    stat: b[1] >> 4,
+    amount,
+    wearable: b[1] !== 0xf0,
+    use: b[2],
     value: (b[3] & 31) * SIZES[b[3] >> 5],
   };
 }
@@ -410,7 +427,7 @@ export function foeLines(f: Foe): string[] {
   if (f.regenerates) ways.push("heals itself");
   if (f.friends) ways.push("calls friends");
   if (ways.length) lines.push(`Ways: ${ways.join(", ")}.`);
-  if (f.resists.length || f.magic) lines.push(`Resists: ${[...f.resists, ...(f.magic ? [`magic ${f.magic}%`] : [])].join(", ")}.`);
+  if (f.resists.length || f.magic) lines.push(`Resists: ${[...f.resists, ...(f.magic ? [`magic (${f.magic} of 100)`] : [])].join(", ")}.`);
   const leaves = [
     f.gold ? ["", "a little gold", "a lot of gold", "a hoard of gold"][f.gold] : "",
     f.gems ? "gems" : "",
@@ -429,6 +446,17 @@ export interface FoeCard {
   hp: number[];
   /** What the companion says of it at the chosen level. */
   lines: string[];
+  /** What each member's blow, shot or spell does to it now (gear.ts), where the companion tells about the foe. */
+  odds?: Odds[];
+}
+
+/** One member's blow, shot or spell against a foe: "2 blows, 5-10 each" and "69%". */
+export interface Odds {
+  name: string;
+  what: string;
+  chance: string;
+  /** 1 it suits, -1 the foe shrugs it off, 0 plain. */
+  tone: number;
 }
 
 export interface BattleView {
@@ -451,6 +479,7 @@ export function battleView(
   level: FoeLevel,
   /** Lines about the party's spells against a foe (spells.ts, suitLines), added to the card of a foe the companion tells about. */
   suit: (foe: Foe) => string[] = () => [],
+  odds: (foe: Foe) => Odds[] = () => [],
 ): BattleView {
   if (level === "off")
     return { on: false, why: "Foe details are off, as in the original game (the Foe details setting).", state: "none", cards: [] };
@@ -468,6 +497,7 @@ export function battleView(
         count: 0,
         hp: [],
         lines: known ? [...foeLines(foe), ...suit(foe)] : ["First meeting: nothing is known of it yet."],
+        ...(known ? { odds: odds(foe) } : {}),
       };
       cards.push(card);
     }

@@ -5,10 +5,11 @@ import { el } from "../shared/dom.ts";
 import { fitSquares } from "../shared/panelfit.ts";
 import { Pan, valid } from "./pad.ts";
 import { park, type Park } from "./park.ts";
+import { guide, type Guide } from "./guide.ts";
 import { gameStyleFromEvent, type GameStyleView } from "../shared/gamestyle.ts";
 
 /** What the panels draw: the park's figures and the game's look (gamestyle.ts) for the theme. */
-export type TpViews = { park: Park; gameStyle?: GameStyleView | null };
+export type TpViews = { park: Park; guide?: Guide; gameStyle?: GameStyleView | null };
 
 const key = [
   ["P", "Path", "#f6d388"],
@@ -33,7 +34,7 @@ export function openPark(): PanelLogic<TpViews> {
       }
       const p = park(r);
       if (!p?.canPan) pan.start(null);
-      return { park: p, gameStyle };
+      return { park: p, guide: guide(r), gameStyle };
     },
     act(a) {
       if (!a || typeof a !== "object" || !("square" in a) || typeof a.square !== "number") return;
@@ -58,8 +59,13 @@ export const mapStyle = `
 .tp-key button[aria-pressed=false]{text-decoration:line-through;opacity:.68}
 .tp-key strong{color:#f6ce67}
 `;
-export function toggleMap(box: HTMLElement, h: HTMLElement, tools?: PanelTools) {
-  const b = el("button", "", box.dataset.map ? "Figures" : "Map");
+/** Squares to ring on the map, and the words above it. */
+export interface Marked {
+  title: string;
+  at: readonly number[];
+}
+export function toggleMap(box: HTMLElement, h: HTMLElement, tools?: PanelTools, back = "Figures") {
+  const b = el("button", "", box.dataset.map ? back : "Map");
   b.onclick = () => {
     box.dataset.map = box.dataset.map ? "" : "on";
     tools?.redraw();
@@ -67,7 +73,7 @@ export function toggleMap(box: HTMLElement, h: HTMLElement, tools?: PanelTools) 
   h.classList.add("tp-heading");
   h.append(b);
 }
-export function drawParkMap(box: HTMLElement, p: NonNullable<Park>, size: PanelSize, tools?: PanelTools) {
+export function drawParkMap(box: HTMLElement, p: NonNullable<Park>, size: PanelSize, tools?: PanelTools, marked?: Marked) {
   const { x, y } = p.cursor;
   let canvas = box.querySelector("canvas");
   if (!canvas) {
@@ -76,7 +82,7 @@ export function drawParkMap(box: HTMLElement, p: NonNullable<Park>, size: PanelS
       plot = el("div", "tp-plot"),
       legend = el("div", "tp-key");
     h.append(el("span"));
-    toggleMap(box, h, tools);
+    toggleMap(box, h, tools, marked ? "Back" : undefined);
     canvas = el("canvas");
     canvas.setAttribute("aria-label", "Park map. Tap to move the pointer with the pad.");
     plot.append(canvas);
@@ -96,7 +102,11 @@ export function drawParkMap(box: HTMLElement, p: NonNullable<Park>, size: PanelS
     row.append(plot, legend);
     box.replaceChildren(h, row);
   }
-  box.querySelector("h3 span")!.textContent = p.canPan ? `Park · ${x}, ${y}` : "Park · Close menus and put tools away to pan";
+  box.querySelector("h3 span")!.textContent = marked
+    ? marked.title
+    : p.canPan
+      ? `Park · ${x}, ${y}`
+      : "Park · Close menus and put tools away to pan";
   const hidden = box.dataset.hidden ?? "";
   const buttons = box.querySelectorAll(".tp-key button");
   const scale = fitSquares(canvas, 48, 48, canvas.parentElement!.getBoundingClientRect(), size.mm);
@@ -135,6 +145,15 @@ export function drawParkMap(box: HTMLElement, p: NonNullable<Park>, size: PanelS
     ctx.strokeStyle = color;
     ctx.stroke();
     ctx.strokeRect(x * scale, y * scale, scale, scale);
+  }
+  // A ring three squares wide round each place, dark outside and yellow inside, over any colour of the plot.
+  for (const [color, width] of [
+    ["#0c1a23", 6],
+    ["#ffe14d", 3],
+  ] as const) {
+    ctx.lineWidth = width;
+    ctx.strokeStyle = color;
+    for (const i of new Set(marked?.at)) ctx.strokeRect(((i % 48) - 1) * scale, (Math.floor(i / 48) - 1) * scale, 3 * scale, 3 * scale);
   }
   canvas.onclick = (e) => {
     if (!p.canPan) return;

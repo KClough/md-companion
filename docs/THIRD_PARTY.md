@@ -1,48 +1,29 @@
 # Third-party code
 
-Players supply their own ROMs. Some modules match short sequences of instruction bytes in the
-player's ROM to locate code or tables, such as the sprite bounds check in Starflight and the
-level table in Phantasy Star IV.
+You supply the ROMs. MD Companion reads the games’ own code and tables, for example to find where Starflight checks whether a sprite is on screen or to show what a character learns at each level in Phantasy Star IV.
 
-## Archives (ROMs in .zip and .7z)
+## Android and BananaOS (0.71)
 
-- **No third-party code is bundled for archives,** and no package is added for them.
-- **ZIP** is read by our own code, `packages/archive/zip.ts`, written for this project from the
-  public description of the format (PKWARE's APPNOTE.TXT): the end-of-central-directory record and
-  its ZIP64 form, the central directory, the local headers, the Stored and Deflate methods and the
-  CRC-32 check.
-- **Deflate** (the packing inside nearly every ZIP) is the platform's own: in the browser, the
-  Android web view and the PC program, the built-in `DecompressionStream("deflate-raw")`; in the
-  Node server, Node's built-in `node:zlib` (`inflateRawSync`).
-- **7z:** our own decoder, `packages/archive/sevenzip.ts`, written for this project from the LZMA SDK's documents and reference decoder (`7zFormat.txt`, the LZMA specification, `LzmaDec.c`, `Lzma2Dec.c`, `Bra86.c`, `Delta.c`), which their author has placed in the public domain (7-zip.org/sdk.html). No file of the SDK or of 7-Zip (whose own program is LGPL) is included. The x86 filter follows the reference algorithm step for step, since its output must match exactly; the rest has its own structure.
+Open **Advanced → About → Licences** to read the notices and licence texts in the app. They’re also in [NOTICES.txt](../native/NOTICES.txt) and the [licences folder](../native/licences/).
 
-Test fixtures: `packages/archive/test/fakeroms.ts` holds small .7z archives of invented bytes, made once with the 7-Zip program. They are data that program wrote, not part of it; no code of 7-Zip is included.
+- **ZIP and 7z.** MD Companion reads the ZIP directory itself. It uses `miniz_oxide` to unpack Deflate data, `sevenz-rust2` with `lzma-rust2` for 7z archives and `crc32fast` to check the extracted files.
+- **Menus and panels.** Taffy lays out the pages. The app draws text with `ab_glyph`.
+- **Noto Sans Regular and Bold 1.04.** Copyright 2012 Google Inc. All Rights Reserved. Both fonts are licensed under the Apache License, Version 2.0.
+- **`notosans` 0.1.0.** This Rust crate supplies the font files. The [licences folder](../native/licences/) includes a separate entry for the crate and the licence texts distributed with it.
+- **Other libraries.** The app uses Serde and `serde_json` for data such as settings, `png` for pictures and `sha1` to identify ROMs. The notices also cover the Rust standard library and, on Android, the Android Open Source Project’s startup code.
+- **BananaOS.** The Linux handheld program includes startup files from the GNU C Library and GCC. The ZIP includes the licence and notices.
 
-## Console core (reference emulator)
+## Console core
 
-[Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX), run inside BizHawk, is the emulator
-this project compares its machine with. Neither program is included here. Some sound,
-timing, video and cartridge rules follow its behaviour.
+[Genesis Plus GX](https://github.com/ekeeke/Genesis-Plus-GX), running in BizHawk, served as a reference for MD Companion. Some sound, timing, video and cartridge behaviour follows Genesis Plus GX. Neither program is bundled with MD Companion.
 
-Before the first public release, five parts were found to be based on other projects' code and were
-rewritten from hardware documents:
+Before the first public release, parts of the TypeScript core were rewritten from hardware documentation. The video ports, write queue, DMA and status, controller ports and pads, and serial EEPROM had followed Genesis Plus GX. So had the timing of 68000 interrupts, startup, memory refresh, Z80 bus requests and status reads. The 68000 divide timing had followed Jorge Cwik’s `div68kCycleAccurate.c`. The rewrite covered those parts only.
 
-- the video chip's ports, write queue, DMA and status (`vdp.ts`), the controller pads and ports (now
-  `iochip.ts`) and the serial EEPROM (`eeprom.ts`), which had followed Genesis Plus GX;
-- the 68000's interrupt entry, starting point, memory refresh, Z80 bus request and status read timing
-  (now `timing.ts`), which had followed Genesis Plus GX;
-- the 68000's divide timing (now `divtiming.ts`), which had followed Jorge Cwik's
-  `div68kCycleAccurate.c`.
+The sound code was only partly revised. As noted in the [0.70 credits](https://github.com/MDCompanion/md-companion/blob/6591e094af0ca29cb71194b41bcda33407f8e6f5/docs/THIRD_PARTY.md#L39), the way `sound.ts` calculates how long the 68000 waits when the Z80 uses its bus matches an earlier implementation in Genesis Plus GX. The native 0.71 core keeps that calculation in [sound.rs](../native/engine/src/sound.rs).
 
-This list covers those parts only. The sound code was not rewritten as a whole.
+### 68000 BCD instructions
 
-The sound implementation in `sound.ts` follows some of the timing behaviour of Genesis Plus GX, including the calculation of 68000 wait states during Z80 bus access. This calculation matches an earlier implementation in Genesis Plus GX.
-
-## Console core (68000 BCD instructions)
-
-- **`NBCD`, `ABCD`, and `SBCD` in `packages/machine/src/m68k.ts`** follow the BCD arithmetic and
-  undocumented flag handling of Musashi (`github.com/kstenerud/Musashi`, `m68k_in.c`), which is
-  licensed under the MIT licence:
+The arithmetic and undocumented flag handling for `NBCD`, `ABCD` and `SBCD` in [m68k.rs](../native/engine/src/m68k.rs) and the earlier TypeScript core follow Karl Stenerud’s [Musashi](https://github.com/kstenerud/Musashi) (`m68k_in.c`), under the MIT licence.
 
 ```text
 Copyright (c) 1998-2001 Karl Stenerud
@@ -98,18 +79,18 @@ of this repository.
 
 ## Build tools in the repository
 
-- **Gradle wrapper** (`apps/android/gradle/wrapper/gradle-wrapper.jar`, `apps/android/gradlew`,
-  `apps/android/gradlew.bat`): from the Gradle project, under the Apache License, version 2.0. The
+- **Gradle wrapper** (`native/android/gradle/wrapper/gradle-wrapper.jar`, `native/android/gradlew`,
+  `native/android/gradlew.bat`): from the Gradle project, under the Apache License, version 2.0. The
   licence text is inside the jar (`META-INF/LICENSE`) and the scripts carry its notice. At build time
-  it fetches the Gradle version named in `apps/android/gradle/wrapper/gradle-wrapper.properties`.
+  it fetches the Gradle version named in `native/android/gradle/wrapper/gradle-wrapper.properties`.
   Nothing of it goes into the app.
 
-## The PC program
+## Windows and desktop Linux (0.71)
 
-- **Electron** (a development dependency, MIT licence) wraps the built page in the desktop program.
-  Its distribution holds its own `LICENSE` and Chromium's notices (`LICENSES.chromium.html`); a
-  desktop build passes them on with the program.
+The desktop apps use Electron (MIT licence). Both downloads include `LICENSE.electron.txt` and `LICENSES.chromium.html`. On Windows these are in the `App` folder. The 0.70 desktop distribution includes Electron’s `LICENSE` and Chromium’s `LICENSES.chromium.html`.
 
-## Trailer music
+The TypeScript version reads ZIP files using PKWARE’s APPNOTE specification and the platform’s Deflate decoder. Its 7z reader follows the documentation and reference decoder in Igor Pavlov’s [public-domain LZMA SDK](https://www.7-zip.org/sdk.html). The archive tests use small files made with 7-Zip from invented data.
+
+## Music in the 0.70 trailer
 
 “Auld Jack” by Safety Stoat Studios, from [Free VGMs](https://safetystoatstudios.itch.io/free-vgms) on itch.io.

@@ -1,0 +1,12 @@
+[package]
+name = "mdmenus"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+description = "The game list and the menu of MD Companion."
+
+[dependencies]
+mdprogram = { path = "../program" }
+mdui = { path = "../ui" }
+png = "0.18"

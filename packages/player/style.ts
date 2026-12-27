@@ -1,5 +1,40 @@
 // The player's look: its style sheet and the stage it draws into (mountPlayer puts both on the page).
 
+import { HAND_SCREEN } from "./touch.ts";
+
+/**
+ * The menu on a screen in the hands: read at arm's length, so every word of a page is at least 2.0 mm (a capital)
+ * and light, and rows and buttons grow with the letters. `on`: the card it is for; `size`: its letters.
+ */
+const inHand = (on: string, size: string) => `
+  ${on}.sfp-card { font-size: ${size}; }
+  ${on} .sfp-item { min-height: 1.9em; padding: 2px 12px; }
+  ${on} .sfp-tab, ${on} .sfp-leavebtn { min-height: 1.9em; }
+  /* One box for the four tabs and every page of theirs, so the tabs, the foot and the leaving buttons never move. */
+  ${on}.sfp-paged { width: min(45em, 100%); height: 100%; }
+  ${on} .sfp-back { font-size: 1.25em; width: 1.7em; height: 1.5em; }
+  ${on} .sfp-arrow { height: 38px; }
+  ${on} kbd { font-size: 1em; line-height: 1; }
+  ${on} .sfp-cell { font-size: 1em; line-height: 1.15; }
+  ${on} .sfp-hintline { font-size: 1em; line-height: 1.2; min-height: 2.6em; }
+  ${on} .sfp-legend, ${on} .sfp-detail, ${on} .sfp-tag, ${on} .sfp-group { font-size: 1em; }
+  ${on} .sfp-body, ${on} .sfp-body th, ${on} .sfp-body .sfp-small { font-size: 1em; }
+  ${on} .sfp-tab, ${on} .sfp-detail, ${on} .sfp-group, ${on} .sfp-cell, ${on} .sfp-body, ${on} .sfp-body th, ${on} .sfp-body .sfp-small { color: #d5d9e2; }
+  ${on} .sfp-tab.sfp-on, ${on} .sfp-cell.sfp-cellfocus { color: #fff; }
+  ${on} .sfp-cell.sfp-waiting { color: #e8c170; }
+  ${on} .sfp-tab.sfp-off, ${on} .sfp-disabled, ${on} .sfp-disabled .sfp-detail, ${on} .sfp-disabled .sfp-choice { color: #8f97a8; }
+  ${on} .sfp-group { padding: 0.2em 12px 0; }
+  /* Always drawn while a page goes on below: rows out of sight are not to be missed. */
+  ${on} .sfp-scroll::-webkit-scrollbar { width: 5px; }
+  ${on} .sfp-scroll::-webkit-scrollbar-thumb { background: #7f8799; border-radius: 3px; }
+`;
+
+/** A short screen of a handheld with its own controller, and its letters (see the note at the end of the style sheet). */
+export const HELD_SCREEN = "(max-height: 520px)";
+export const HELD_LETTERS = "max(15px, 4.16vh)";
+/** The letters on HAND_SCREEN. */
+export const HAND_LETTERS = "24px";
+
 export const STYLE = `
 .sfp, .sfp * { box-sizing: border-box; }
 .sfp { position: relative; display: flex; flex-direction: column; min-height: 0; min-width: 0; flex: 1; font: 15px/1.4 system-ui, "Segoe UI", Roboto, sans-serif; color: #d5d9e2; }
@@ -9,7 +44,7 @@ export const STYLE = `
 .sfp-stage { position: relative; flex: 1; min-height: 0; display: flex; align-items: center; justify-content: center; overflow: hidden; background: #000; }
 .sfp-stage > canvas { all: revert; image-rendering: pixelated; image-rendering: crisp-edges; background: #000; outline: none; flex: none; }
 /* The aid's arrows sit over the picture and scale with it. The bitmap is transparent, so the game shows through. */
-.sfp-stage > canvas[data-id="aid"] { position: absolute; z-index: 1; pointer-events: none; background: transparent; }
+.sfp-stage > canvas[data-id="aid"], .sfp-stage > canvas[data-id="ownsize"] { position: absolute; z-index: 1; pointer-events: none; background: transparent; }
 .sfp-idle .sfp-stage { cursor: none; }
 .sfp-menubtn { all: unset; box-sizing: border-box; position: absolute; top: 10px; right: 10px; width: 44px; height: 44px; border-radius: 10px; background: #0b0d12cc; border: 1px solid #ffffff33; color: #fff; display: grid; place-items: center; cursor: pointer; opacity: 0.65; transition: opacity 0.3s; z-index: 2; }
 .sfp-menubtn:hover { opacity: 1; }
@@ -41,6 +76,8 @@ export const STYLE = `
 .sfp-tbtn, .sfp-tmenu, .sfp-tquick, .sfp-tmark, .sfp-tstart { position: absolute; margin: 0; padding: 0; color: #fff; background: #0b0d1273; border: 2px solid #ffffff73; font: 700 16px/1 system-ui, "Segoe UI", Roboto, sans-serif; display: grid; place-items: center; }
 .sfp-face .sfp-tbtn { position: static; width: var(--s, 52px); height: var(--s, 52px); }
 .sfp-tbtn, .sfp-tstart { border-radius: 50%; }
+/* A word on a round button: small enough for two lines of it. */
+.sfp-tbtn.sfp-tword { font-size: calc(var(--s, 52px) * 0.27); text-align: center; }
 .sfp-tmenu, .sfp-tquick { border-radius: 10px; }
 .sfp-tquick { top: 10px; right: 62px; width: 44px; height: 44px; }
 /* The test report's Mark button (Advanced > Test report > Mark button): left of the map's place. */
@@ -110,18 +147,27 @@ export const STYLE = `
 .sfp-lay-game { background: #3a6b4a; }
 .sfp-lay-place { background: #23407e; outline: 1px solid #000; }
 .sfp-lay-name { font-size: 0.8em; color: #cfd6e4; margin-top: 4px; text-align: center; }
-.sfp-hintline { min-height: 3.4em; padding: 8px 12px 0; margin-top: 8px; border-top: 1px solid #232838; color: #8f97a8; font-size: 0.85em; }
+.sfp-hintline { min-height: 3.4em; padding: 8px 12px 0; margin-top: 8px; border-top: 1px solid #232838; color: #d5d9e2; font-size: 0.85em; }
 .sfp-group { display: flex; align-items: flex-end; gap: 10px; padding: 0.9em 12px 0.2em; color: #7f8799; font-size: 0.78em; text-transform: uppercase; letter-spacing: 0.06em; }
 .sfp-group > span:first-child { flex: 1; }
 .sfp-cells { display: flex; align-items: center; gap: 10px; flex: none; }
 .sfp-keycells { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; width: 12.5em; }
-.sfp-padcells { display: flex; justify-content: flex-end; width: 8.5em; }
+.sfp-padcells { display: flex; justify-content: flex-end; min-width: 8.5em; }
 .sfp-cell { display: inline-block; min-width: 2.2em; text-align: center; background: #1b1f2a; border: 1px solid #3a4154; border-bottom-width: 2px; border-radius: 6px; padding: 0.1em 0.5em; font-weight: 600; font-size: 0.9em; color: #e6e9f0; white-space: nowrap; cursor: pointer; }
 .sfp-cell.sfp-fixed { color: #8f97a8; border-style: dashed; border-bottom-width: 1px; }
 .sfp-cell.sfp-cellfocus { border-color: #e8c170; box-shadow: 0 0 0 1px #e8c170; color: #fff; }
 .sfp-cell.sfp-waiting { color: #e8c170; border-color: #e8c170; }
-.sfp-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 12px 4px; color: #7f8799; font-size: 0.78em; }
-.sfp-legend:empty { display: none; }
+/* What the buttons do on the row in focus: at the foot, beside the leaving buttons. */
+.sfp-legend { flex: 1 1 0; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 2px 14px; padding: 0 4px; color: #d5d9e2; font-size: 0.78em; }
+.sfp-legend > span { white-space: nowrap; }
+.sfp-legend:empty, .sfp-tabkey:empty { display: none; }
+.sfp-tabkey { flex: none; }
+/* Controls: what the controller's buttons do in this game, under the rows. */
+.sfp-does { margin-top: 2px; padding: 2px 12px; border-top: 1px solid #232838; line-height: 1.2; }
+.sfp-does > b { color: #fff; font-weight: 600; }
+.sfp-doescols { display: flex; flex-wrap: wrap; gap: 2px 24px; }
+.sfp-doescols > div { flex: 1 1 auto; display: grid; grid-template-columns: auto 1fr; align-content: start; align-items: center; gap: 2px 9px; }
+.sfp-doescols kbd { justify-self: end; }
 /* The sections as tabs along the top; every page but a question as wide as they need. */
 .sfp-card.sfp-sections, .sfp-card.sfp-paged { width: min(40em, 100%); }
 .sfp-card.sfp-wide { width: min(45em, 100%); }
@@ -133,15 +179,22 @@ export const STYLE = `
 .sfp-item.sfp-warn { color: #e39a8c; }
 /* The leaving bar: on every page, at the foot, never scrolled away. */
 .sfp-leave { flex: none; display: flex; gap: 8px; padding-top: 8px; }
-.sfp-leavebtn { flex: 1 1 0; min-width: 0; min-height: max(46px, 2.9em); display: flex; align-items: center; justify-content: center; padding: 0 10px; border-radius: 9px; border: 1px solid #4a3034; background: #1a1416; color: #e39a8c; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; -webkit-user-select: none; }
+.sfp-leavebtn { flex: 0 1 8em; min-width: 0; min-height: max(46px, 2.9em); display: flex; align-items: center; justify-content: center; padding: 0 10px; border-radius: 9px; border: 1px solid #4a3034; background: #1a1416; color: #e39a8c; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer; user-select: none; -webkit-user-select: none; }
 .sfp-leavebtn:hover { background: #2a1c1f; }
 .sfp-leavebtn.sfp-focus { background: #3a2326; border-color: #e39a8c; color: #fff; }
 /* A 720-line window: a little less height per row and around the headings and the line of help. */
 @media (max-height: 800px) { .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: max(40px, 2.5em); } .sfp-group { padding-top: 0.6em; } .sfp-hintline { min-height: 2.6em; } }
 /* A short screen (a handheld held sideways, such as the Duo's top screen, 469 CSS pixels): the card
-   fills the height, headings and the list of buttons go (the tabs and the leaving bar stay), and the
-   rows keep their height, so the Game page shows its rows down to Tweaks (menu-sections.test.ts). */
-@media (max-height: 520px) { .sfp-overlay { padding: 0 6px; } .sfp-card { font-size: 15px; padding: 4px; } .sfp-head { min-height: 36px; padding-bottom: 2px; } .sfp-back { width: 2.1em; height: 2.1em; } .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: 2.1em; } .sfp-leave { padding-top: 3px; } .sfp-hintline { min-height: 2.6em; padding-top: 2px; margin-top: 2px; } .sfp-group:not(.sfp-bindgroup), .sfp-legend { display: none; } }
+   fills the height, headings go (the tabs and the foot stay), and the rows keep their height. */
+@media (max-height: 520px) { .sfp-overlay { padding: 0 6px; } .sfp-card { font-size: 15px; padding: 4px; } .sfp-head { min-height: 36px; padding-bottom: 2px; } .sfp-back { width: 2.1em; height: 2.1em; } .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: 2.1em; } .sfp-leave { padding-top: 3px; } .sfp-hintline { min-height: 2.6em; padding-top: 2px; margin-top: 2px; } .sfp-group:not(.sfp-bindgroup) { display: none; } }
+/* A narrow window (a phone held upright): the leaving buttons share its width, the list of buttons goes under them. */
+@media (max-width: 560px) { .sfp-leave { flex-wrap: wrap; } .sfp-leavebtn { flex: 1 1 40%; } .sfp-legend { flex-basis: 100%; } }
+/* A handheld with its own controller and a short screen (Retroid Pocket Duo's top screen, Flip 2: 5.5 inches,
+   1920 x 1080). The size goes by the screen's height, so it is the same on the glass whatever the system's
+   density: 4.16% of 68.5 mm is 2.85 mm, and a capital of Android's Roboto is 0.711 of that. */
+@media ${HELD_SCREEN} {${inHand(".sfp-held", HELD_LETTERS)}}
+/* 1280 x 800 on 7 inches (Steam Deck's own screen): 24 pixels are 2.83 mm. On a monitor the PC's sizes stand. */
+@media ${HAND_SCREEN} {${inHand(".sfp-card", HAND_LETTERS)}}
 `;
 
 const MENU_ICON = `<svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M3 10h14M3 15h14" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>`;

@@ -11,6 +11,8 @@ import { TypeBar, barWanted, hasAppBridge } from "./typebar.ts";
 /** A click on the picture for GameModule.menuInput counts only as a tap: a press that moved less than this (CSS pixels, about 2 mm) and lasted less than TAP_MS, with one finger. */
 const TAP_PX = 8;
 const TAP_MS = 600;
+/** A finger that has rested this long is told to a game that asks for it (MenuInputSession.finger). */
+const REST_MS = 250;
 
 export interface GameMenuParts {
   state: PlayerState;
@@ -80,11 +82,59 @@ export function gameMenuInput(parts: GameMenuParts) {
     // The presses on the picture, so a drag or a pinch is never taken as a tap (below).
     const presses = new Set<number>();
     let lastPress: { x: number; y: number; t: number; many: boolean } | null = null;
-    let stroke: { session: MenuInputSession; points: { x: number; y: number }[] } | null = null;
+    let stroke: { session: MenuInputSession; points: { x: number; y: number }[]; from?: { x: number; y: number } } | null = null;
+    // Told of a finger that is down (MenuInputSession.finger), and so to be told when it is gone.
+    let told: MenuInputSession | null = null;
+    let rest: ReturnType<typeof setTimeout> | undefined;
+    const pixelIn = (box: DOMRect, r: { outWidth: number; outHeight: number }, p: { x: number; y: number }) => ({
+      x: Math.max(0, Math.min(r.outWidth - 1, Math.floor(((p.x - box.left) * r.outWidth) / box.width))),
+      y: Math.max(0, Math.min(r.outHeight - 1, Math.floor(((p.y - box.top) * r.outHeight) / box.height))),
+    });
+    const tellFinger = (session: MenuInputSession, p: { x: number; y: number } | null) => {
+      const m = state.machine;
+      const r = m && wideRenderer(m);
+      const box = c.getBoundingClientRect();
+      if (!m || !r || (p && !(box.width > 0 && box.height > 0))) return;
+      told = p && session;
+      try {
+        session.finger?.(m, p && pixelIn(box, r, p), r);
+      } catch (error) {
+        state.menuSession = null;
+        log(`menu input removed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
+    const fingerGone = () => {
+      clearTimeout(rest);
+      if (told) tellFinger(told, null);
+      told = null;
+    };
+    // A drag told to the game while the finger still moves (MenuInputSession.drag).
+    const follow = (e: PointerEvent) => {
+      const m = state.machine;
+      const r = m && wideRenderer(m);
+      if (!stroke?.session.drag || !m || !r || stroke.session !== menuInputOn() || nav.isOpen || quickIsOpen() || state.paused) return;
+      const first = stroke.points[0];
+      if (!stroke.from && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= TAP_PX) return;
+      const box = c.getBoundingClientRect();
+      if (!(box.width > 0 && box.height > 0)) return;
+      const pixel = (p: { x: number; y: number }) => pixelIn(box, r, p);
+      stroke.from ??= pixel(first);
+      clearTimeout(rest);
+      if (stroke.session.finger) told = stroke.session;
+      try {
+        stroke.session.drag(m, stroke.from, pixel({ x: e.clientX, y: e.clientY }), r);
+      } catch (error) {
+        state.menuSession = null;
+        log(`menu input removed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    };
     c.addEventListener("pointermove", (e) => {
       if (!stroke || !lastPress || lastPress.many || !presses.has(e.pointerId)) return;
       if (stroke.points.length >= 2048) lastPress.many = true;
-      else stroke.points.push({ x: e.clientX, y: e.clientY });
+      else {
+        stroke.points.push({ x: e.clientX, y: e.clientY });
+        follow(e);
+      }
     });
     c.addEventListener("pointerdown", (e) => {
       c.focus();
@@ -96,15 +146,24 @@ export function gameMenuInput(parts: GameMenuParts) {
         session?.gesture && presses.size === 1 && !nav.isOpen && !quickIsOpen() && !state.paused
           ? { session, points: [{ x: e.clientX, y: e.clientY }] }
           : null;
+      fingerGone();
+      const mine = stroke;
+      if (mine?.session.finger)
+        rest = setTimeout(() => {
+          if (stroke !== mine || mine.from || mine.session !== menuInputOn() || nav.isOpen || quickIsOpen() || state.paused) return;
+          tellFinger(mine.session, mine.points[mine.points.length - 1]);
+        }, REST_MS);
     });
     c.addEventListener("pointerup", (e) => {
+      const held = !!told;
+      fingerGone();
       if (!presses.delete(e.pointerId) || !stroke || !lastPress || lastPress.many) return;
       const { session, points } = stroke;
       stroke = null;
       points.push({ x: e.clientX, y: e.clientY });
       const first = points[0];
       const drag = points.some((p) => Math.hypot(p.x - first.x, p.y - first.y) > TAP_PX);
-      if (!drag && performance.now() - lastPress.t <= TAP_MS) return;
+      if (!drag && !held && performance.now() - lastPress.t <= TAP_MS) return;
       lastPress.many = true; // Suppress the synthetic click even for a drag back to its start.
       const r = state.machine && wideRenderer(state.machine);
       if (session !== menuInputOn() || !r || !state.machine || nav.isOpen || quickIsOpen() || state.paused) return;
@@ -124,6 +183,7 @@ export function gameMenuInput(parts: GameMenuParts) {
       }
     });
     c.addEventListener("pointercancel", (e) => {
+      fingerGone();
       presses.delete(e.pointerId);
       if (stroke && lastPress) lastPress.many = true;
       else lastPress = null;

@@ -183,4 +183,4 @@ export function rootOf(host: HTMLElement, cls: string, size: PanelSize, css: str
   return el;
 }
 /** What the panels say with a cartridge whose tables are not the ones they know. */
-export const UNKNOWN = `<p class="dim">This panel needs the American cartridge of the game.</p>`;
+export const UNKNOWN = `<p>This panel needs the American cartridge of the game.</p>`;

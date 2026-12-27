@@ -12,10 +12,14 @@ export const STYLE_GUIDE: StyleGuideData = {
   capitalsOnly: true,
   presses,
   roles: {
-    body: { scale: "body", where: "Status labels and the X-Man's name; the map's caption", sample: [["LIVES "], ["WOLVERINE", "gold"]] },
+    body: {
+      scale: "body",
+      where: "Status labels and the X-Man's name; all of the Map, Heroes and Moves pages",
+      sample: [["LIVES "], ["WOLVERINE", "gold"]],
+    },
     small: { scale: "small", where: "The note when no stage is played", sample: [["THE STATUS SHOWS IN A STAGE"]] },
-    heading: { scale: "head", where: "The stage's name on the Status panel", sample: [["SENTINEL FACTORY"]] },
-    figures: { scale: "large", where: "Health, lives and power", sample: [["7 OF 9"]] },
+    heading: { scale: "head", where: "The stage's name on the Status panel, the X-Man's on Moves", sample: [["SENTINEL FACTORY"]] },
+    figures: { scale: "large", where: "Health, lives, power and a guardian's strength", sample: [["7 OF 9"]] },
     tab: { scale: "body", where: "Panel names", sample: [["STATUS"]] },
   },
   meanings: {

@@ -15,6 +15,7 @@ style.textContent = STYLE;
 document.head.append(style);
 
 const jumpPanel = pagePanels.panels.find((p) => p.id === "jump")!;
+const mapPanel = pagePanels.panels.find((p) => p.id === "map")!;
 const statusPanel = pagePanels.panels.find((p) => p.id === "status")!;
 
 function draw(views: LcViews): void {
@@ -22,6 +23,7 @@ function draw(views: LcViews): void {
   const mm = parseFloat(getComputedStyle(column).getPropertyValue("--mm")) || 3.6;
   const width = Math.max(180, column.clientWidth - 24);
   jumpPanel.draw($("jump"), views, { width, height: 78 * mm, mm });
+  mapPanel.draw($("map"), views, { width, height: 60 * mm, mm });
   statusPanel.draw($("status"), views, { width, height: 68 * mm, mm });
 }
 

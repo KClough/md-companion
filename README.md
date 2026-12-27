@@ -1,8 +1,12 @@
-<img align="right" width="96" height="96" alt="MD Companion" src="apps/android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png">
+<img align="right" width="96" height="96" alt="MD Companion" src="docs/icon.png">
 
 # MD Companion
 
-**A free, open-source Mega Drive/Genesis emulator for Android and Windows, with enhancements or quality of life improvements for 62 games.**
+**A free, open-source Mega Drive/Genesis emulator for Android and Windows. Version 0.71 for Android has enhancements or quality of life improvements for 104 games.**
+
+[Downloads](https://github.com/MDCompanion/md-companion/releases) · [Supported games](docs/SUPPORTED-GAMES.md) · [Install and update](docs/INSTALL.md) · [What’s new](docs/CHANGELOG.md)
+
+Windows and desktop Linux have extras for most of the same games. Some panels differ from Android. The [Linux builds](docs/INSTALL.md#experimental-linux-builds) for BananaOS handhelds and x64 PCs are experimental.
 
 ## Why does this exist?
 
@@ -16,15 +20,13 @@ Then I got my Retroid Pocket Duo. I’ve been using Retroid devices for a while 
 
 When I saw [GBA DS](https://github.com/kyannon/gba-ds), I thought, “Why not bring the companion to Android?” About a week into development, I came across [RetroDS](https://github.com/iosue-iulianus/retro-ds) and knew there was some interest in this sort of thing in the community.
 
-Why 0.70? Because although this is the first public release, it is the 70th version of the app I have made and tested since I started.
+Why 0.70? Because although it was the first public release, it was the 70th version of the app I’d made and tested since I started.
 
 I’m a full-time, professional game developer. I am all for AI-assisted development, coding and bug fixing with human oversight and steering. I used AI tools extensively throughout the development and testing of MD Companion.
 
-[Currently supported games](docs/SUPPORTED-GAMES.md) · [Install and update](docs/INSTALL.md) · [Save backups](docs/INSTALL.md#export-your-saves) · [What’s new](docs/CHANGELOG.md)
-
 ## What kind of enhancements are there?
 
-For this first release I’ve picked a bunch of my favourite games, along with a few I always wanted to play but never really had the chance to get into back in the ’90s when I had my Mega Drive.
+For the first release I picked a bunch of my favourite games, along with a few I always wanted to play but never really had the chance to get into back in the ’90s when I had my Mega Drive.
 
 **Phantasy Star IV** has probably had the most work:
 
@@ -32,7 +34,7 @@ For this first release I’ve picked a bunch of my favourite games, along with a
 * On the second screen you can drag the map around, pinch to zoom and hide places you haven’t explored yet.
 * In battle, you can see your party’s commands alongside each enemy’s health and the weaknesses you’ve discovered.
 * One thing I’m very happy to finally have in a *Phantasy Star* game is the shop comparison. Highlight an item you are thinking of buying and you can see what each character would gain or lose before you spend any meseta.
-* There's also the option to walk twice as fast because back in the day traversal was sometimes extremely slow in these old JRPGs
+* There's also the option to walk twice as fast because back in the day traversal was sometimes extremely slow in these old JRPGs.
 * You can also reduce the grind by changing the rate at which random encounters happen and proportionately increasing the experience and meseta rewards. Boss rewards stay the same.
 
 Some enhancements to other games:
@@ -41,64 +43,56 @@ Some enhancements to other games:
 - In **Ecco the Dolphin**, zoom out to see the whole level and plan your route through the caves. Tap **Tip** for advice when you’re running low on air or health.
 - You can play **Dune: The Battle for Arrakis** by touch. Tap a unit, then tap where you want it to go or which enemy to attack. You can also choose what to build and where to put it.
 
-An optional time-saver in **Starflight**, **Shining Force II** and a few other games is being able to type a name on the device’s keyboard. Tap **Done** and MD Companion speeds up to do the name entry on the Mega Drive for you
+An optional time-saver in **Starflight**, **Shining Force II** and a few other games is being able to type a name on the device’s keyboard. Tap **Done** and MD Companion speeds up to do the name entry on the Mega Drive for you.
 
-Most games have **Tweaks** you can mix and match. They’re all off by default.
+Most games have **Tweaks** you can mix and match.
 
-You can try games that aren’t on the [list](docs/SUPPORTED-GAMES.md) too. MD Companion has its own emulator core. If it doesn’t recognise your ROM, it’ll try to run it without game-specific panels.
+You can try games that aren’t on the list too. MD Companion has its own emulator core. If it doesn’t recognise your ROM, it’ll try to run it without game-specific panels.
 
 ## Getting started
 
-Both downloads are under **Releases**.
+You’ll need your own Mega Drive or Genesis ROMs. Most ZIP and 7z files can stay compressed.
 
-| Device | Download | First launch |
-| --- | --- | --- |
-| Android 11 or later | APK | Open the APK on your device and follow the prompts. |
-| Windows x64 | Portable ZIP | Extract the ZIP and open `MDCompanion.exe`. Choose **Change ROM folder** or put your games in the `ROMs` folder next to the app. |
+- **Android 11 or later, 64-bit ARM** — Open the APK on your device. If you’re on 0.70, choose **Update**.<br>If Android asks you to uninstall, stop. If your device doesn’t meet these requirements, keep [0.70](https://github.com/MDCompanion/md-companion/releases/tag/v0.70) installed.
+- **Windows x64** — Extract the portable ZIP and open `MDCompanion.exe`. To [update from 0.70](docs/INSTALL.md#desktop-saves), close the app and extract the ZIP into the folder containing `MDCompanion.exe`. Choose **Replace the files** when asked.
 
-1. Choose **Add games**. On Android, pick your ROM folder and allow access if asked. ZIP and 7z files can stay compressed.
-2. Tick the games you want and choose **Add selected**.
-3. Select a game from the list.
-
-You’ll need your own Mega Drive or Genesis ROMs.
+On Android and Windows, choose **Add games**, tick the ones you want and choose **Add selected**.
 
 ## Do I need two screens?
 
 No. I’ve tested some of these games on my Retroid Pocket Flip 2. The same panels you’d see on the Duo’s lower screen appear over the game on single-screen devices. By default, the game pauses until you close the panel.
 
-| Where you play | How to see the panels |
-| --- | --- |
-| Retroid Pocket Duo | The game plays on the upper screen and the panels stay on the lower one. |
-| Single-screen Android handheld | Tap either trigger to open a panel. Use L2 and R2 to flick through the panels. Press B to close the panel. If a prompt is open, B cancels it first. |
-| Android touchscreen | Tap the panel button. |
-| Windows | Press **F9** for a panel over the game. For a window you can move, choose **Display → Second screen → Panels → In its own window**. |
+On Android 0.71 you can also keep the panels beside the game. Choose **Display → Second screen → Panels → Beside the game**.
+
+On a single-screen Android handheld, tap L2 or R2 to open a panel and flick through the others. B closes the panel or cancels an open prompt first. On a touchscreen, tap the panel button.
+
+On Windows, press **F9** for a panel over the game. On Windows and desktop Linux, choose **Display → Second screen → Panels → In its own window** for a window you can move.
 
 Where widescreen is available, **Fill** shows more of the level by default. For the original Mega Drive view, choose **Display → View → Original**.
 
 ## Backing up your saves
 
-If you’re switching devices or just want a spare copy, choose **Export or import saves → Export saves** from the game list.
-
-A normal Android update keeps your saves. Export them before you uninstall the app or clear its storage.
-
-[How to restore a backup](docs/INSTALL.md#restore-a-backup)
+On Android, [export your saves](docs/INSTALL.md#export-your-saves) before moving to another device, uninstalling the app or clearing its storage. You don’t need to do this for a normal update.
 
 ## Feedback and source
 
 If you spot a bug, open an issue and I’ll try to get to it. Let me know which game you were playing and on what device.
 
-If there’s a game you’d love me to work on, I’d especially like to hear what you’d put on the second screen or what tweaks or modern QoL improvements you'd want
+GitHub issues are public. If you attach a test report, read it first. It can include your ROM’s filename.
 
-You’ll find the source code for each version under **Releases**.
+If there’s a game you’d love me to work on, what would you put on the second screen? What tweaks or quality of life improvements would you like?
 
 <details>
 <summary>Building MD Companion and contributing</summary>
 
-Use Node.js 24.24.0 or later. Run `npm ci` from the project folder, then `npm start` to open the player in your browser.
+Android and BananaOS use the native Rust code in `native`. Windows and desktop Linux use TypeScript and Electron. For the exact 0.70 source, use the [v0.70 tag](https://github.com/MDCompanion/md-companion/tree/v0.70).
+
+For the TypeScript version, use Node.js 24.24.0 or later. Run `npm ci` from the project folder, then `npm start` to open the player in your browser.
 
 - **Windows** — Run `npm run desktop` to try the app. To make a portable ZIP, run `npm run desktop:pack -- --out=release --zip` with a new or empty `release` folder.
-- **Android** — Use JDK 17, Android SDK 35 and Build Tools 35.0.0. Set `JAVA_HOME` and `ANDROID_HOME`. Run `npm run android` for a debug build or `npm run android:release` for an unsigned APK.
-- **Tests** — Run `npm test`. Game tests are skipped if the ROM they need is missing.
+- **Desktop Linux x64** — Run `npm run desktop:pack -- --linux` to make a `.tar.gz` archive.
+- **Android and BananaOS** — [`native/BUILD.txt`](native/BUILD.txt) lists what you need and the commands.
+- **Tests** — Run `cargo test --release` in `native`, and `npm test` for the TypeScript parts. Game tests are skipped if the ROM they need is missing.
 
 If you’re planning a big change, open an issue first. Tell me what you changed, how you tested it and where you used AI tools. Please review the code yourself. Only submit work you can share under GPL-3.0-only. Keep third-party credits intact and leave out ROMs, game assets, saves and personal information.
 

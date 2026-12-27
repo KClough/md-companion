@@ -1,6 +1,7 @@
 import type { PanelSize } from "../../../companion-kit/src/pagepanels.ts";
 import { esc, paint, rootOf } from "../../phantasy-star-4/companion/look.ts";
-import type { ShopMember, ShopOption, ShopView } from "../shop.ts";
+import { TO } from "./techniques.ts";
+import type { CloneView, ShopMember, ShopOption, ShopView, ToolView } from "../shop.ts";
 
 export const SHOP_STYLE = `
 .ps2-shop .shop-head { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: calc(var(--u) * 0.5) calc(var(--u) * 2); padding: calc(var(--u) * 1.2); }
@@ -11,6 +12,7 @@ export const SHOP_STYLE = `
 .ps2-shop .shop-option + .shop-option { border-top: 1px solid var(--line, #697485); }
 .ps2-shop .shop-changes { display: flex; align-items: baseline; flex-wrap: wrap; gap: calc(var(--u) * 0.5) calc(var(--u) * 2); }
 .ps2-shop .shop-stat { white-space: nowrap; }
+.ps2-shop .who { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 calc(var(--u) * 2); padding: calc(var(--u) * 1); flex: none; }
 .ps2-shop.narrow .shop-head { grid-template-columns: 1fr; }
 .ps2-shop.narrow .shop-price { text-align: left; }
 `;
@@ -23,7 +25,7 @@ function optionRow(option: ShopOption): string {
       changes
         .map(
           (c) =>
-            `<span class="shop-stat">${esc(c.stat)} ${c.now} → ${c.after} <strong class="${c.difference > 0 ? "green" : "red"}">(${c.difference > 0 ? "+" : ""}${c.difference})</strong></span>`,
+            `<span class="shop-stat">${esc(c.stat)} ${c.now} ${TO} ${c.after} <strong class="${c.difference > 0 ? "green" : "red"}">(${c.difference > 0 ? "+" : ""}${c.difference})</strong></span>`,
         )
         .join("") || '<span class="dim">No stat change</span>'
     }</div></div>`;
@@ -49,5 +51,39 @@ export function drawShop(root: HTMLElement, view: ShopView | null, size: PanelSi
     <div class="shop-price"><strong class="t5">${n(view.price)} MST</strong>
     <div class="${view.affordable ? "dim" : "red"}">${n(view.meseta)} held · ${n(Math.abs(view.meseta - view.price))} ${view.affordable ? "left" : "short"}</div></div></div>
     <div class="shop-list scroll">${view.members.map(memberRow).join("")}</div>`,
+  );
+}
+
+const n = (v: number) => v.toLocaleString("en-US");
+const purse = (held: number, cost: number) =>
+  `<div>${n(held)} held</div><div class="${held >= cost ? "" : "red"}">${n(Math.abs(held - cost))} ${held >= cost ? "left" : "short"}</div>`;
+
+export function drawTools(root: HTMLElement, view: ToolView, size: PanelSize): void {
+  paint(
+    rootOf(root, "ps2-shop", size, SHOP_STYLE),
+    `<div class="box shop-head"><div><div class="t5">${esc(view.name)}</div><div>${esc(view.effect)}</div><div>The party has ${view.held}</div></div>
+    <div class="shop-price"><div class="t5">${n(view.price)} MST</div>${purse(view.meseta, view.price)}</div></div>
+    <div class="shop-list scroll">${view.members
+      .map(
+        (m) =>
+          `<div class="box who"><span>${esc(m.name)} ${m.hp}/${m.max}</span><span class="${m.good ? "green" : ""}">${esc(m.result)}</span><span class="${m.bag >= 16 ? "red" : ""}">${m.bag >= 16 ? "Bag full" : `Bag ${m.bag} of 16`}</span></div>`,
+      )
+      .join("")}</div>`,
+  );
+}
+
+export function drawClone(root: HTMLElement, view: CloneView, size: PanelSize): void {
+  const fallen = view.members.filter((m) => m.cost);
+  paint(
+    rootOf(root, "ps2-shop", size, SHOP_STYLE),
+    `<div class="box shop-head"><div><div class="t5">Clone Lab</div><div>${fallen.length ? "Brought back with full HP" : "Nobody has fallen"}</div></div>
+    <div class="shop-price"><div class="t5">${n(view.total)} MST</div>${purse(view.meseta, view.total)}</div></div>
+    <div class="shop-list scroll">${view.members
+      .map((m) =>
+        m.cost
+          ? `<div class="box who"><span>${esc(m.name)} Lv ${m.level}</span><span class="t5">${n(m.cost)} MST</span><span class="green">HP 0 ${TO} ${m.max}</span><span class="${view.meseta >= m.cost ? "" : "red"}">${n(Math.abs(view.meseta - m.cost))} ${view.meseta >= m.cost ? "left" : "short"}</span></div>`
+          : `<div class="box who"><span>${esc(m.name)} Lv ${m.level}</span><span>HP ${m.hp}/${m.max}</span></div>`,
+      )
+      .join("")}</div>`,
   );
 }

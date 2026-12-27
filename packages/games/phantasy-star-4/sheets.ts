@@ -92,7 +92,7 @@ export function itemWords(item: ItemData, id = 0, androids = false, guide = true
   }
   if (KEY_WORDS[id]) return guide || id === 144 || id >= 150 ? KEY_WORDS[id]! : "";
   const text = abilityWords(item.use, androids);
-  return isHealing(item.use) ? text.replace("Heals", `Heals ${item.use.power * 2} HP`) : text;
+  return isHealing(item.use) ? text.replace("Heals", `Heals about ${healing(item.use.cost, item.use.power).middle} HP`) : text;
 }
 /** What the story's and the guild's things are for, in our own words; their records say nothing of it. */
 const KEY_WORDS: Record<number, string> = {
@@ -123,7 +123,7 @@ function worn(rom: Uint8Array, ram: Uint8Array, base: number): WornLine[] {
 }
 
 /** A healing ability's words with the amount this healer gives. */
-function words(a: Ability, mental: number, androids: boolean): string {
+export function words(a: Ability, mental: number, androids: boolean): string {
   const text = abilityWords(a, androids);
   return isHealing(a) && a.power ? text.replace("Heals", `Heals about ${healing(mental, a.power).middle} HP`) : text;
 }

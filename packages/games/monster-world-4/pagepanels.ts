@@ -1,22 +1,30 @@
-import type { PagePanels, PanelTools } from "../../companion-kit/src/pagepanels.ts";
+import type { PagePanel, PagePanels, PanelTools } from "../../companion-kit/src/pagepanels.ts";
 import type { GoalView } from "../shared/goals.ts";
-import { attachZoom, type MapZoom, type ZoomPlan } from "../shared/mapzoom.ts";
+import { comparePanel } from "../shared/comparetable.ts";
 import { drewAlready } from "../shared/panelfit.ts";
+import type { Mw4Compare } from "./compare.ts";
 import type { GoalAction, GoalsView } from "./goals.ts";
-import { observer, type Views, type MapView } from "./panels.ts";
+import { compareHelper } from "./helper.ts";
+import { mapPanel, mapStyle, secretWords } from "./mappanel.ts";
+import { observer, type Views } from "./panels.ts";
+import { chestLine } from "./scripts.ts";
+import { friendWords } from "./status.ts";
 
 const style = `
-.mw4{box-sizing:border-box;height:100%;display:flex;flex-direction:column;gap:calc(2 * var(--mm));color:#f3f5ff;font:calc(3.8 * var(--mm))/1.3 system-ui,sans-serif}
+.mw4{box-sizing:border-box;height:100%;display:flex;flex-direction:column;gap:calc(2 * var(--mm));color:#f3f5ff;font:calc(5.2 * var(--mm))/1.2 system-ui,sans-serif}
 .mw4 header,.mw4 nav,.mw4 section{display:flex;align-items:center;flex-wrap:wrap;gap:calc(1.3 * var(--mm))}
 .mw4 header{justify-content:space-between}
 .mw4 strong{font-size:1.13em;color:#f3d58c}
 .mw4 button{font:inherit;min-height:calc(10 * var(--mm));min-width:calc(10 * var(--mm));padding:0 .6em;border-radius:.4em;border:1px solid #7595b0;background:#233951;color:inherit;cursor:pointer}
-.mw4 canvas{min-height:0;flex:1 1 auto;width:100%;height:0;display:block;touch-action:none;background:#0e1524}
-.mw4 small{font:inherit;color:#c7daea}
-.mw4 small b{color:#ffcf61}
+.mw4 small{font:inherit;color:#fff}
 .mw4-bag{overflow:auto}
-.mw4 section>div{flex:1 0 30%;background:#1c3045;border-radius:.35em;padding:.35em .6em;box-sizing:border-box;overflow-wrap:anywhere}
-.mw4 section span{display:block;color:#b9d4e6}
+.mw4 section>div{flex:1 0 22%;background:#1c3045;border-radius:.35em;padding:.35em .6em;box-sizing:border-box;overflow-wrap:anywhere}
+.mw4 section span{display:block;color:#d9ecfa}
+.mw4 dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:.1em .7em}
+.mw4 dt{font-weight:bold;color:#8be0ff;white-space:nowrap}
+.mw4 dd{margin:0}
+.mw4 button.on{border-color:#5dff8a;background:#1c4a2c}
+.mw4 .tell{color:#ffcf4a;font-weight:bold}
 .mw4 section b{font-variant-numeric:tabular-nums}
 .mw4 ul{margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,10em),1fr));list-style:none;gap:.3em}
 .mw4 li{border-left:.18em solid #5fcaba;padding:.2em .5em;background:#172938}
@@ -24,18 +32,19 @@ const style = `
 .mw4-goals-list{flex:1 1 auto;min-height:0;overflow:auto;display:flex;flex-direction:column;gap:calc(1.3 * var(--mm))}
 .mw4-goal{border:1px solid #2e4863;border-radius:.4em;background:#172938;padding:calc(1.2 * var(--mm)) calc(1.6 * var(--mm));display:flex;flex-direction:column;gap:calc(.8 * var(--mm))}
 .mw4-goal.next{border-color:#ffcf61;background:#242c24}
-.mw4-goal.done{opacity:.62;background:#121e2b}
+.mw4-goal.done{background:#121e2b}
 .mw4-goal-row{display:flex;align-items:center;gap:calc(1.4 * var(--mm));width:100%}
 .mw4-goal-tick{flex:none;width:calc(4.4 * var(--mm));height:calc(4.4 * var(--mm));border-radius:50%;border:2px solid #5fcaba;display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:#0e1524}
 .mw4-goal.next .mw4-goal-tick{border-color:#ffcf61}
 .mw4-goal.done .mw4-goal-tick{border-color:#5fcaba;background:#5fcaba}
 .mw4-goal-title{flex:1 1 auto;min-width:0;font-weight:650}
-.mw4-goal.done .mw4-goal-title{font-weight:500;text-decoration:line-through;color:#a8bfd4}
-.mw4-goal-tag{flex:none;color:#f3d58c;font-size:.9em;white-space:nowrap}
-.mw4-goal.done .mw4-goal-tag{color:#9ab4cc}
-.mw4-goal p{margin:0;color:#d6e4f0}
+.mw4-goal.done .mw4-goal-title{font-weight:500;color:#d9ecfa}
+.mw4-goal-tag{flex:none;color:#f3d58c;white-space:nowrap}
+.mw4-goal p{margin:0;color:#fff}
 .mw4-goal-hint{padding:calc(.8 * var(--mm)) calc(1.2 * var(--mm));border-left:3px solid #ffcf61;background:#2a2515;color:#f7e8bc}
 .mw4-goal-acts{display:flex;flex-wrap:wrap;gap:calc(1.2 * var(--mm))}
+.mw4-window{box-sizing:border-box;height:100%;color:#eee;background:#000;box-shadow:inset 0 0 0 calc(.7 * var(--mm)) #6e6;border-radius:calc(1.2 * var(--mm))}
+.mw4-window[data-place=machine]{background:#024;box-shadow:inset 0 0 0 calc(.7 * var(--mm)) #fff}
 `;
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
@@ -43,6 +52,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, text = "") {
   node.textContent = text;
   return node;
 }
+/** Said until he has eaten: the gate only answers that he does not want to go in. */
+const HUNGRY = "He must eat before the next gate opens: press Up at the big tree left of the Palace Steps.";
+
 function bagPanel(root: HTMLElement, bag: Views["bag"]) {
   if (!bag) {
     root.textContent = "Waiting for Asha";
@@ -59,15 +71,32 @@ function bagPanel(root: HTMLElement, bag: Views["bag"]) {
     }
     box.append(section);
   }
-  group(["Hearts", `${bag.hearts} / ${bag.capacity}`], ["Life Drops", `${bag.drops} / 10`], ["Gold", bag.gold]);
-  box.append(el("small", `Heart capacity · ${bag.red} red + ${bag.blue} blue`));
-  box.append(el("strong", "Equipment"));
+  group(
+    ["Hearts", `${bag.hearts} / ${bag.capacity}`],
+    ["Red + blue", `${bag.red} + ${bag.blue} of 15`],
+    ["Life Drops", `${bag.drops} / 10`],
+    ["Gold", bag.gold],
+  );
   group(["Sword", bag.sword], ["Shield", bag.shield], ["Armour", bag.armor]);
-  box.append(el("strong", `Items · ${bag.carried.length} / 10`));
-  box.append(el("div", bag.medicine ? "Medicine ready" : "No medicine"));
+  const medicine = bag.medicine ? (bag.nurse ? "Medicine ready" : "Medicine: Pepelogoo cannot give it now") : "No medicine";
+  box.append(el("strong", `Items · ${bag.carried.length} / 10 · ${medicine}`));
   const list = el("ul");
   for (const item of bag.carried) list.append(el("li", item));
   box.append(list);
+  if (bag.friend) {
+    box.append(el("strong", bag.friend.size ? `Pepelogoo · size ${bag.friend.size} of 3` : "Pepelogoo"));
+    if (bag.friend.hungry) {
+      const tell = el("div", HUNGRY);
+      tell.className = "tell";
+      box.append(tell);
+    }
+    const words = el("dl");
+    for (const { keys, does } of friendWords(bag.friend)) {
+      if (keys) words.append(el("dt", keys), el("dd", does));
+      else words.append(el("dd", does));
+    }
+    box.append(words);
+  }
   const scroll = root.firstElementChild?.scrollTop ?? 0;
   root.replaceChildren(box);
   box.scrollTop = scroll;
@@ -128,7 +157,21 @@ function goalCard(g: GoalView, isNext: boolean, send: (action: GoalAction) => vo
   return card;
 }
 
-function goalsPanel(root: HTMLElement, view: GoalsView | null, tools?: PanelTools) {
+/** What the chests of every area Asha can still reach hold, after the tap that also shows them on the Map. */
+function chestsCard(chests: Views["chests"], tools?: PanelTools): HTMLElement {
+  const card = el("div");
+  card.className = "mw4-goal";
+  const button = el("button", secretWords({ secrets: !!chests }));
+  if (chests) button.className = "on";
+  button.onclick = () => tools?.act({ map: "secrets" });
+  card.append(button);
+  if (!chests) return card;
+  for (const a of chests) card.append(el("div", chestLine(a)));
+  if (!chests.length) card.append(el("div", "Every chest is open."));
+  return card;
+}
+
+function goalsPanel(root: HTMLElement, view: GoalsView | null, chests: Views["chests"], tools?: PanelTools) {
   if (!view) {
     root.textContent = "Waiting for Asha";
     return;
@@ -146,6 +189,7 @@ function goalsPanel(root: HTMLElement, view: GoalsView | null, tools?: PanelTool
   const active = view.goals.filter((g) => g.state === "active");
   const done = view.goals.filter((g) => g.state === "done");
   for (const g of active) list.append(goalCard(g, view.current?.id === g.id, send));
+  list.append(chestsCard(chests, tools));
   for (const g of done.reverse()) list.append(goalCard(g, false, send));
   box.append(head, list);
   const prevList = root.querySelector(".mw4-goals-list");
@@ -154,134 +198,38 @@ function goalsPanel(root: HTMLElement, view: GoalsView | null, tools?: PanelTool
   list.scrollTop = scroll;
 }
 
-function makeMap(root: HTMLElement) {
-  const box = el("div"),
-    bar = el("header"),
-    title = el("strong"),
-    controls = el("nav"),
-    canvas = el("canvas");
-  box.className = "mw4";
-  canvas.dataset.ownDrag = "1";
-  canvas.setAttribute("aria-label", "Explored ground and Asha’s position");
-  const legend = el("small");
-  legend.append(el("b", "● Asha"), "   ·   White frame = screen   ·   Dark = unseen");
-  bar.append(title, controls);
-  box.append(bar, canvas, legend);
-  root.replaceChildren(box);
-  let current: MapView | null = null,
-    zoom: MapZoom | null = null;
-  function plan(z: MapZoom | null): ZoomPlan {
-    const v = current!;
-    const fit = Math.min(canvas.width / v.width, canvas.height / v.height);
-    const cell = z && z.cell > fit ? z.cell : fit < 1 ? fit : Math.floor(fit);
-    const follow = z?.centre ?? { x: v.x / 16, y: v.y / 16 };
-    function axis(n: number, pixels: number, at: number) {
-      const half = pixels / (2 * cell);
-      return half >= n / 2 ? n / 2 : Math.min(n - half, Math.max(half, at));
+/** From the panel's edge to the table, the coloured edge included, in layout units. */
+const WINDOW_RIM = 1.6;
+const TABS: Record<Mw4Compare["kind"], string> = { buy: "Shop", worn: "Shop", look: "Shop", jar: "Hearts" };
+const table = comparePanel<Mw4Compare>({ tab: (view) => TABS[view.kind] });
+/** The table in the window of the place it stands in: the traders' black one with the green edge, or the machine's blue casing. */
+const compare: PagePanel<Views> = {
+  ...table,
+  draw(root, views, size, tools) {
+    if (!views.compare) return;
+    let box = root.firstElementChild as HTMLElement | null;
+    if (!box?.classList.contains("mw4-window")) {
+      box = el("div");
+      box.className = "mw4-window";
+      root.replaceChildren(box);
     }
-    return { cell, zoomed: cell > fit, centre: { x: axis(v.width, canvas.width, follow.x), y: axis(v.height, canvas.height, follow.y) } };
-  }
-  function paint() {
-    const v = current;
-    if (!v) return;
-    const ratio = globalThis.devicePixelRatio || 1;
-    const width = Math.max(1, Math.round(canvas.clientWidth * ratio)),
-      height = Math.max(1, Math.round(canvas.clientHeight * ratio));
-    if (canvas.width !== width) canvas.width = width;
-    if (canvas.height !== height) canvas.height = height;
-    const ctx = canvas.getContext("2d")!;
-    ctx.clearRect(0, 0, width, height);
-    const { cell, centre } = plan(zoom);
-    const ox = Math.round(width / 2 - centre.x * cell),
-      oy = Math.round(height / 2 - centre.y * cell);
-    ctx.fillStyle = "#080e19";
-    ctx.fillRect(ox, oy, v.width * cell, v.height * cell);
-    for (let i = 0; i < v.cells.length; i++) {
-      const kind = v.cells[i];
-      if (kind === " ") continue;
-      const x = ox + (i % v.width) * cell,
-        y = oy + Math.floor(i / v.width) * cell;
-      ctx.fillStyle = kind === "#" ? "#518d88" : kind === "+" ? "#818fa7" : kind === ":" ? "#2a415d" : "#21334d";
-      ctx.fillRect(x, y, cell, cell);
-      if (kind === "#" && v.cells[i - v.width] !== "#") {
-        ctx.fillStyle = "#97e2bc";
-        ctx.fillRect(x, y, cell, Math.max(1, Math.floor(cell / 4)));
-      } else if (kind === "|") {
-        ctx.fillStyle = "#edb477";
-        ctx.fillRect(x + Math.floor(cell / 3), y, Math.ceil(cell / 3), cell);
-      }
-    }
-    const stroke = 2 * Math.max(1, Math.round(ratio));
-    ctx.lineWidth = stroke;
-    ctx.strokeStyle = "#fff";
-    ctx.strokeRect(ox + Math.round((v.left * cell) / 16), oy + Math.round((v.top * cell) / 16), 16 * cell, 14 * cell);
-    ctx.beginPath();
-    ctx.arc(ox + Math.round((v.x * cell) / 16), oy + Math.round((v.y * cell) / 16), Math.max(4 * ratio, cell * 0.48), 0, Math.PI * 2);
-    ctx.fillStyle = "#ffcf61";
-    ctx.fill();
-    ctx.strokeStyle = "#231e19";
-    ctx.stroke();
-  }
-  const step = attachZoom(canvas, {
-    plan: () => (current ? plan : null),
-    get: () => zoom,
-    set: (z) => {
-      zoom = z;
-    },
-    render: paint,
-    ratio: () => globalThis.devicePixelRatio || 1,
-  });
-  function button(label: string, click: () => void) {
-    const b = el("button", label);
-    b.onclick = click;
-    controls.append(b);
-  }
-  button("−", () => step(false));
-  button("+", () => step(true));
-  button("Centre", () => {
-    if (zoom) zoom.centre = null;
-    paint();
-  });
-  button("Fit", () => {
-    zoom = null;
-    paint();
-  });
-  return {
-    box,
-    update(v: MapView) {
-      if (current?.key !== v.key) zoom = null;
-      current = v;
-      title.textContent = v.name;
-      paint();
-    },
-  };
-}
+    box.dataset.place = views.compare.kind === "jar" ? "machine" : "trader";
+    const rim = Math.round(WINDOW_RIM * size.mm);
+    box.style.padding = `${rim}px`;
+    table.draw(box, views, { width: size.width - 2 * rim, height: size.height - 2 * rim, mm: size.mm }, tools);
+  },
+};
 
-const maps = new WeakMap<HTMLElement, ReturnType<typeof makeMap>>();
 export const pagePanels: PagePanels<Views> = {
-  style,
+  style: style + mapStyle,
   oneScreenTabs: {},
   quick: { label: "Map", panel: "map", key: "n" },
-  observe: (context) => observer(context.store, context.now),
+  observe: (context) => observer(context.store, context.now, context.rom),
+  // At a trader's stands and at a heart machine the comparison comes forward.
+  temporary: (views) => (views.compare ? compare : null),
+  beside: compareHelper,
   panels: [
-    {
-      id: "map",
-      title: "Map",
-      ownDrags: true,
-      draw(root, { map }, size) {
-        if (drewAlready(root, map, size)) return;
-        if (!map) {
-          root.textContent = "Waiting for Asha";
-          return;
-        }
-        let panel = maps.get(root);
-        if (!panel || panel.box.parentNode !== root) {
-          panel = makeMap(root);
-          maps.set(root, panel);
-        }
-        panel.update(map);
-      },
-    },
+    mapPanel,
     {
       id: "inventory",
       title: "Inventory",
@@ -292,8 +240,8 @@ export const pagePanels: PagePanels<Views> = {
     {
       id: "goals",
       title: "Goals",
-      draw(root, { goals }, size, tools) {
-        if (!drewAlready(root, goals, size)) goalsPanel(root, goals, tools);
+      draw(root, { goals, chests }, size, tools) {
+        if (!drewAlready(root, [goals, chests], size)) goalsPanel(root, goals, chests, tools);
       },
     },
   ],

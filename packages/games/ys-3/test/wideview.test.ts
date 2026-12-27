@@ -55,7 +55,7 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
         run(17);
       }
     }
-    function sample(scene: string, edges = true) {
+    function sample(scene: string, edges = true, talking = scene === "area") {
       const state = g.snapshot();
       wide.restore(state);
       plain.restore(state);
@@ -79,14 +79,15 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
       for (let y = 32; y < 160; y++) {
         const row = y * 480;
         assert.deepEqual(out.pixels.subarray(row + 112, row + 368), src.subarray(y * 320 + 32, y * 320 + 288));
-        if (y % 8) continue;
+        if (y % 8 || talking) continue;
         for (let x = 8; x < 248; x += 8) {
           const cell = (camera + x) >> 3;
           const entry = u16(v, 0xc000 + (y - 32) * 16 + 2 * (cell & 63));
           assert.equal(foreground(g.ram, cell, (y - 32) >> 3), entry);
         }
       }
-      for (const start of [32, 368]) {
+      // Both ends of the bridge are the ends of its area, and black beyond.
+      for (const start of talking ? [] : [32, 368]) {
         const colours = new Set<number>();
         for (let y = 32; y < 160; y++) for (let x = start; x < start + 80; x++) colours.add(out.pixels[y * 480 + x]);
         assert.ok(colours.size > 4);
@@ -108,7 +109,11 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
       run(95);
       run(5, "Start");
     }
-    sample("console");
+    // The two travellers talk on the bridge; the retranslation gets there a second later.
+    const opening = g.snapshot();
+    run(100);
+    sample("area");
+    g.restore(opening);
     talk(245);
     assert.deepEqual(status(g.ram), { level: 1, hp: 20, max: 20, experience: 0, gold: 1000, ring: "None", power: 0 });
     const town = g.snapshot();
@@ -120,7 +125,8 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
     sample("town");
     sample("town", false);
     run(555, "Right");
-    sample("console");
+    // Somebody talks at the end of the street: the picture keeps its size.
+    sample("town", true, true);
     talk(60);
     run(250, "Right");
     talk(55);

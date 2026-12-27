@@ -14,14 +14,15 @@ import { pixelAspect, slowZoomMessage } from "./filters.ts";
 import { controllerFirst } from "./touch.ts";
 import type { Keymap } from "./keymap.ts";
 import type { MenuNav } from "./menu.ts";
+import { timeLines } from "./linetimer.ts";
 import { RENDER_SAMPLE_EVERY } from "./report.ts";
 import type { TestReport } from "./report.ts";
 import { REWIND_EVERY, rewindLabel } from "./rewind.ts";
 import type { RewindHistory } from "./rewind.ts";
-import { currentSpeed, OPENING_GIVE_UP_FRAMES, soundPlays } from "./speed.ts";
+import { currentSpeed, OPENING_GIVE_UP_FRAMES, PictureCounter, pictureLine, soundPlays } from "./speed.ts";
 import type { FramePacer } from "./speed.ts";
 import type { AutosaveClock, InputState, LoopState, PlayerState, RewindKeys, SpeedState } from "./state.ts";
-import { houseSettingOn } from "./tweaks.ts";
+import { aidSetting } from "./tweaks.ts";
 
 /** Work RAM goes to the companion every this many frames. */
 const SNAPSHOT_EVERY = 4;
@@ -59,6 +60,8 @@ export interface LoopParts {
   audio: AudioOutput;
   audioL: Float32Array;
   audioR: Float32Array;
+  /** PlayerPlace.playing. */
+  playing: ((on: boolean) => void) | undefined;
   /** What goes to the companion (companionlink.ts). */
   link: ReturnType<typeof companionLink>;
   /** The console buttons that answer the game's title screen. */
@@ -105,6 +108,12 @@ export function frameLoop(parts: LoopParts) {
   let lastSlowLog = -1e9;
   /** Set when the game stood still for part of this second (paused, menu), so that it is not logged as running slow. */
   let stoodStill = false;
+  /**
+   * Set when part of this second was rewound or ran at another speed than the console's: held and skipped pictures
+   * are then normal.
+   */
+  let otherSpeed = false;
+  let toldPlaying = false;
   let last = performance.now();
   let framesThisSecond = 0;
   let msThisSecond = 0;
@@ -112,6 +121,8 @@ export function frameLoop(parts: LoopParts) {
   let drawMsThisSecond = 0;
   let drawsThisSecond = 0;
   let secondStart = last;
+  /** Game frames against pictures shown, for the frame-rate line and the test report. */
+  const pictures = new PictureCounter(last);
   /** What fast forward was at the start of this second (for the speed reached, below). */
   let fastWas = "";
   let soundHintDue = true;
@@ -119,27 +130,8 @@ export function frameLoop(parts: LoopParts) {
   let worstThisSecond = 0;
   let renderMsThisSecond = 0;
   let renderFramesThisSecond = 0;
-  // The renderer is timed on one frame in RENDER_SAMPLE_EVERY by putting a timing wrapper round
-  // the video chip's line hook for that frame only; made once per machine, so nothing is allocated per frame.
-  let timedFor: Genesis | null = null;
-  let plainOnLine: ((line: number) => void) | null = null;
-  let timedOnLine: ((line: number) => void) | null = null;
-  let renderAcc = 0;
-  const timingFor = (m: Genesis): ((line: number) => void) | null => {
-    if (timedFor !== m) {
-      timedFor = m;
-      const inner = m.vdp.onLine;
-      plainOnLine = inner;
-      timedOnLine = inner
-        ? (line: number) => {
-            const t = performance.now();
-            inner(line);
-            renderAcc += performance.now() - t;
-          }
-        : null;
-    }
-    return timedOnLine;
-  };
+  // The renderer is timed on one frame in RENDER_SAMPLE_EVERY (linetimer.ts).
+  let timedAt = -RENDER_SAMPLE_EVERY;
 
   const tick = (now: number) => {
     if (!timed) requestAnimationFrame(tick);
@@ -149,9 +141,17 @@ export function frameLoop(parts: LoopParts) {
     pollPads(now);
     showBadge();
     // While nothing plays (paused, the menu, the panels pausing, no game), the sound thread stops (audio.ts hold).
-    audio.hold(document.hidden || !state.machine || state.superseded || nav.isOpen || state.paused);
+    const still = document.hidden || !state.machine || state.superseded || nav.isOpen || state.paused;
+    audio.hold(still);
+    const plays = !still && !state.machine?.cpu.halted;
+    if (plays !== toldPlaying) {
+      toldPlaying = plays;
+      parts.playing?.(plays);
+    }
     if (!state.machine || !state.image || !state.feed || state.paused || nav.isOpen || state.superseded) {
       stoodStill = true;
+      pictures.restart(now);
+      display.still();
       return;
     }
     const m = state.machine;
@@ -159,9 +159,10 @@ export function frameLoop(parts: LoopParts) {
     let ran = 0;
     let plainFrame = false;
     let worldZoomChanged = false;
-    /** Runs one frame of the game; its sound is played or thrown away. */
-    const runOne = (playSound: boolean) => {
+    /** Runs one frame of the game; its sound is played or thrown away. `seen`: the screen will show this frame. */
+    const runOne = (playSound: boolean, seen = true) => {
       plainFrame = link.wantsPlain();
+      if (m.renderer) m.renderer.unseen = !seen && !plainFrame;
       if (loop.betweenFrames) {
         try {
           loop.betweenFrames(m);
@@ -172,7 +173,10 @@ export function frameLoop(parts: LoopParts) {
       }
       if (state.wideView) {
         state.wideView.forceConsole = plainFrame;
-        if (state.wideView.aid) state.wideView.aidOn = houseSettingOn(settings, state.wideView.aid.id);
+        if (state.wideView.aid) {
+          state.wideView.aidChoice = aidSetting(settings, state.wideView.aid);
+          state.wideView.aidOn = state.wideView.aidChoice !== "off";
+        }
         state.wideView.beforeFrame();
         if (syncWorldZoom(loop.worldZoomJump)) {
           worldZoomChanged = true;
@@ -209,17 +213,15 @@ export function frameLoop(parts: LoopParts) {
       const wr = wideRenderer(m);
       if (wr) wr.chip = !plainFrame && chipWanted() ? chipMap : null;
       const readsBefore = m.counts.get(PAD_READS) ?? 0;
-      const lineTimer = m.frame % RENDER_SAMPLE_EVERY === 0 ? timingFor(m) : null;
-      if (lineTimer) {
-        renderAcc = 0;
-        m.vdp.onLine = lineTimer;
-      }
-      m.runFrame();
-      if (lineTimer) {
-        m.vdp.onLine = plainOnLine;
-        renderMsThisSecond += renderAcc;
+      if (seen && Math.abs(m.frame - timedAt) >= RENDER_SAMPLE_EVERY) {
+        timedAt = m.frame;
+        const undo = timeLines(m.vdp, (ms) => {
+          renderMsThisSecond += ms;
+        });
+        m.runFrame();
+        undo();
         renderFramesThisSecond++;
-      }
+      } else m.runFrame();
       // Whether the title screen is listening for its button is the game module's to say.
       loop.titleReady = !!game.titleReady && game.titleReady(m, (m.counts.get(PAD_READS) ?? 0) - readsBefore);
       if (m.sound) {
@@ -280,6 +282,7 @@ export function frameLoop(parts: LoopParts) {
         showFrame();
       }
     } else if (state.skippingOpening) {
+      otherSpeed = true;
       // As many frames as fit in a slice of this display frame, silently, until the title
       // screen listens (or, if it never does, after a while: then the game simply plays on).
       while (performance.now() - started < SKIP_SLICE_MS && !m.cpu.halted) {
@@ -300,23 +303,26 @@ export function frameLoop(parts: LoopParts) {
         Number(settings.fastSpeed),
         fastForward.fastStep > 1 ? fastForward.fastStep : Number(settings.gameSpeed),
       );
-      const due = pacer.due(elapsed, speed, loop.frameMs);
+      const due = pacer.due(elapsed, speed, loop.frameMs, settings.evenScroll === "on");
       const playSound = soundPlays(speed);
+      if (speed !== 1) otherSpeed = true;
       for (let i = 0; i < due; i++) {
-        runOne(playSound);
+        // Faster than the console, the page must stay responsive even when it cannot keep up:
+        // frames that do not fit in the display frame are dropped (the pacer forgets them).
+        const last = i === due - 1 || (speed > 1 && performance.now() - started > FAST_SLICE_MS);
+        runOne(playSound, last);
         if (m.cpu.halted) break;
         // Fast only because a companion asked: back to the player's speed the moment it is done.
         if (askedFast && !companionFast()) {
           pacer.reset();
           break;
         }
-        // Faster than the console, the page must stay responsive even when it cannot keep up:
-        // frames that do not fit in the display frame are dropped (the pacer forgets them).
-        if (speed > 1 && performance.now() - started > FAST_SLICE_MS) {
+        if (last && i < due - 1) {
           pacer.reset();
           break;
         }
       }
+      if (m.renderer) m.renderer.unseen = false; // for frames run elsewhere
     }
     if (worldZoomChanged) fit();
     // Slow down on danger (GameModule.slowDown): the watch looks once a display frame whatever the
@@ -358,9 +364,14 @@ export function frameLoop(parts: LoopParts) {
       const tickPerFrame = (performance.now() - started) / ran;
       if (tickPerFrame > worstThisSecond) worstThisSecond = tickPerFrame;
     }
+    if (wantRewind) {
+      otherSpeed = true;
+      pictures.restart(now);
+    } else pictures.tick(now, elapsed, ran, ran > 0 && !plainFrame);
     if (now - secondStart >= 1000) {
       const perFrame = framesThisSecond ? msThisSecond / framesThisSecond : 0;
       const framesThisSecondWas = framesThisSecond;
+      const renderPer = renderFramesThisSecond ? renderMsThisSecond / renderFramesThisSecond : 0;
       // How fast the game really ran while fast (the badge says so when the device falls short).
       // Only over a whole second at one speed, and not while paused or hidden.
       const fastNow =
@@ -380,6 +391,19 @@ export function frameLoop(parts: LoopParts) {
       const perDraw = drawsThisSecond ? drawMsThisSecond / drawsThisSecond : 0;
       const busyMs = msThisSecond + drawMsThisSecond;
       const kept = history.capacity > 0 ? history.stats() : null;
+      const seen = pictures.take(now);
+      /** The game stood still for part of this second, or did not go at the console's own speed. */
+      const stood =
+        stoodStill ||
+        otherSpeed ||
+        state.skippingOpening ||
+        document.hidden ||
+        fastForward.fastToggle ||
+        fastForward.fastHeld ||
+        fastForward.padFast ||
+        fastForward.fastStep > 1 ||
+        companionFast() ||
+        Number(settings.gameSpeed) !== 1;
       {
         // One second for the test report (report.ts): its bucket, and the ring a mark copies.
         const r = state.machine.renderer;
@@ -400,16 +424,9 @@ export function frameLoop(parts: LoopParts) {
           worstMs: worstThisSecond,
           frame: state.machine.frame,
           place: `${state.wideView ? `scene ${state.wideView.scene}, ` : ""}scroll A ${word(hs)},${vdp.vsram[0] & 0x3ff} B ${word(hs + 2)},${vdp.vsram[1] & 0x3ff}`,
-          stood:
-            stoodStill ||
-            state.skippingOpening ||
-            document.hidden ||
-            fastForward.fastToggle ||
-            fastForward.fastHeld ||
-            fastForward.padFast ||
-            fastForward.fastStep > 1 ||
-            companionFast() ||
-            Number(settings.gameSpeed) !== 1,
+          pictures: seen,
+          even: settings.evenScroll === "on",
+          stood,
         });
         if (waitedFrames[0] + waitedFrames[1] > 0) {
           const mean = (k: number) =>
@@ -423,7 +440,9 @@ export function frameLoop(parts: LoopParts) {
         renderMsThisSecond = 0;
         renderFramesThisSecond = 0;
       }
-      statusEl.textContent = `${canvas.width} x ${canvas.height} (${presentMode() === "gl" ? `${present!.kind} ${glCanvas.width} x ${glCanvas.height}` : "2D canvas"}), ${framesThisSecond} frames/s, ${perFrame.toFixed(2)} ms each, drawing ${perDraw.toFixed(2)} ms${kept ? `, rewind ${rewindLabel((kept.newestFrame ?? 0) - (kept.oldestFrame ?? 0)).slice(1)} in ${(kept.bytes / 1048576).toFixed(1)} MB` : ""}`;
+      // Just after a pause the count covers only a few refreshes, so the line keeps its text until the next second.
+      if (seen.lengthMs === 0 || seen.lengthMs >= 500)
+        statusEl.textContent = `${canvas.width} x ${canvas.height} (${presentMode() === "gl" ? `${present!.kind} ${glCanvas.width} x ${glCanvas.height}` : "2D canvas"}), ${pictureLine(seen, !stood, loop.frameMs)}, ${perFrame.toFixed(2)} ms a frame, drawing ${perDraw.toFixed(2)} ms${kept ? `, rewind ${rewindLabel((kept.newestFrame ?? 0) - (kept.oldestFrame ?? 0)).slice(1)} in ${(kept.bytes / 1048576).toFixed(1)} MB` : ""}`;
       drawMsThisSecond = 0;
       drawsThisSecond = 0;
       if (state.machine.cpu.halted) notice(`The game has stopped: ${state.machine.cpu.haltReason}. Reset it in Game > Reset game.`);
@@ -471,7 +490,7 @@ export function frameLoop(parts: LoopParts) {
       ) {
         lastSlowLog = now;
         log(
-          `slow: ${framesThisSecondWas} frames/s, ${perFrame.toFixed(2)} ms of work per frame (if the work is small, the browser is holding the page back)`,
+          `slow: ${framesThisSecondWas} frames/s, ${perFrame.toFixed(2)} ms of work per frame, ${renderPer.toFixed(2)} of it drawing (sampled), and ${perDraw.toFixed(2)} ms to show a picture (if the work is small, the browser is holding the page back)`,
         );
       }
       // Fill at a zoom too small for this device: say so once, and name a zoom that should keep up.
@@ -494,6 +513,7 @@ export function frameLoop(parts: LoopParts) {
         }
       }
       stoodStill = false;
+      otherSpeed = false;
     }
   };
   return tick;

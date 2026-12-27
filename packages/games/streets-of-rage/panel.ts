@@ -2,7 +2,7 @@ import type { PagePanels } from "../../companion-kit/src/pagepanels.ts";
 import { el } from "../shared/dom.ts";
 import { drewAlready } from "../shared/panelfit.ts";
 
-type View = { lives: number; health: number; score: number; special?: string } | null;
+type View = { lives: number; health: number; score: number; next?: string; special?: string } | null;
 export function panel(status: (ram: Uint8Array) => View): PagePanels<View> {
   return {
     oneScreenTabs: { top: true },
@@ -27,6 +27,7 @@ export function panel(status: (ram: Uint8Array) => View): PagePanels<View> {
             ["Lives", view.lives],
             ["Health", view.health],
             ["Score", view.score],
+            ["Next life in", view.next],
             ["Special", view.special],
           ] as const) {
             if (value === undefined) continue;

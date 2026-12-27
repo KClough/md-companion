@@ -4,13 +4,15 @@ import { patchFits } from "../../machine/src/patch.ts";
 import { balancer } from "../shared/balanced.ts";
 import { bytes } from "../shared/relocate.ts";
 
-// New-file setup writes one word to the purse. The European routine is earlier.
+// New-file setup writes one word to the purse. The same routine sits at another place in each release.
 function purse(at: number): RomPatch {
   // The boot loop sums words through the padded end of the image.
   return balancer(2, 0xffff)("starting-gold", [{ at, expect: bytes("31fc 00c8 f028"), put: bytes("31fc 0190 f028") }], 0x1ffffe);
 }
 const us = purse(0x22c58),
-  eu = purse(0x22bf2);
+  eu = purse(0x22bf2),
+  jp = purse(0x22b9c),
+  kr = purse(0x22c1c);
 export const startingGold: HouseRule = {
   id: "starting-gold",
   label: "Starting gold",
@@ -18,5 +20,5 @@ export const startingGold: HouseRule = {
   changed: "400 GP",
   hint: "Applies to new files only.",
   patch: us,
-  patchFor: (rom) => [us, eu].find((p) => patchFits(rom, p)) ?? null,
+  patchFor: (rom) => [us, eu, jp, kr].find((p) => patchFits(rom, p)) ?? null,
 };

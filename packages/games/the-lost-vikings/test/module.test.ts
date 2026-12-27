@@ -28,11 +28,41 @@ import {
   trashSelectedSlot,
   useKey,
 } from "../bot/keys.ts";
+import { party } from "../level.ts";
 import { game } from "../module.ts";
 
 const copies = findGames().find((g) => g.known.game.id === game.id)?.copies;
 for (const version of ["US (dump)", "Europe (dump)"]) {
   const copy = copies?.find((c) => c.identity.version === version && c.identity.support === "supported");
+  test(`The Lost Vikings, ${version}: B makes Erik jump, and only C opens a hint again`, { skip: !copy }, () => {
+    const rom = cartridgeImage(new Uint8Array(readFileSync(copy!.path)));
+    const m = new Genesis(rom, { sound: true, render: true, sixButton: true, version: versionRegister(game.region?.(rom)) });
+    enterRoom(m);
+    const step = (frames: number, buttons = "") => {
+      m.setButtons(0, buttonMask(buttons));
+      for (let i = 0; i < frames; i++) m.runFrame();
+    };
+    crossLaser(step);
+    step(24, "Left"); // to the hint box, which opens by itself the first time
+    step(60);
+    for (let i = 0; i < 2; i++) {
+      step(6, "A");
+      step(90);
+    }
+    const here = m.snapshot();
+    const after = (button: string) => {
+      m.restore(here);
+      step(10, button);
+      const height = party(m.ram)[0].y;
+      step(56);
+      return { height, picture: Buffer.from(new Uint8Array(m.renderer!.pixels.slice().buffer)).toString("latin1") };
+    };
+    const still = after("");
+    assert.ok(after("B").height < still.height - 10, "a jump");
+    for (const button of ["A", "Y"]) assert.ok(after(button).picture === still.picture, button);
+    assert.ok(after("C").picture !== still.picture, "the hint");
+  });
+
   test(`The Lost Vikings, ${version}: right-stick flicks cycle the active portrait in both directions`, { skip: !copy }, () => {
     const rom = cartridgeImage(new Uint8Array(readFileSync(copy!.path)));
     const machine = new Genesis(rom, { sound: true, sixButton: game.sixButton, version: versionRegister(game.region?.(rom)) });

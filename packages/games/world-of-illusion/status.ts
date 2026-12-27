@@ -2,6 +2,8 @@ import type { PagePanels } from "../../companion-kit/src/pagepanels.ts";
 import { u16 } from "../shared/bytes.ts";
 import { el } from "../shared/dom.ts";
 import { drewAlready } from "../shared/panelfit.ts";
+import { mapCss, mapObserver, mapPanel, type MapView } from "../castle-of-illusion/companion/mappanel.ts";
+import { place } from "./map.ts";
 
 export function status(ram: Uint8Array) {
   const stage = u16(ram, 0xffda);
@@ -10,14 +12,17 @@ export function status(ram: Uint8Array) {
   return { stage, lives: u16(ram, 0xfd52), cards: ram[0xa038] };
 }
 
-export const pagePanels: PagePanels<ReturnType<typeof status>> = {
-  oneScreenTabs: { top: true },
-  views: () => status,
+type Status = ReturnType<typeof status>;
+
+export const pagePanels: PagePanels<MapView<Status>> = {
+  // The counter in the top right corner ends 24 rows down.
+  oneScreenTabs: { clear: { top: 24 }, top: true },
+  observe: async ({ store }) => mapObserver<Status>(store, status, place, null),
   panels: [
     {
       id: "status",
       title: "Status",
-      draw(root, view, size) {
+      draw(root, { status: view }, size) {
         let box = root.querySelector<HTMLElement>(".world-status");
         if (!box) {
           box = el("div", "world-status");
@@ -36,8 +41,12 @@ export const pagePanels: PagePanels<ReturnType<typeof status>> = {
         box.replaceChildren(el("b", "", "Stage " + view.stage), row("Lives", String(view.lives)), row("Health cards", view.cards + " / 8"));
       },
     },
+    mapPanel,
   ],
-  style: `.world-status {overflow:auto;height:100%;font-size:calc(4.5 * var(--mm));line-height:1.6;font-variant-numeric:tabular-nums}
+  quick: { panel: "map", key: "n", label: "Map" },
+  style:
+    mapCss +
+    `.world-status {overflow:auto;height:100%;font-size:calc(4.5 * var(--mm));line-height:1.6;font-variant-numeric:tabular-nums}
  .world-status div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 1em}
  .world-status b {white-space:nowrap}`,
 };

@@ -4,8 +4,10 @@
 
 import { folderBridge } from "./folders.ts";
 import { NavRepeater, padNav } from "./controls.ts";
-import { TestReport } from "./report.ts";
+import { messageShown } from "./choices.ts";
+import { scrubPaths, TestReport } from "./report.ts";
 import type { PlayerState } from "./state.ts";
+import { nativeController } from "./touch.ts";
 import { readOutcome } from "./tweaks.ts";
 import type { Transport } from "./types.ts";
 
@@ -14,6 +16,25 @@ export const TOAST_MS = 3200;
 
 /** A controller's name without the browser's details in brackets. */
 export const padLabel = (pad: Gamepad) => pad.id.replace(/\s*\(.*$/, "");
+
+/**
+ * Whether a controller's arrival is news to the player. Android's web view shows the page a controller only at its
+ * first press; one the app knew of when the page opened (`present`) was there all along, so that first showing is none.
+ * In a browser and the PC program `present` is always false: every arrival is news.
+ */
+export function padNews(present: () => boolean) {
+  let known = present();
+  return {
+    arrived: (): boolean => {
+      const news = !known;
+      known = false;
+      return news;
+    },
+    left: () => (known = false),
+    /** The app's list of controllers changed: when the last one went, the next is news. */
+    changed: () => (known &&= present()),
+  };
+}
 
 /** A new playthrough tag: the time in hex, then a random part. */
 export const newTag = () =>
@@ -32,9 +53,21 @@ export interface SessionParts {
   withoutSaving?: () => void;
   /** What the page does once another copy has taken the game over (see `send`). */
   superseded: () => void;
+  /** The setting "On-screen messages", read at each message. */
+  messages: () => string;
 }
 
-export function playerSession({ state, request, logView, toastsEl, noticeEl, noSaveEl, superseded, withoutSaving }: SessionParts) {
+export function playerSession({
+  state,
+  request,
+  logView,
+  toastsEl,
+  noticeEl,
+  noSaveEl,
+  superseded,
+  withoutSaving,
+  messages,
+}: SessionParts) {
   // A running record of what the page has seen (keys, controllers, focus, sizes, errors). It is
   // shown under the picture when Advanced > Log is on, and always sent to the server, which
   // appends it to local/logs, so a problem can be looked into after the fact. It never contains
@@ -50,7 +83,7 @@ export function playerSession({ state, request, logView, toastsEl, noticeEl, noS
     const line = `${now.toTimeString().slice(0, 8)}.${String(now.getMilliseconds()).padStart(3, "0")} f${state.machine ? state.machine.frame : 0} ${text}`;
     logLines.push(line);
     if (logLines.length > 400) logLines.shift();
-    logQueue.push(line);
+    logQueue.push(scrubPaths(line)); // kept beside the saves, which a player may hand on
     if (!logView.hidden) showLog();
   };
   setInterval(() => {
@@ -84,8 +117,10 @@ export function playerSession({ state, request, logView, toastsEl, noticeEl, noS
   log(`page started: ${location.pathname}${location.search} | ${navigator.userAgent}`);
   // Short messages on the picture ("Saved to slot 3"), in place of a line in a toolbar. Each
   // goes away by itself; a message that is repeated replaces its earlier copy.
-  const say = (text: string, ms = TOAST_MS) => {
+  // `kind` "news" marks a message nobody asked for, the only sort the player can switch off.
+  const say = (text: string, ms = TOAST_MS, kind?: "news") => {
     log(`message: ${text}`);
+    if (!messageShown(messages(), kind)) return;
     for (const old of Array.from(toastsEl.children)) if (old.textContent === text || toastsEl.children.length >= 3) old.remove();
     const toast = document.createElement("div");
     toast.className = "sfp-toast sfp-pill";
@@ -123,12 +158,15 @@ export function playerSession({ state, request, logView, toastsEl, noticeEl, noS
   const saveFailedSaid = () => {
     saveWarned = true;
   };
+  const news = padNews(() => nativeController());
+  window.addEventListener("controllerchange", () => news.changed());
   window.addEventListener("gamepadconnected", (e) => {
     const pad = (e as GamepadEvent).gamepad;
     log(`controller connected: ${pad.id} (mapping "${pad.mapping || "non-standard"}", ${pad.buttons.length} buttons)`);
-    say(`Controller connected: ${padLabel(pad)}`);
+    if (news.arrived()) say(`Controller connected: ${padLabel(pad)}`, TOAST_MS, "news");
   });
   window.addEventListener("gamepaddisconnected", (e) => {
+    news.left();
     log(`controller disconnected: ${(e as GamepadEvent).gamepad.id}`);
     say(`Controller disconnected: ${padLabel((e as GamepadEvent).gamepad)}`);
   });

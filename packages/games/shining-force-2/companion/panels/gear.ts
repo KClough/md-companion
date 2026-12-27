@@ -48,9 +48,11 @@ export const sellPrice = (i: ItemInfo): number => Math.floor((i.price * 3) / 4);
 export const canEquip = (i: ItemInfo, classIndex: number): boolean => i.kind !== "item" && ((i.classes >>> classIndex) & 1) === 1;
 
 export interface Change {
-  /** The figure that changes most to the point, and by how much. */
+  /** The figure that changes, by how much, and what it is now and would be then. */
   name: string;
   by: number;
+  now: number;
+  after: number;
   /** It is equipped already. */
   has: boolean;
 }
@@ -62,8 +64,11 @@ export function equipChange(view: PanelView, m: RosterMember, index: number): Ch
   const worn = m.items.find((s) => s.equipped && itemFacts(view, s.index)?.kind === i.kind);
   const old = worn ? itemFacts(view, worn.index) : null;
   const has = worn?.index === index;
-  const all = FIGURES.filter(([, k]) => i[k] || old?.[k]).map(([name, k]) => ({ name, by: i[k] - (old?.[k] ?? 0), has }));
-  return all.length ? all : [{ name: "", by: 0, has }];
+  const all = FIGURES.filter(([, k]) => i[k] || old?.[k]).map(([name, k]) => {
+    const by = i[k] - (old?.[k] ?? 0);
+    return { name, by, now: m[k], after: m[k] + by, has };
+  });
+  return all.length ? all : [{ name: "", by: 0, now: 0, after: 0, has }];
 }
 
 export const changeWords = (c: Change[]): string =>
@@ -75,3 +80,7 @@ export const changeWords = (c: Change[]): string =>
           .filter((x) => x.by)
           .map((x) => `${x.name} ${signed(x.by)}`)
           .join(" ");
+
+/** A figure before and after: "ATT 14 > 20", green for more and red for less. */
+export const beforeAfter = (c: Pick<Change, "name" | "by" | "now" | "after">): string =>
+  `<span class="it-fig"><span>${c.name}</span><span>${c.now}</span><span class="it-to ${c.by > 0 ? "good" : "bad"}"></span><b class="${c.by > 0 ? "good" : "bad"}">${c.after}</b></span>`;

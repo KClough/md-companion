@@ -3,6 +3,9 @@
 import type { PanelLogic, PanelSetup } from "../../companion-kit/src/pagepanels.ts";
 import { u16 } from "../shared/bytes.ts";
 import { Stood, X, Y, type ExploredView } from "./panels.ts";
+import * as figures from "./figures.ts";
+import { LAND_KEY, readLand } from "./land.ts";
+import { nextQuest, progress, QUESTS } from "./quests.ts";
 
 // Itinerary from the GameFAQs walkthrough, part one
 // (gamefaqs.gamespot.com/genesis/586420-rings-of-power/faqs/13940/walkthrough).
@@ -20,14 +23,14 @@ export const errands = [
 export const rings = [
   ["Will", "Ask about Keef in Thieves Haven."],
   ["Thought", "Start with Ak Thul in Mind."],
-  ["Intuition", "Talk to El Gripa in the academy garden."],
-  ["Division", "Ask about the sick king of Doggania."],
+  ["Intuition", "Talk to El Gripa in Mind."],
+  ["Division", "Help the king of Doggania."],
   ["Advancement", "Seek the queen of Richi."],
   ["Blood", "Visit the guildmaster in Blood."],
   ["Bile", "Find Curtis in Blood."],
-  ["Mutation", "Ask in Kaos about the travelling woman."],
-  ["Variation", "Look for a tower in the eastern desert."],
-  ["Calling", "Ask Slice in Division about the waterfall."],
+  ["Mutation", "Ask in Kaos about a woman."],
+  ["Variation", "Search the eastern desert."],
+  ["Calling", "Ask Slice in Division."],
   ["Perfection", "Consult the university library."],
 ] as const;
 
@@ -84,6 +87,23 @@ export type Journey = ExploredView & {
   members: ReturnType<typeof partyRows>;
   pin: Point | null;
   done: boolean[];
+  /** Each errand's step, in the order of QUESTS; the errand looked at; and whether the way is shown (one tap, kept). */
+  steps: number[];
+  quest: number;
+  way: boolean;
+  /** The temple of Variation's own steps, while that errand's way is shown. */
+  pattern: string[];
+  /** The whole land is in the store, for the map to draw; names on it (one tap, kept). */
+  land: boolean;
+  names: boolean;
+  casters: figures.Caster[];
+  caster: number;
+  spells: figures.SpellRow[];
+  fight: figures.Fight | null;
+  shop: figures.Shop | null;
+  goods: ReturnType<typeof figures.goods>;
+  town: string;
+  pace: figures.Pace | null;
 };
 export function bearing(from: Point, to: Point) {
   const dx = to.x - from.x,
@@ -94,7 +114,7 @@ export function bearing(from: Point, to: Point) {
       .join(", ") || "Here"
   );
 }
-export function openJourney({ kept, keep }: PanelSetup): PanelLogic<Journey> {
+export function openJourney({ rom, kept, keep, store }: PanelSetup): PanelLogic<Journey> {
   const stood = new Stood();
   stood.load(kept["explored.json"]);
   const saved = kept["marker.json"] as Point | undefined;
@@ -102,6 +122,30 @@ export function openJourney({ kept, keep }: PanelSetup): PanelLogic<Journey> {
   let here: Point | null = null;
   const checks = kept["errands.json"];
   let done = errands.map((_, i) => Array.isArray(checks) && checks[i] === true);
+  // The errand picked by hand, until it is over; one picked when already over stays to be read.
+  let chosen = QUESTS.findIndex((q) => q.id === kept["quest.json"]),
+    read = false;
+  let way = kept["way.json"] === true;
+  let names = kept["names.json"] === true;
+  let land = false;
+  let caster = 0,
+    fighter = -1,
+    foe = -1,
+    battle = false;
+  const tables = figures.readTables(rom);
+  const pattern = tables ? figures.variation(tables.rom) : [];
+  const supplies = new figures.Supplies();
+  const bytes = tables && store ? readLand(tables.rom) : null;
+  if (bytes)
+    store!.set(LAND_KEY, bytes).then(
+      () => {
+        land = true;
+      },
+      () => {},
+    );
+  let last = QUESTS.map(() => 0);
+  const over = (n: number) => last[n] >= QUESTS[n].steps.length;
+  const empty = { casters: [], spells: [], fight: null, shop: null, goods: [] };
   return {
     observe(ram) {
       stood.observe(ram);
@@ -112,13 +156,62 @@ export function openJourney({ kept, keep }: PanelSetup): PanelLogic<Journey> {
       const view = stood.view();
       here = view.party;
       const flags = view.on ? ringFlags(ram) : null;
-      return { ...view, rings: flags, goal: direction(ram, flags), members: view.on ? partyRows(ram) : [], pin, done };
+      const steps = view.on ? progress(ram) : QUESTS.map(() => 0);
+      last = steps;
+      if (view.on && chosen >= 0 && !read && over(chosen)) chosen = -1;
+      const quest = chosen >= 0 ? chosen : nextQuest(steps);
+      const pace = view.on ? supplies.observe(ram) : null;
+      const fighting = view.on && figures.foesOf(ram) >= 0;
+      if (fighting !== battle) fighter = foe = -1;
+      battle = fighting;
+      const slots = tables && view.on ? figures.casters(tables, ram) : [];
+      const now = slots.some((c) => c.slot === caster) ? caster : (slots[0]?.slot ?? 0);
+      return {
+        ...view,
+        rings: flags,
+        goal: way && flags !== null && !over(quest) ? QUESTS[quest].steps[steps[quest]].do : direction(ram, flags),
+        members: view.on ? partyRows(ram) : [],
+        pin,
+        done,
+        steps,
+        quest,
+        way,
+        pattern: way && QUESTS[quest].id === "ring8" ? pattern : [],
+        land,
+        names,
+        ...(tables && view.on
+          ? {
+              casters: slots,
+              spells: figures.spellRows(tables, ram, now),
+              fight: fighting ? figures.fight(tables, ram, fighter, foe) : null,
+              shop: figures.shop(tables, ram, pace),
+              goods: figures.goods(tables, ram),
+            }
+          : empty),
+        caster: now,
+        town: here ? figures.near(here.x, here.y, true) : "",
+        pace,
+      };
     },
     act(a) {
       if (!here) return;
       if (a === "pin" || a === "clear") {
         pin = a === "pin" ? here : null;
         keep("marker.json", pin);
+      }
+      if (a === "way") keep("way.json", (way = !way));
+      if (a === "names") keep("names.json", (names = !names));
+      if (typeof a === "string") {
+        const [what, of] = a.split(":");
+        const n = Number(of);
+        if (what === "quest" && QUESTS[n]) {
+          chosen = n;
+          read = over(n);
+          keep("quest.json", QUESTS[n].id);
+        }
+        if (what === "caster") caster = n;
+        if (what === "fighter") fighter = n;
+        if (what === "foe") foe = n;
       }
       if (typeof a === "number" && Number.isInteger(a) && a >= 0 && a < done.length) {
         done = done.map((v, i) => (i === a ? !v : v));

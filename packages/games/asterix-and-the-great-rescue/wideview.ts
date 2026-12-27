@@ -60,7 +60,7 @@ export function areaCells(ram: Uint8Array, delta: number): [number, number] {
   return [(widthBlocks - 8) * 2, (rows - 7) * 2];
 }
 
-function playableRows(ram: Uint8Array, delta: number): number {
+export function playableRows(ram: Uint8Array, delta: number): number {
   return u16(ram, 0xabbc + delta) - BORDER_PX / 8;
 }
 

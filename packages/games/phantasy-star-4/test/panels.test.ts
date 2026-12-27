@@ -56,7 +56,9 @@ import {
   SIZE_BG,
   SIZE_FG,
 } from "../map.ts";
+import type { PanelTools } from "../../../companion-kit/src/pagepanels.ts";
 import { localPath } from "../../shared/localdata.ts";
+import { KeptPart } from "../../shared/sentonce.ts";
 import { mapName } from "../mapnames.ts";
 
 const word = (ram: Uint8Array, at: number, value: number): void => {
@@ -238,6 +240,32 @@ test("a floor fills in from the picture with its walls, the black beyond them un
   const battle = book.observe(ram);
   assert.equal(battle.on, true);
   assert.equal(at(battle, 50, 0), "1", "a battle does not wipe cells already seen");
+});
+
+test("a floor looked at again reads as one looked at afresh: the party inside the ring, a wall opened, a wall put back", () => {
+  const book = new AreaBook();
+  const ram = mapRam();
+  const looks = [book.observe(ram).cells];
+  const same = (what: string) => {
+    looks.push(book.observe(ram).cells);
+    assert.equal(looks.at(-1), new AreaBook().observe(ram).cells, what);
+  };
+  same("nothing changed");
+  // With the party inside the ring of walls, the floor around the ring is out of reach.
+  const outside = [ram[0xc030], ram[0xc031], ram[0xc034], ram[0xc035]];
+  word(ram, 0xc030, 4 * 32 + 8);
+  word(ram, 0xc034, 2 * 32 + 8);
+  same("inside the ring");
+  ram[LAYOUT_BG + 1 * 16 + 4] = 0;
+  same("a wall opened");
+  ram[LAYOUT_BG + 1 * 16 + 4] = WALL;
+  same("the wall back");
+  [ram[0xc030], ram[0xc031], ram[0xc034], ram[0xc035]] = outside;
+  same("outside again");
+  assert.equal(looks[1], looks[0]);
+  assert.notEqual(looks[2], looks[1]);
+  assert.notEqual(looks[3], looks[2]);
+  assert.equal(looks[5], looks[0]);
 });
 
 test("reachable walks four ways round closed blocks, and rules nothing out from a closed start", () => {
@@ -842,10 +870,17 @@ test("the page's observer keeps what was seen in the companion storage, whatever
   word(moved, CAMERA_X_FG, 320);
   word(moved, CAMERA_Y_FG, 224);
   b.take(1, moved, []);
-  const seen = (o: { views(): { area: { cells: string } } }) => [...o.views().area.cells].filter((c) => c !== "0").length;
+  const seen = (o: Awaited<ReturnType<typeof PS4PanelObserver.open>>) => [...o.views().area.cells].filter((c) => c !== "0").length;
   const fresh = await PS4PanelObserver.open(null, null);
   fresh.take(1, moved, []);
   assert.ok(seen(b) > seen(fresh), "ground seen before the app was closed still counts under Hidden");
+  const first = await PS4PanelObserver.open(null, null);
+  first.take(1, moved, []);
+  const whole = first.views().area;
+  assert.deepEqual(first.views().area, { ...whole, cells: "" }, "the same cells go once");
+  new KeptPart<{ key: number; cells: string }>().of({ key: whole.cellsKey! }, { act: (a: unknown) => first.act(a) } as PanelTools);
+  await Promise.resolve();
+  assert.deepEqual(first.views().area, whole, "and again to a panel that asks");
 });
 
 test("the map says Loading while a map loads and while its place name shows, not in a scripted scene", () => {

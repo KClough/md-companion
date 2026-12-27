@@ -36,7 +36,11 @@ export class Psg {
   /** Current output, 0 to 4 (the four channels added, each 0 to 1). */
   out = 0;
 
+  /** Steps left before each channel's next flip, as they stood `passed` steps ago. */
   private readonly counter = new Int32Array(4);
+  private passed = 0;
+  /** The smallest of `counter`: no channel flips before that many steps have passed. */
+  private nextFlip = 0;
   /** Whether each tone's (and the noise clock's) square wave is in its high half. */
   private readonly high = new Int32Array(4);
   private lfsr = 0x8000;
@@ -47,6 +51,8 @@ export class Psg {
     this.period.fill(0);
     this.atten.fill(15);
     this.counter.fill(0);
+    this.passed = 0;
+    this.nextFlip = 0;
     this.high.fill(0);
     this.lfsr = 0x8000;
     this.noiseCtl = 0;
@@ -76,18 +82,27 @@ export class Psg {
     this.mix();
   }
 
-  /** One step of the chip's divided clock. */
-  tick(): void {
+  /** One step of the chip's divided clock. Returns whether the output may have changed. */
+  tick(): boolean {
+    if (++this.passed < this.nextFlip) return false;
+    this.flip();
+    return true;
+  }
+
+  /** The end of a step in which at least one counter runs out. */
+  private flip(): void {
     const counter = this.counter;
     const high = this.high;
+    const passed = this.passed;
+    this.passed = 0;
     for (let ch = 0; ch < 3; ch++) {
-      if (--counter[ch] <= 0) {
+      if ((counter[ch] -= passed) <= 0) {
         // A period of 0 behaves as 1 on this variant: the output flips every step.
         counter[ch] = this.period[ch] || 1;
         high[ch] ^= 1;
       }
     }
-    if (--counter[3] <= 0) {
+    if ((counter[3] -= passed) <= 0) {
       const rate = this.noiseCtl & 3;
       counter[3] = rate === 3 ? this.period[2] || 1 : 0x10 << rate;
       high[3] ^= 1;
@@ -98,6 +113,7 @@ export class Psg {
         this.lfsr = (lfsr >> 1) | (feedback << 15);
       }
     }
+    this.nextFlip = Math.min(counter[0], counter[1], counter[2], counter[3]);
     this.mix();
   }
 
@@ -121,7 +137,7 @@ export class Psg {
     return {
       period: [...this.period],
       atten: [...this.atten],
-      counter: [...this.counter],
+      counter: Array.from(this.counter, (n) => n - this.passed),
       high: [...this.high],
       lfsr: this.lfsr,
       noiseCtl: this.noiseCtl,
@@ -133,6 +149,8 @@ export class Psg {
     this.period.set(s.period);
     this.atten.set(s.atten);
     this.counter.set(s.counter);
+    this.passed = 0;
+    this.nextFlip = Math.min(...s.counter);
     this.high.set(s.high);
     this.lfsr = s.lfsr;
     this.noiseCtl = s.noiseCtl;

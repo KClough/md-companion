@@ -1,0 +1,134 @@
+# Holds spoilers: David from power-on on the US cartridge to three places on Floor B1, a new file, no save.
+# button*frames, - for none; =name marks a place to keep. Read by b1states.ts.
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*81 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30
+C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30
+Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6
+-*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6
+-*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*30 Start*6 -*30 C*6 -*55
+Down+Left*2 Down+Right*14 Down+Left*176 -*183 Up+Left*10 Down+Left*16 Up+Left*4 Down+Left*8 Up+Left*32 Down+Left*176
+Down+Right*20 Down+Left*12 Down+Right*116 Down+Left*20 Down+Right*13 -*133 Down+Right*58 Up+Right*32 Down+Right*79
+Up+Right*45 Up+Left*1 Up+Right*35 Down+Right*107 Down+Left*8 Down+Right*12 Down+Left*100 Down+Right*14 -*169
+Down+Right*166 Down+Left*39 -*153 Up+Left*2 Down+Left*12 Up+Left*104 Down+Left*52 Up+Left*8 Down+Left*38 Up+Left*2
+Down+Left*122 Down+Right*22 Up+Right*12 Down+Right*65 -*142 Down+Left*2 Up+Left*26 Up+Right*9 Up+Left*15 -*139
+Down+Left*2 Up+Left*260 Down+Left*12 Up+Left*15 -*143 Down+Left*2 Up+Left*40 Up+Right*6 -*151 Down+Left*2
+Down+Right*26 Up+Right*8 Down+Right*15 -*135 Down+Left*2 Down+Right*20 Up+Right*8 Down+Right*32 Down+Left*20
+Down+Right*16 Down+Left*64 Down+Right*15 -*134 Down+Left*2 Down+Right*32 Up+Right*14 Down+Right*1 Up+Right*3
+Down+Right*40 Up+Left*1 Down+Left*9 Down+Right*6 Up+Right*1 Down+Right*2 Up+Right*129 Up+Left*1 Up+Right*1 -*4 B*4
+-*66 Up+Right*1 -*4 B*4 -*66 Up+Right*1 -*4 B*4 -*66 Down+Left*1 Up+Left*7 Up+Right*20 Down+Right*19 Down+Left*12
+Down+Right*16 -*162 Down+Right+C*8 Down+Right+B*3 -*9 Down+Left*12 Down+Left+C*8 Down+Left+B*3 -*9 Down+Right*12
+Down+Left*2 B*3 -*9 Down*12 C*5 B*3 -*12 C*5 -*12 Up+Right+C*8 Up+Right+B*3 -*9 Down*12 Down+Left*12 Down+Right+C*8
+Down+Right+B*3 -*9 C*5 -*12 Left*12 Down+Left+C*8 Down+Left+B*3 -*9 C*5 -*12 Down+Right+C*8 Down+Right+B*3 -*9
+Down+Left+C*8 Down+Left+B*3 -*9 Down+Left*2 B*3 -*12 Down*12 -*12 Down+Left+C*8 Down+Left+B*3 -*9 C*5 B*3 -*12
+Up+Right+C*16 Up+Right+B*3 -*9 Down+Left*24 Down+Left+C*8 Down+Left+B*3 -*129 Down+Left*2 B*3 -*9 Down+Right+C*8
+Down+Right+B*3 -*24 C*5 B*3 -*12 C*5 Left*12 Up+Left+C*8 Up+Left+B*3 -*9 Up*12 Down+Left+C*8 Down+Left+B*3 -*33
+Up+Left*12 -*24 Down+Left*2 B*3 -*9 C*5 B*3 -*60 Down+Left*2 B*3 -*9 Up+Right+C*8 Up+Right+B*3 -*9 Down+Right*2 B*3
+-*36 Down+Right+C*8 Down+Right+B*3 -*9 Up+Left+C*8 Up+Left+B*3 -*9 Down+Left+C*16 Down+Left+B*3 -*9 Up*12 Down*12
+Down+Left+C*8 Down+Left+B*3 -*33 Up+Left*12 Up+Right+C*8 Up+Right+B*3 -*33 Left*12 Down+Left+C*8 Down+Left+B*3 -*21
+Up+Right*12 Up+Right+C*8 Up+Right+B*3 -*9 Right*12 Up*12 Up+Right+C*8 Up+Right+B*3 -*21 Down+Left*12 C*5 B*3 -*12 C*10
+B*3 -*12 Up+Right+C*8 Down+Right*12 Up+Right*12 Up+Right+C*8 Up+Right+B*3 -*21 Down+Right*12 Down+Left+C*8
+Down+Left+B*3 -*9 Up*12 C*5 B*3 -*12 Down+Left+C*8 Down+Left+B*3 -*9 Down+Left+C*8 C*5 B*3 -*12 Down*12 C*5 B*3 -*12
+Down*12 Up+Left*12 Up+Left+C*8 Up+Left+B*3 -*33 Left*12 Down+Left+C*8 Down+Left+B*3 -*9 B*3 -*22 Down+Left+C*8
+Down+Left+B*3 -*9 C*5 -*1 C*5 B*3 -*25 C*5 B*3 -*24 Up+Right*12 Up+Left*2 B*3 -*10 Up*12 Up+Left+C*8 Up+Left+B*3 -*9
+Down+Right*2 B*3 -*64 Down+Left*2 Down+Right*23 Down+Left*28 Down+Right*1 Down+Left*21 Up+Left*1 Down+Left*3
+Down+Right*1 Down+Left*2 Up+Left*1 Down+Left*23 -*194 Down+Right*2 Down+Left*16 Down+Right*4 Down+Left*36 Up+Left*13
+Up+Right*1 -*4 B*4 -*26 B*4 -*26 Up+Right*1 -*4 B*4 -*26 B*4 -*26 Up+Right*1 -*4 B*4 -*26 B*4 -*26 Up+Right*1 -*4 B*4
+-*26 B*4 -*26 Up+Right*1 -*4 B*4 -*26 B*4 -*26 Up+Right*1 -*4 B*4 -*86 C*4 -*60 C*4 -*60
+=us-b1-chest
+-*2 B*4 -*60 Down+Right*1 Down+Left*1 Up+Left*2 Down+Left*2 Up+Right*1 -*4 B*4 -*80 Down+Left*1 Down+Right*9
+Up+Right*40 Up+Left*1 Up+Right*11 -*151 Up+Left*2 Up+Right*32 Up+Left*32 Up+Right*4 Up+Left*1 Up+Right*41 Up+Left*1
+Up+Right*35 Up+Left*16 -*132 Down+Left*2 Up+Left*60 Down+Left*60 Up+Left*8 Down+Left*16 Up+Left*15 -*134 Down+Left*2
+Up+Left*44 Up+Right*36 Up+Left*1 Up+Right*41 Up+Left*1 Up+Right*11 Up+Left*24 Down+Left*4 Up+Left*15 -*130 Down+Left*2
+Up+Left*28 Up+Right*8 Up+Left*34 Up+Right*2 Up+Left*4 -*4 B*4 -*106 Up+Left*1 Down+Left*22 Up+Left*15 -*136
+Down+Left*2 Up+Left*32 Up+Right*36 Up+Left*1 Up+Right*41 Up+Left*1 Up+Right*38 -*131 Down+Right*2 Up+Right*16
+Down+Right*79 Up+Right*61 Up+Left*1 Up+Right*3 Down+Right*45 Down+Left*20 -*6 B*4 -*66 Up+Left*1 Down+Left*28 -*135
+Up+Left*2 Down+Left*16 Up+Left*16 Down+Left*2 Down+Left+C*16 Down+Left*4 Down+Left+C*2 Up+Left+C*2 Up+Left*25
+Down+Right*2 Up+Right*2 Up+Right+C*2 Up+Left+C*2 Up+Left*11 Down+Left*2 Down+Right*2 Down+Left*2 -*30 Down+Left*24
+-*36 Up+Right*1 Up+Left*6 Down+Left*7 Up+Left*64 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10
+Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Up+Left*1 C*4 -*10 Down+Right*16 -*30 Down+Right*4 Down+Right+C*1 Up+Right+C*5
+Up+Right*6 Down+Right*1 -*32 Down+Left*42 Up+Right*1 Up+Left*1 Up+Right*4 Down+Right*12 Up+Right*28 Up+Right+C*6
+Up+Right*3 Up+Left*1 Up+Right*2 Up+Left*8 -*25 Down+Left*66 Up+Right*2 Down+Right*8 Down+Left*6 Down+Right*1
+Down+Left*3 Up+Left+C*16 Up+Left*20 -*50 Up+Left+C*16 Up+Left*20 -*50 Down+Right+C*1 Up+Right+C*3 Up+Right*6
+Down+Right*24 Down+Left*6 Down+Right*1 Down+Left*3 Up+Left+C*16 Up+Left*20 -*50 Up+Left+C*16 Up+Left*20 -*50
+Down+Right+C*2 Up+Right+C*3 Up+Right*6 Down+Right*24 Down+Left*6 Down+Right*1 Down+Left*3 Up+Left+C*16 Up+Left*20 -*50
+Up+Left+C*16 Up+Left*20 -*50 Down+Right+C*4 Up+Right+C*1 Down+Right+C*1 Up+Right+C*2 Up+Right*6 Down+Right*24
+Down+Left*6 Down+Right*1 Down+Left*3 Up+Left*1 Down+Left*24 Up+Left*24 Down+Left*8 Up+Left*15 -*159 Down+Left*2
+Up+Left*18 Up+Left+C*2 Down+Left+C*4 Down+Left*5 Up+Left*2 Down+Left*3 -*20 Up+Right*1 Up+Left*29 Up+Left+C*4
+Up+Left*6 Down+Left*2 Up+Left*3 -*20 Down+Left*2 Down+Right*30 Up+Right*12 Down+Right*8 Up+Right*18 Up+Right+C*4
+Up+Right*2 Up+Left*1 Up+Right*4 Down+Right*2 Up+Right*3 -*20 Down+Left*1 Up+Left*29 Up+Left+C*4 Up+Left*6 Up+Right*2
+Up+Left*3 -*20 Down+Left*2 Up+Left*3 Down+Left*14 Up+Left*2 Down+Left*3 Up+Left*1 -*4 B*4 -*106 Up+Right*1
+Down+Right*51 Down+Left*8 Down+Right*15 -*161 Down+Left*2 Down+Right*48 Up+Right*36 Up+Left*1 Up+Right*41 Up+Left*1
+Up+Right*38 -*129 Up+Left*2 Up+Right*32 Up+Left*60 Up+Right*4 Up+Left*1 Up+Right*47 -*141 Down+Right*2 Up+Right*16
+Down+Right*79 Up+Right*26 Up+Right+C*4 Up+Right*18 Down+Right*1 Up+Right*2 -*10 Up+Left*1 Up+Right*2 Up+Right+C*14
+Up+Right*11 -*17 Up+Left*1 Up+Right*3 Down+Right*2 Up+Right*2 -*10 Down+Left*1 Up+Left*1 Up+Right+C*14 Up+Right*9 -*17
+Down+Right*2 Up+Right*3 Up+Left*2 Up+Right*2 -*10 Up+Left+C*14 Up+Left*7 -*19 Down+Left*1 Up+Left*3 Up+Right*2
+Up+Left*2 -*10 Down+Left*1 Up+Left+C*14 Up+Left*13 -*13 Down+Left*1 Up+Left*3 Up+Right*2 Up+Left*2 -*10 Down+Left*1
+Up+Left+C*14 Up+Left*8 -*18 Down+Left*1 Up+Left*3 Up+Right*2 Up+Left*2 -*10 Down+Left+C*14 Down+Left*7 -*19
+Down+Right*1 Down+Left*3 Up+Left*2 Down+Left*2 -*10 Down+Right*1 Down+Left+C*14 Down+Left*12 -*14 Down+Right*1
+Down+Left*3 Up+Left*2 Down+Left*2 -*10 Down+Right*1 Down+Left+C*14 Down+Left*8 -*17 Down+Right*1 Down+Left*3 Up+Left*2
+Down+Left*2 -*10 Down+Right+C*14 Down+Right*7 -*19 Up+Right*1 Down+Right*3 Down+Left*2 Down+Right*2 -*10 Down+Left*1
+Down+Right+C*14 Down+Right*13 -*14 Down+Left*1 Down+Right*3 Up+Right*2 Down+Right*2 -*10 Down+Left*2 Down+Right*3
+Up+Right+C*14 Up+Right*9 -*26 Up+Right*18 Up+Left*6 Down+Left*1 Up+Left*3 -*30 Down+Left*1 -*4 B*4 -*86 B*4 -*86
+=us-b1-tower
+-*2 Down+Right*2 Up+Right*2 Down+Right*15 Up+Right*4 Down+Right*32 Down+Left*20 Down+Right*16 -*149 Down+Left*2
+Down+Right*28 Down+Left*20 Down+Right*26 Down+Left*20 Down+Right*3 Down+Left*34 Down+Right*20 Down+Left*11 Up+Left*8
+Down+Left*16 Down+Right*17 Down+Left*1 Up+Left*3 Down+Left*37 Down+Right*4 Down+Left*4 Down+Right*2 Up+Right*16
+Down+Right*12 Down+Left*14 Down+Left+C*5 Down+Right+C*25 Down+Left*17 Down+Left+C*4 Down+Left*18 Up+Left*12
+Down+Left*27 -*146 Down+Right*2 Down+Left*16 Down+Right*20 Down+Left*25 Up+Left*1 -*4 B*4 -*66 C*5 -*30 C*5 -*30 C*5
+-*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 C*5 -*30 Down+Right*2
+Up+Right*9 Up+Left*20 Up+Right*31 -*150 Down+Right*2 Up+Right*16 Down+Right*31 Up+Right*2 Up+Left*2 Up+Right*5
+Up+Left*4 Down+Left*10 Up+Left*18 Up+Right*9 Up+Left*1 Up+Right*9 Down+Right*14 Up+Right*8 Down+Right*6 Up+Right*28
+Down+Right*3 Up+Right*3 Down+Right*2 Down+Left*18 Down+Right*14 Up+Right*11 Down+Right*3 Up+Right*2 Down+Right*25
+Down+Left*1 Down+Right*4 Up+Right*15 Down+Right*4 Up+Right*10 Down+Right*5 Up+Right*2 Down+Right*1 Down+Left*4
+Down+Right*12 Down+Left*8 Up+Right*24 Down+Right*32 Up+Right*24 Down+Right*21 Up+Right*15 Up+Left*21 Down+Left*35
+Up+Left*24 Down+Left*24 Up+Left*31 Down+Left*3 Up+Left*4 Down+Left*2 Down+Right*2 Down+Left*4 Up+Left*6 Down+Left*8
+Up+Left*4 Up+Right*10 Up+Right+C*4 Up+Right*11 Up+Left*1 Up+Right*15 Up+Left*24 -*176 Down+Left*2 Up+Left*16
+Up+Right*24 Up+Left*28 Up+Right*12 Up+Left*1 Up+Right*41 Up+Left*1 Up+Right*7 Down+Right*28 Down+Left*16 Down+Right*15
+-*164 Down+Left*2 Down+Right*13 Down+Left*13 Down+Right*46 Up+Right*8 Up+Right+C*2 Up+Right*25 Up+Left*1 Up+Right*38
+Down+Right*3 Up+Right*2 Up+Right+C*4 Up+Right*49 -*163 Up+Left*2 Up+Right*16 Up+Left*60 Down+Left*15 -*156
+=us-b1-boss

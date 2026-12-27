@@ -55,6 +55,7 @@ for (const release of found) {
 
   test(`${release.name}: a room that scrolls line by line shows nothing where the game sets no scroll`, () => {
     const twins = new Twins(release, 9);
+    twins.view.barAcross = false;
     let frames = 0;
     for (let f = 0; f < 280; f++) {
       twins.step(f < 50 ? "" : "Right");

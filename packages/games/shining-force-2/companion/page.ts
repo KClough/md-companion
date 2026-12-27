@@ -12,7 +12,7 @@
 //   wide      the battle or the map beside one more panel
 //   tall, single   one panel at a time (a column beside the game)
 // The panel follows the game (battle in a battle, maps while exploring, items in a shop, party in
-// a church or menu) until the player picks a tab; that tab is then pinned (marked) until it is
+// a church or menu, promotion at a priest who can promote somebody) until the player picks a tab; that tab is then pinned (marked) until it is
 // picked again.
 
 import { panelFor, sceneOf } from "../panels.ts";
@@ -24,9 +24,10 @@ import { panel as party } from "./panels/party.ts";
 import { panel as items } from "./panels/items.ts";
 import { panel as maps } from "./panels/maps.ts";
 import { panel as journal } from "./panels/journal.ts";
+import { goals, promotion } from "./panels/guide.ts";
 import { pixels } from "./pixels.ts";
 
-const PANELS: Panel[] = [battle, maps, party, items, journal];
+const PANELS: Panel[] = [battle, maps, party, promotion, items, goals, journal];
 const $ = (id: string) => document.getElementById(id)!;
 const query = new URLSearchParams(location.search);
 const alone = query.get("panels") === "1";

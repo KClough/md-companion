@@ -23,6 +23,7 @@ import { isDark } from "../shared/fog.ts";
 import { u16 as word } from "../shared/bytes.ts";
 import { wideRenderer } from "../../wideview/render.ts";
 import type { MapSource } from "../../wideview/render.ts";
+import { STRIP, STRIP_EMPTY, STRIP_IN_PLAY, jumpShadow } from "./status.ts";
 
 const SCREEN_WIDTH = 320;
 const SCREEN_HEIGHT = 224;
@@ -86,32 +87,22 @@ function placement(machine: Genesis): Placement {
 }
 
 /**
- * The block index drawn at world tile (wx, wy) of a layer, or 0 where the grid has none. The
- * background layer is the one two tiles to the right.
+ * The block index drawn at world tile (wx, wy) of a layer, or 0 where the grid has none, with the tile's place in the
+ * block (0 to 3) above its ten bits. The background layer is the one two tiles to the right. A block is two tiles
+ * square, and only one can hold a given tile: `tx`, its column in the block, is the parity of the tile's x, and `ty`,
+ * its row, the parity of half that x plus the tile's y.
  */
 function blockAt(machine: Genesis, layer: number, wx: number, wy: number, place: Placement): number {
-  const addX = place.addX + (layer === 0 ? 0 : 2);
-  let best = 0;
-  let bestSum = -9999;
-  for (let sy = 0; sy < 2; sy++) {
-    for (let sx = 0; sx < 2; sx++) {
-      const dx = wx - addX - sx;
-      const sum = wy - place.addY - sy;
-      if ((dx & 1) !== 0) continue;
-      const half = dx >> 1;
-      const gx2 = half + sum;
-      const gy2 = sum - half;
-      if ((gx2 & 1) !== 0 || (gy2 & 1) !== 0) continue;
-      const gx = gx2 >> 1;
-      const gy = gy2 >> 1;
-      if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
-      const g = gx + gy;
-      if (g < bestSum) continue;
-      best = word(machine.ram, (layer === 0 ? FOREGROUND : BACKGROUND) + (gy * GRID + gx) * 2) & 0x3ff;
-      bestSum = g;
-    }
-  }
-  return best;
+  const dx = wx - place.addX - (layer === 0 ? 0 : 2);
+  const tx = dx & 1;
+  const half = (dx - tx) >> 1;
+  const down = wy - place.addY;
+  const ty = (half + down) & 1;
+  const gx = (down - ty + half) >> 1;
+  const gy = (down - ty - half) >> 1;
+  if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) return 0;
+  const index = word(machine.ram, (layer === 0 ? FOREGROUND : BACKGROUND) + (gy * GRID + gx) * 2) & 0x3ff;
+  return index === 0 ? 0 : index | ((tx + ty * 2) << 10);
 }
 
 function entry(machine: Genesis, index: number, sub: number): number {
@@ -129,31 +120,8 @@ function roomEntry(machine: Genesis, layer: number, sx: number, sy: number, plac
   const vs = layer === 0 ? place.vs : vs10 >= 512 ? vs10 - 1024 : vs10;
   const wx = (hs + sx * 8) >> 3;
   const wy = (vs + sy * 8) >> 3;
-  const index = blockAt(machine, layer, wx, wy, place);
-  if (index === 0) return entry(machine, 0, 0);
-  let sub = 0;
-  const addX = place.addX + (layer === 0 ? 0 : 2);
-  let bestSum = -9999;
-  for (let ty = 0; ty < 2; ty++) {
-    for (let tx = 0; tx < 2; tx++) {
-      const dx = wx - addX - tx;
-      const sum = wy - place.addY - ty;
-      if ((dx & 1) !== 0) continue;
-      const half = dx >> 1;
-      const gx2 = half + sum;
-      const gy2 = sum - half;
-      if ((gx2 & 1) !== 0 || (gy2 & 1) !== 0) continue;
-      const gx = gx2 >> 1;
-      const gy = gy2 >> 1;
-      if (gx < 0 || gy < 0 || gx >= GRID || gy >= GRID) continue;
-      const g = gx + gy;
-      if (g < bestSum) continue;
-      if ((word(machine.ram, (layer === 0 ? FOREGROUND : BACKGROUND) + (gy * GRID + gx) * 2) & 0x3ff) !== index) continue;
-      sub = tx + ty * 2;
-      bestSum = g;
-    }
-  }
-  return entry(machine, index, sub);
+  const block = blockAt(machine, layer, wx, wy, place);
+  return entry(machine, block & 0x3ff, block >> 10);
 }
 
 function planeWord(machine: Genesis, layer: number, sx: number, sy: number, place: Placement): number {
@@ -192,6 +160,19 @@ export function inPlay(machine: Genesis): boolean {
   return contradictions(machine) < REDRAW_LIMIT;
 }
 
+/**
+ * Whether the window's first three rows are one and the same tile all over: the opening keeps the
+ * status strip like that, a plain black bar, and so it stays under the talk there.
+ */
+function emptyStrip(machine: Genesis): boolean {
+  const { reg, vram } = machine.vdp;
+  if (word(machine.ram, STRIP) !== STRIP_EMPTY || (reg[18] & 0x1f) < 3) return false;
+  const base = (reg[3] & 0x3c) << 10;
+  for (let row = 0; row < 3; row++)
+    for (let col = 0; col < 40; col++) if (word(vram, base + (row * 64 + col) * 2) !== STRIP_EMPTY) return false;
+  return true;
+}
+
 export class LandstalkerWideView implements WideViewRules, MapSource {
   viewWidth = SCREEN_WIDTH;
   viewHeight = SCREEN_HEIGHT;
@@ -205,6 +186,29 @@ export class LandstalkerWideView implements WideViewRules, MapSource {
   // In play the game turns the display off from line 186 (its line interrupt at 184) to load
   // graphics, which leaves a black band under the room: the room's own map is drawn there.
   readonly blankBandFrom = 186;
+  /** A picture aid, off unless chosen: the player draws its mark on its own layer, never into the game's picture. */
+  readonly aid = {
+    id: "jump-shadow",
+    label: "Jump shadow",
+    normal: "Original",
+    changed: "Diamond",
+    more: [{ value: "shadow", label: "Shadow" }],
+    hint: "While Nigel is in the air, a diamond or a shadow shows the ground straight under him. The original game shows nothing there.",
+  };
+  aidOn = false;
+  aidChoice = "off";
+  // Where the mark goes on the console's picture. The picture a frame shows was drawn from the
+  // frame before, so this is read before each frame runs.
+  private shadow: { x: number; y: number } | null = null;
+  pointer(): { x: number; y: number; kind: "key" | "shadow" }[] {
+    if (!this.aidOn || !this.shadow) return [];
+    const renderer = wideRenderer(this.machine);
+    const x = this.shadow.x + (renderer?.left ?? 0);
+    const y = this.shadow.y + (renderer?.top ?? 0);
+    // Ground that is off the picture gets no mark: the player would turn it into an arrow at the edge.
+    if (x < 0 || y < 0 || x >= (renderer?.outWidth ?? SCREEN_WIDTH) || y >= (renderer?.outHeight ?? SCREEN_HEIGHT)) return [];
+    return [{ x, y, kind: this.aidChoice === "shadow" ? "shadow" : "key" }];
+  }
   forceConsole = false;
   scene = "console";
   readonly originX = new Int32Array(2);
@@ -245,6 +249,7 @@ export class LandstalkerWideView implements WideViewRules, MapSource {
   }
 
   beforeFrame(): boolean {
+    this.shadow = this.aidOn ? jumpShadow(this.machine.ram) : null;
     const renderer = wideRenderer(this.machine);
     if (!renderer) return false;
     const want = !this.forceConsole && (this.viewWidth > SCREEN_WIDTH || this.viewHeight > SCREEN_HEIGHT);
@@ -258,7 +263,9 @@ export class LandstalkerWideView implements WideViewRules, MapSource {
     }
     this.scene = this.on ? "room" : "console";
     const reg = this.machine.vdp.reg;
-    this.topPanel = this.on && this.panelsAtEdges && reg[17] === 0 && reg[18] === 3 && word(this.machine.ram, 0x1c00) === 0x66b4 ? 24 : 0;
+    const filled = this.panelsAtEdges && reg[18] === 3 && word(this.machine.ram, STRIP) === STRIP_IN_PLAY;
+    // An empty strip is all padding: as a floating panel nothing of it is left, and the room shows.
+    this.topPanel = this.on && reg[17] === 0 && (filled || emptyStrip(this.machine)) ? 24 : 0;
     renderer.map = this;
     renderer.around = this.on ? "map" : "none";
     this.place = placement(this.machine);

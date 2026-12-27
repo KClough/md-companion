@@ -67,6 +67,11 @@ test("the party is read from its records", () => {
       alignmentBorn: 0,
       noFee: 0,
       priceFactor: 0,
+      experience: 0,
+      spellLevel: 0,
+      endurance: 0,
+      intellect: 0,
+      personality: 0,
     },
   ]);
   assert.equal(hasCartographer(ram(0, 0)), false);

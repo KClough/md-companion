@@ -37,5 +37,15 @@ export function scratchCpu(rom: Uint8Array) {
   const cpu = new M68k(bus);
   cpu.s = 1;
   cpu.imask = 7;
-  return { cpu, bytes, ok: () => !fault && !cpu.halted };
+  const start = cpu.snapshot();
+  return {
+    cpu,
+    bytes,
+    ok: () => !fault && !cpu.halted,
+    /** Resets the processor for another routine. `bytes` keeps its contents: the caller fills it. */
+    renew() {
+      fault = false;
+      cpu.restore(start);
+    },
+  };
 }

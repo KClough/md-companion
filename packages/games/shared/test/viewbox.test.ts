@@ -174,7 +174,7 @@ test("ArtMapCanvas applies pixelAspect and aligns toCanvas and stroke bounds wit
   for (const c of cases) {
     const { canvas, draws, strokes } = recordingCanvas();
     const view = new ArtMapCanvas(canvas, "one");
-    const picture = { width: 1024, height: 1024 } as HTMLCanvasElement;
+    const picture = { width: 1024, height: 1024, getContext() {} } as unknown as HTMLCanvasElement;
     let edgeTL = { x: 0, y: 0 };
     let edgeBR = { x: 0, y: 0 };
     let boxBounds = { x0: 0, y0: 0, x1: 0, y1: 0 };

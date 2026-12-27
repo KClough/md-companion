@@ -4,6 +4,23 @@
 // ROM tables are at the offsets the disassembly's data files give.
 
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import {
+  blowOf,
+  dodges,
+  elementWords,
+  fieldChests,
+  landRead,
+  spellsOn,
+  strikes,
+  struck,
+  taken,
+  townChests,
+  walk,
+  waysOut,
+} from "./facts.ts";
+import type { Chest, Promotion, Reach, SpellCast } from "./facts.ts";
+import { leadersOf, placeOf } from "./story.ts";
+import type { Place } from "./story.ts";
 
 /** Byte: the chapter, 0 through the opening, 1 from the first town on. */
 export const CURRENT_CHAPTER = 0x9c00;
@@ -34,6 +51,14 @@ export const SPELL_NAMES = 0x26404;
 export const SPELL_NAMES_END = 0x26466;
 /** The watcher's event that says whether the Land effect Tweak is on (fields.on "1" or "0"). */
 export const LAND_FIX = "force_land";
+/** The watcher's event for the menu the game is in (fields.at "list" a shop's list, "shop", "priest" or ""). */
+export const MENU_AT = "force_menu";
+/** Byte: the shop last entered. Words: its list on screen, then the page of six and the place in it that are marked. */
+export const CURRENT_SHOP = 0xf000,
+  SHOP_LIST = 0xa8c0,
+  SHOP_LENGTH = 0xa93e,
+  SHOP_PAGE = 0xa940,
+  SHOP_PLACE = 0xa942;
 /** ROM: 8 bytes a class, the first its move type (0-7). The list of names ends where this starts. */
 const CLASS_DATA = 0x260bc;
 /** ROM: per move type, 16 terrain kinds: move cost (255 blocked), then land effect in percent. */
@@ -80,6 +105,14 @@ export interface ItemDef {
   /** What equipping it adds; empty for items that change no stat. */
   adds: Partial<Record<Stat, number>>;
   price: number;
+  /** Once worn it does harm of its own. */
+  cursed?: boolean;
+  /** The spell it casts when used, and its level. */
+  casts?: { spell: number; level: number };
+  /** How far a weapon strikes, when not one square. */
+  reach?: [number, number];
+  /** The hit points it gives back, from the lowest to the highest roll. */
+  heals?: [number, number];
 }
 
 export interface Tables {
@@ -94,6 +127,15 @@ export interface Tables {
   /** Per battlefield terrain number: its kind. */
   terrainKinds?: number[];
 }
+
+/** The effects of the herb, the seed and the Shower of Cure; 8 bytes an effect, its power fourth. */
+const HEALING = [15, 16, 18],
+  EFFECT_DATA = 0x20a04;
+/** ROM: 8 bytes a range, the most and least distance first; 4 bytes a spell and level, its effect second. */
+const RANGE_DATA = 0x23178,
+  SPELL_DATA = 0x26466;
+const CURSED = 0x2000,
+  USEABLE = 0x400;
 
 const u16 = (b: Uint8Array, a: number) => (b[a] << 8) | b[a + 1];
 const u32 = (b: Uint8Array, a: number) => ((b[a] << 24) | (b[a + 1] << 16) | (b[a + 2] << 8) | b[a + 3]) >>> 0;
@@ -123,7 +165,15 @@ export function readTables(rom: Uint8Array | null): Tables | null {
     const type = u16(rom, a + 4);
     const adds: Partial<Record<Stat, number>> = {};
     for (const stat of EFFECTS[rom[a + 6]] ?? []) adds[stat] = rom[a + 7];
+    const reach = rom[a + 12];
+    const [far, near] = [rom[RANGE_DATA + reach * 8], rom[RANGE_DATA + reach * 8 + 1]];
+    const power = rom[EFFECT_DATA + rom[a + 9] * 8 + 3];
+    const casts = type & USEABLE && type & (WEAPON | RING) ? castBy(rom, rom[a + 9]) : null;
     return {
+      ...(type & CURSED && type & (WEAPON | RING) ? { cursed: true } : {}),
+      ...(casts ? { casts } : {}),
+      ...(HEALING.includes(rom[a + 9]) ? { heals: [Math.trunc((power * 80) / 100), power] as [number, number] } : {}),
+      ...(type & WEAPON && reach !== EMPTY && far > 1 ? { reach: [near, far] as [number, number] } : {}),
       index,
       name,
       classes: u32(rom, a),
@@ -142,6 +192,12 @@ export function readTables(rom: Uint8Array | null): Tables | null {
     moveCost: rows(MOVE_COST_DATA),
     terrainKinds: Array.from({ length: (TERRAIN_DEFS_END - TERRAIN_DEFS) / 4 }, (_, i) => rom[TERRAIN_DEFS + i * 4]),
   };
+}
+
+/** The spell with this effect: a thing that casts names the effect alone. */
+function castBy(rom: Uint8Array, effect: number): ItemDef["casts"] | null {
+  for (let i = 0; i < 64; i++) if (rom[SPELL_DATA + i * 4 + 1] === effect && i >> 2 !== 14) return { spell: i >> 2, level: (i & 3) + 1 };
+  return null;
 }
 
 export interface Held {
@@ -245,11 +301,26 @@ export interface Combatant {
   classId: number;
   hp: number;
   maxHp: number;
+  mp: number;
+  maxMp: number;
+  level: number;
+  /** Chance in a hundred of a blow twice as hard. */
+  critical: number;
+  /** The status word: poison 1, asleep 2, cursed 4, confused $30, silenced $C0, quick $300, slow $C00, boost $3000, shield $C000. */
+  status: number;
 }
 
 function record(ram: Uint8Array, entity: number) {
   const r = entity & 0x80 ? ENEMY_DATA + (entity & 0x7f) * FORCE_ENTRY_SIZE : FORCE_MEMBERS_DATA + entity * FORCE_ENTRY_SIZE;
-  return { classId: ram[r + 10], maxHp: u16(ram, r + 18), hp: u16(ram, r + 20) };
+  return {
+    classId: ram[r + 10],
+    level: ram[r + 11],
+    maxHp: u16(ram, r + 18),
+    hp: u16(ram, r + 20),
+    maxMp: ram[r + 22],
+    mp: ram[r + 23],
+    status: u16(ram, r + 24),
+  };
 }
 
 /** Towns park the leader off the board. The march also keeps reserve units beyond its edge. */
@@ -268,6 +339,7 @@ export function readCombatants(ram: Uint8Array): Combatant[] {
       defence: ram[a + 4],
       agility: ram[a + 5],
       move: ram[a + 6],
+      critical: ram[a + 7],
       ...record(ram, ram[a]),
     });
   }
@@ -318,8 +390,38 @@ export interface Field {
   reach: { slot: number; squares: number[] } | null;
   /** Per square, for the unit acting now: land effect in percent, or -1 where it cannot go. Null without the ROM's tables. */
   land: number[] | null;
-  /** The acting unit's plain attack on the unit under the cursor, and the strike back. */
+  /** The acting unit's plain attack on the unit under the cursor, and that unit's own on its turn. */
   forecast: Forecast | null;
+  /** The two at the centre of the fight, the ways out and what the ground hides. Null without the ROM's tables. */
+  battle?: BattleFacts | null;
+}
+
+/** A unit with what the lists do not say of it. */
+export interface UnitFacts {
+  slot: number;
+  reach: Reach;
+  weak: string[];
+  resists: string[];
+  /** Chance in a hundred that it dodges a blow. */
+  dodges: number;
+  shielded: boolean;
+}
+
+export interface BattleFacts {
+  acting: UnitFacts | null;
+  /** The unit under the cursor when it is another. */
+  aimed: UnitFacts | null;
+  /** What the acting unit's spells would do to it. */
+  spells: SpellCast[];
+  /** Per square: 1 the unit under the cursor (a foe) could go there, 2 it could strike there. */
+  foe: number[] | null;
+  /** Per square, while one of the Force acts: 1 where some foe could strike on its next turn. */
+  risk: number[] | null;
+  /** The foes that could strike the square under the cursor: what their blow would take there, or `far` for one that reaches it only by magic or breath. */
+  threats: { slot: number; hit: [number, number] | null; far: boolean }[];
+  /** The foes whose fall ends the battle; empty when all must fall. */
+  leaders: number[];
+  waysOut: [number, number][];
 }
 
 export interface Forecast {
@@ -327,7 +429,8 @@ export interface Forecast {
   target: number;
   /** Damage from the lowest to the highest roll, or null when the game would read a land effect we cannot know. */
   hit: [number, number] | null;
-  back: [number, number] | null;
+  /** Nobody strikes back in this game: this is what the target's own blow would do on its turn. */
+  answer: [number, number] | null;
 }
 
 // $8EBC rolls the round's order into 32 pairs at $9C08 (slot, agility with a random spread; $FF
@@ -382,31 +485,160 @@ export function attackRange(
   w: number,
   /** The Land effect Tweak is on: the target's own square counts. */
   fixed = false,
+  /** What the target's class takes of the weapon's element, in percent. */
+  share = 100,
+  /** The ROM, to read what the game reads when the slot it takes by mistake is empty or no slot at all. */
+  rom: Uint8Array | null = null,
 ): [number, number] | null {
   // The game means to take the target's land effect but reads it for the slot numbered as the target's
   // defence (a known bug), from where that unit stands and by its move type.
   const stand = fixed ? to : units.find((u) => u.slot === to.defence);
-  if (!stand) return null;
-  const le = t.landEffect![moveType(t, stand)][t.terrainKinds![ram[TERRAIN_DATA + stand.y * w + stand.x]] ?? 0];
-  const base = Math.trunc(((from.attack - to.defence) * (100 - le)) / 100);
+  const land = stand
+    ? t.landEffect![moveType(t, stand)][t.terrainKinds![ram[TERRAIN_DATA + stand.y * w + stand.x]] ?? 0]
+    : rom
+      ? landRead(rom, ram, to.defence)
+      : undefined;
+  if (land === undefined) return null;
+  // Where the game reads memory that will have changed by then, from the best ground to none.
+  const [most, least] = land === null ? [30, 0] : [land, land];
+  const base = (le: number) => Math.trunc((Math.trunc(((from.attack - to.defence) * (100 - le)) / 100) * share) / 100);
   // Two rolls of 0-20 averaged, plus 80: 80% to 100%, never below 1. Criticals and resistances not counted.
-  return [Math.max(1, Math.trunc((base * 80) / 100)), Math.max(1, base)];
+  return [Math.max(1, Math.trunc((base(most) * 80) / 100)), Math.max(1, base(least))];
 }
 
-function readForecast(ram: Uint8Array, t: Tables, units: Combatant[], w: number, x: number, y: number, fixed: boolean): Forecast | null {
+/** `from`'s blow on `to` with its weapon's element, when the ROM is there to ask. */
+function blow(
+  ram: Uint8Array,
+  rom: Uint8Array | null,
+  t: Tables,
+  units: Combatant[],
+  from: Combatant,
+  to: Combatant,
+  w: number,
+  fixed: boolean,
+) {
+  const share = rom ? taken(rom, to.classId, blowOf(rom, ram, from).element) : 100;
+  return attackRange(ram, t, units, from, to, w, fixed, share, rom);
+}
+
+function readForecast(
+  ram: Uint8Array,
+  rom: Uint8Array | null,
+  t: Tables,
+  units: Combatant[],
+  w: number,
+  x: number,
+  y: number,
+  fixed: boolean,
+): Forecast | null {
   const from = units.find((u) => u.slot === ram[MOVING]),
     to = units.find((u) => u.x === x && u.y === y);
   if (!from || !to || from.enemy === to.enemy) return null;
   return {
     attacker: from.slot,
     target: to.slot,
-    hit: attackRange(ram, t, units, from, to, w, fixed),
-    back: attackRange(ram, t, units, to, from, w, fixed),
+    hit: blow(ram, rom, t, units, from, to, w, fixed),
+    answer: blow(ram, rom, t, units, to, from, w, fixed),
   };
 }
 
+function unitFacts(rom: Uint8Array, ram: Uint8Array, u: Combatant): UnitFacts {
+  return {
+    slot: u.slot,
+    reach: blowOf(rom, ram, u),
+    ...elementWords(rom, u.classId),
+    dodges: dodges(rom, u.classId, u.status),
+    shielded: (u.status & 0xc000) !== 0,
+  };
+}
+
+function readBattle(
+  ram: Uint8Array,
+  rom: Uint8Array,
+  t: Tables,
+  units: Combatant[],
+  w: number,
+  h: number,
+  x: number,
+  y: number,
+  fixed: boolean,
+  battle: number,
+): BattleFacts {
+  // Before the first round is rolled (the talk at a battle's start) nobody acts yet.
+  const acting = units.find((u) => u.slot === readTurns(ram, units)[0]);
+  const under = units.find((u) => u.x === x && u.y === y);
+  const aimed = under && under !== acting ? under : undefined;
+  const foes = units.filter((u) => u.enemy);
+  const ours = acting && !acting.enemy ? acting : null;
+  // While one of the Force walks, it stands where the cursor is: the foes' ways are open where it stood.
+  const free = !aimed;
+  const there = ours && free ? units.map((u) => (u === ours ? { ...u, x, y } : u)) : units;
+  const field = ours && free ? there.filter((u) => u.slot !== ours.slot) : units;
+  let risk: number[] | null = null;
+  const threats: BattleFacts["threats"] = [];
+  let foe: number[] | null = null;
+  // The foe whose way is shown: the one under the cursor, or the one whose turn it is.
+  const shown = aimed?.enemy ? aimed : acting?.enemy ? acting : undefined;
+  for (const f of foes) {
+    if (!ours && f !== shown) continue;
+    const way = walk(ram, t, field, f, w, h);
+    const hits = struck(way, strikes(rom, ram, f), w, h);
+    if (f === shown) {
+      const stops = walk(ram, t, units, f, w, h);
+      foe = [...struck(stops, strikes(rom, ram, f), w, h)].map((n, i) => (stops[i] ? 1 : 0) | (n ? 2 : 0));
+    }
+    if (!ours) continue;
+    risk ??= new Array<number>(w * h).fill(0);
+    for (let i = 0; i < hits.length; i++) if (hits[i]) risk[i] = 1;
+    if (free && hits[y * w + x])
+      threats.push({
+        slot: f.slot,
+        hit: blow(ram, rom, t, there, f, there.find((u) => u.slot === ours.slot)!, w, fixed),
+        far: !struck(way, [blowOf(rom, ram, f)], w, h)[y * w + x],
+      });
+  }
+  const leaders = leadersOf(battle);
+  const leader = units.find((u) => !u.enemy && u.entity === 0);
+  const ground = leader && t.moveCost![moveType(t, leader)];
+  return {
+    acting: acting ? unitFacts(rom, ram, acting) : null,
+    aimed: aimed ? unitFacts(rom, ram, aimed) : null,
+    spells: acting && under ? spellsOn(rom, ram, t.spells, acting, under) : [],
+    foe,
+    risk,
+    threats,
+    leaders: foes.filter((u) => leaders.includes(u.entity)).map((u) => u.slot),
+    // Only those the leader can stand on.
+    waysOut: waysOut(rom, ram).filter(([wx, wy]) => ground && ground[t.terrainKinds![ram[TERRAIN_DATA + wy * w + wx]] ?? 0] !== 255),
+  };
+}
+
+/** The open shop: what it sells, and the item its list marks. */
+export interface ShopView {
+  stock: number[];
+  marked: number | null;
+}
+
 export interface SfViews {
+  /** Where the story stands, for the goals. */
+  place?: Place | null;
+  /** The records of those who have joined, one bit each. */
+  joined?: number;
+  /** The player asked for what is hidden: the choice is kept. */
+  secrets?: boolean;
+  /** The chests of the map or the battlefield. */
+  chests?: Chest[];
+  shop?: ShopView | null;
+  /** The priest's menu is open. */
+  priest?: boolean;
+  promotions?: Promotion[];
+  /** The battlefield's own ground, for the battle page. */
+  ground?: { key: string; art: string } | null;
+  /** The units' own pictures, by slot (townmap.ts BATTLE_UNITS). */
+  sprites?: string;
   town?: import("./townmap.ts").TownMap;
+  /** The pictures of `ground`, `sprites` and `town`, which are sent empty; `withPictures` (companion.ts) fills them in. */
+  pictures?: import("../shared/sentonce.ts").Sent<import("./companion.ts").Pictures>;
   goal: string | null;
   field: Field | null;
   on: boolean;
@@ -422,12 +654,22 @@ export interface SfViews {
 
 export const OFF: SfViews = { goal: null, field: null, on: false, gold: 0, members: [], items: null, classes: null, spells: null };
 
-function battleField(ram: Uint8Array, t: Tables | null, units: Combatant[], landFixed: boolean): Field {
+function battleField(
+  ram: Uint8Array,
+  rom: Uint8Array | null,
+  t: Tables | null,
+  units: Combatant[],
+  landFixed: boolean,
+  battle: number,
+): Field {
   const width = u16(ram, MAP_WIDTH),
     height = u16(ram, MAP_HEIGHT),
     x = ram[CURSOR_POSITION],
     y = ram[CURSOR_POSITION + 1];
   const tables = t?.moveTypes ? t : null;
+  // On a foe's turn the game keeps other marks in the same grid: only the Force's own walk is read.
+  const walking = units.some((u) => !u.enemy && u.slot === ram[MOVING]);
+  const whole = tables && rom && width * height <= 1024 && units.every((u) => u.x < width && u.y < height);
   return {
     units,
     turns: readTurns(ram, units),
@@ -436,7 +678,7 @@ function battleField(ram: Uint8Array, t: Tables | null, units: Combatant[], land
     objective: battleObjective(ram),
     x,
     y,
-    reach: readReach(ram, width, height),
+    reach: walking ? readReach(ram, width, height) : null,
     land:
       tables &&
       readLand(
@@ -446,20 +688,34 @@ function battleField(ram: Uint8Array, t: Tables | null, units: Combatant[], land
         width,
         height,
       ),
-    forecast: tables && readForecast(ram, tables, units, width, x, y, landFixed),
+    forecast: tables && readForecast(ram, rom, tables, units, width, x, y, landFixed),
+    battle: whole ? readBattle(ram, rom, tables, units, width, height, x, y, landFixed, battle) : null,
   };
 }
 
-export function readViews(ram: Uint8Array, tables: Tables | null, landFixed = false): SfViews {
+/** What the open shop sells; the marked item while its list is up. */
+export function readShop(ram: Uint8Array, stock: number[], listUp: boolean): ShopView {
+  if (!listUp) return { stock, marked: null };
+  const length = Math.min(u16(ram, SHOP_LENGTH), 62);
+  const list = Array.from({ length }, (_, i) => u16(ram, SHOP_LIST + i * 2)).filter((n) => n < ITEM_COUNT);
+  const marked = u16(ram, SHOP_LIST + (u16(ram, SHOP_PAGE) * 6 + u16(ram, SHOP_PLACE)) * 2);
+  return { stock: list, marked: marked < ITEM_COUNT ? marked : null };
+}
+
+export function readViews(ram: Uint8Array, tables: Tables | null, landFixed = false, rom: Uint8Array | null = null): SfViews {
   if (!inGame(ram)) return OFF;
-  const units = readCombatants(ram);
   const members = readMembers(ram, tables);
-  const field =
+  const all = readCombatants(ram);
+  // Some battles keep a foe beyond the field until it enters. The march keeps all of them there.
+  const onField = (u: Combatant) => u.x < u16(ram, MAP_WIDTH) && u.y < u16(ram, MAP_HEIGHT);
+  const version = ram[0x9c03];
+  const units = version < 0x80 ? all.filter((u) => u.y !== EMPTY && (!u16(ram, MAP_WIDTH) || onField(u))) : all;
+  const fighting =
     units.some((u) => u.enemy) &&
     units.some((u) => !u.enemy) &&
-    units.every((u) => u.y !== EMPTY && (u.enemy || members.some((m) => m.id === u.entity)))
-      ? battleField(ram, tables, units, landFixed)
-      : null;
+    units.every((u) => u.y !== EMPTY && (u.enemy || members.some((m) => m.id === u.entity)));
+  const place = placeOf(ram, fighting ? version : null);
+  const field = fighting ? battleField(ram, rom, tables, units, landFixed, place?.battle ?? 0) : null;
   return {
     field,
     goal: field ? null : nextStop(ram),
@@ -469,5 +725,8 @@ export function readViews(ram: Uint8Array, tables: Tables | null, landFixed = fa
     items: tables?.items ?? null,
     classes: tables?.classes ?? null,
     spells: tables?.spells ?? null,
+    place,
+    joined: u32(ram, FORCE_MEMBER_FLAGS),
+    chests: !rom ? [] : field || fieldLayout(ram) ? fieldChests(rom, ram) : townChests(rom, ram),
   };
 }

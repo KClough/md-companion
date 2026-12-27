@@ -2,11 +2,12 @@
 //
 // Identification and a wide view that draws the level beyond the console's picture from the
 // game's own layout in work RAM (wideview.ts), by the rules Sonic the Hedgehog's wide view uses.
-// Status and the local map run in the page, in the game's own look (gamestyle.ts).
+// The second-screen pages (status.ts, act.ts, companion/) run in the page, in the game's own look (gamestyle.ts).
 
 import type { GameIdentity, GameModule } from "../../machine/src/game.ts";
 import { identifyCartridge } from "../identify.ts";
 import type { CartridgeFacts } from "../identify.ts";
+import { actWatch } from "./act.ts";
 import { sonic2StyleWatch } from "./gamestyle.ts";
 import { wideView } from "./wideview.ts";
 
@@ -31,6 +32,16 @@ export const game: GameModule = {
   identify,
   // The level drawn beyond the picture from the game's layout, in a one-player act only.
   wideView,
-  // The game look for the second screen, read from the ROM (gamestyle.ts).
-  watch: sonic2StyleWatch(),
+  // The game look for the second screen, read from the ROM (gamestyle.ts), and the act's picture for its map (act.ts).
+  watch(machine, sink) {
+    const both = [sonic2StyleWatch()(machine, sink), actWatch(machine, sink)];
+    return {
+      afterFrame() {
+        for (const w of both) w.afterFrame();
+      },
+      reset() {
+        for (const w of both) w.reset();
+      },
+    };
+  },
 };

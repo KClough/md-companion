@@ -1,13 +1,16 @@
 // Tweaks as the menu shows them: which are on, the rows, and the prompt asking to restart the game
 // when one is changed while it plays. Pure functions, tested on their own.
 
-import type { HouseRule, WideViewRules } from "../machine/src/game.ts";
+import type { GameModule, HouseRule, WideViewRules } from "../machine/src/game.ts";
+import { keysFor, padFor } from "./controls.ts";
+import type { Keymap } from "./keymap.ts";
 import { oneOf } from "./menu.ts";
 
 /** Settings that belong to one game (the wide view's and the house rules'); the rest are shared. */
 export const PER_GAME_SETTINGS = new Set([
   "view",
   "zoom",
+  "hudZoom",
   "unexplored",
   "panelright",
   "worldZoom",
@@ -31,6 +34,49 @@ export function houseSettingOn(settings: Record<string, string>, id: string): bo
   return settings[`house.${id}`] === "on";
 }
 
+/** The tweaks that are on, at whichever of their choices. One this version of the game refused is not on. */
+export function tweaksOn(
+  rules: readonly HouseRule[],
+  settings: Record<string, string>,
+  refused: { has(id: string): boolean },
+): HouseRule[] {
+  return rules.filter((rule) => {
+    const value = settings[`house.${rule.id}`];
+    return !refused.has(rule.id) && (value === "on" || !!rule.more?.some((m) => m.value === value));
+  });
+}
+
+/** Whether the game has the six-button pad now: its module asks for it, or a tweak that needs it is on. */
+export function sixButtonNow(
+  game: Pick<GameModule, "sixButton">,
+  rules: readonly HouseRule[],
+  settings: Record<string, string>,
+  refused: { has(id: string): boolean },
+): boolean {
+  return !!game.sixButton || tweaksOn(rules, settings, refused).some((rule) => rule.sixButton);
+}
+
+/**
+ * A tweak's hint, with each "{X}" (a console button) as what gives it: the player's own key and
+ * controller button, or the ones the tweak brings when it is switched on.
+ */
+export function tweakHint(rule: HouseRule, keyMap: Keymap, padMap: Keymap, by: "pad" | "touch" | "keys"): string {
+  return rule.hint.replace(/\{(\w+)\}/g, (_, button: string) => {
+    const pad = padFor(button, padMap.over(rule.defaultButtons?.pad ?? {}));
+    if (by === "touch") return `${button} on the screen${pad ? ` (on a controller, ${pad})` : ""}`;
+    const key = by === "keys" ? keysFor(button, keyMap.over(rule.defaultButtons?.keys ?? {}))[0] : "";
+    if (key) return `${key}${pad ? ` (on a controller, ${pad})` : ""}`;
+    if (pad) return by === "keys" ? `${pad} on a controller` : pad;
+    return `${button} (none set: see Controls > Game buttons)`;
+  });
+}
+
+/** A picture aid's stored choice: "on", one of its further looks, else "off". */
+export function aidSetting(settings: Record<string, string>, aid: NonNullable<WideViewRules["aid"]>): string {
+  const value = settings[`house.${aid.id}`];
+  return value === "on" || (aid.more ?? []).some((look) => look.value === value) ? value : "off";
+}
+
 /** One Tweaks row: the game's house rules, then its picture aid when it has one. */
 export function tweakRows(
   rules: readonly HouseRule[],
@@ -52,7 +98,7 @@ export function tweakRows(
     choices: [{ value: "off", label: normal }, { value: "on", label: changed }, ...more.map((m) => ({ value: m.value, label: m.label }))],
   });
   const rows = rules.map((rule) => row(`house.${rule.id}`, rule.label, rule.normal, rule.changed, rule.hint, rule.more ?? []));
-  if (aid) rows.push(row(`house.${aid.id}`, aid.label, aid.normal, aid.changed, aid.hint));
+  if (aid) rows.push(row(`house.${aid.id}`, aid.label, aid.normal, aid.changed, aid.hint, aid.more ?? []));
   return rows;
 }
 

@@ -49,14 +49,24 @@ export function encodeState(state: unknown): Uint8Array<ArrayBuffer> {
   return out;
 }
 
-export function decodeState(bytes: Uint8Array): unknown {
+/** The header's text and where the arrays start. */
+function readHeader(bytes: Uint8Array): { header: string; body: number } {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   if (bytes.length < 12 || view.getUint32(0, true) !== MAGIC) throw new Error("not a saved state");
   if (view.getUint32(4, true) !== STATE_VERSION) throw new Error("saved state is from another version");
   const headLength = view.getUint32(8, true);
   const body = 12 + headLength;
   if (body > bytes.length) throw new Error("saved state is cut short");
-  const header = new TextDecoder().decode(bytes.subarray(12, body));
+  return { header: new TextDecoder().decode(bytes.subarray(12, body)), body };
+}
+
+/** A state's plain values without its arrays (each still a reference): a quick look at what it says of itself. */
+export function stateHeader(bytes: Uint8Array): unknown {
+  return JSON.parse(readHeader(bytes).header);
+}
+
+export function decodeState(bytes: Uint8Array): unknown {
+  const { header, body } = readHeader(bytes);
   return JSON.parse(header, (_key, value) => {
     if (value && typeof value === "object") {
       if (value.$infinity) return Infinity;

@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import type { MachineState } from "../../../machine/src/genesis.ts";
 import { decodeState } from "../../../machine/src/state.ts";
 import { localPath } from "../../shared/localdata.ts";
-import { goalOf } from "../goals.ts";
+import { friendsOf, goalOf } from "../goals.ts";
 
 const state = (name: string) => localPath(`states/phantasy-star-2/${name}.state`);
 const ramOf = (name: string) => (decodeState(new Uint8Array(readFileSync(state(name)))) as MachineState).ram;
@@ -199,4 +199,16 @@ test("the planet and the visit to Aukba advance the field goal before meeting Lu
   assert.match(goalOf(ram)!, /Crevice to Esper Mansion/);
   ram[0xc743] = 2;
   assert.match(goalOf(ram)!, /Aeroprism/);
+});
+
+test("a friend waits at the house once the story brings them, one at a time", () => {
+  const ram = new Uint8Array(0x10000);
+  ram[0xc605] = 1;
+  ram[0xc607] = 1;
+  const states = () => friendsOf(ram, () => "").map((f) => f.state);
+  assert.deepEqual(states().slice(0, 2), ["after Arima", "after Oputa"]);
+  ram[0xc607] = 3;
+  assert.deepEqual(states().slice(0, 3), ["waits at your house", "comes next", "after the RECORDER"]);
+  ram[0xc605] = 2;
+  assert.deepEqual(states().slice(0, 2), ["at your house", "waits at your house"]);
 });

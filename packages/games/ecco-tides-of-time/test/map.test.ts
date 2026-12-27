@@ -48,10 +48,12 @@ for (const [name, password] of LEVELS) {
     const events: HookEvent[] = [];
     const w = watch(m, { push: (kind, fields, data) => events.push({ frame: m.frame, kind, fields, data: Uint8Array.from(data ?? []) }) });
     const o = new EccoMapObserver(TIDES_MAP);
+    let squares = new Uint8Array(0);
     const frame = (mask: number) => {
       m.setButtons(0, mask);
       m.runFrame();
       w.afterFrame();
+      for (const e of events) if (e.kind === "ecco_map") squares = e.data.filter((_, i) => i % 3 === 2);
       o.take(m.frame, m.ram, events.splice(0));
     };
     const hold = (n: number, b: string[] = []) => {
@@ -93,7 +95,7 @@ for (const [name, password] of LEVELS) {
       assert.deepEqual([v.levelWidth, v.levelHeight], TIDES_MAP.levelSize(m.ram));
       assert.equal(v.width, Math.ceil(v.levelWidth / v.square));
       assert.equal(v.height, Math.ceil(v.levelHeight / v.square));
-      assert.equal(v.rock.includes("1"), false);
+      assert.equal(squares.includes(1), false);
       marked++;
       const dx = v.at.x - v.screen.x;
       const dy = v.at.y - v.screen.y;

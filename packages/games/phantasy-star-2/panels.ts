@@ -42,6 +42,7 @@ import type { GameStyleView } from "../shared/gamestyle.ts";
 import type { PictureView } from "../shared/artmap.ts";
 import { MAP_HEIGHT, MAP_INDEX, MAP_WIDTH, MODE_MAP } from "./wideview.ts";
 import { goalOf } from "./goals.ts";
+import { placeName } from "./atlas.ts";
 
 export const RECORDS = 0xc000;
 export const RECORD_BYTES = 0x40;
@@ -256,6 +257,16 @@ export interface PanelViews {
   technique?: import("./techniques.ts").TechniqueView;
   shop?: import("./shop.ts").ShopView;
   journey?: import("./walk.ts").Journey;
+  /** In a dungeon, unless the player chose the near map: the whole floor (atlas.ts). */
+  plan?: import("./atlas.ts").PlanView;
+  /** In a dungeon with the near map chosen: the way back to the whole floor is offered. */
+  near?: boolean;
+  /** In battle: what each side's acts would take (battle.ts). */
+  fight?: import("./battle.ts").Fight;
+  /** At a tool shop or the Clone Lab (shop.ts). */
+  tools?: import("./shop.ts").ToolView;
+  clone?: import("./shop.ts").CloneView;
+  guide?: import("./goals.ts").GuideView;
   party: MemberView[];
   area: AreaView;
   /** What the game is doing, for following it: "battle" (game mode $14), "walking" (a map, $0C), "other". */
@@ -287,7 +298,11 @@ export interface PanelViews {
 export function panelViews(
   record: KeptRecord | null = null,
   rom: Uint8Array | null = null,
-): ((ram: Uint8Array, frame?: number, view?: PictureView | null) => PanelViews) & { flush(): void } {
+): ((ram: Uint8Array, frame?: number, view?: PictureView | null) => PanelViews) & {
+  flush(): void;
+  /** A floor's blocks seen so far, "0" for one that has not been. */
+  seen(map: number, width: number, height: number): string;
+} {
   const book = new FloorBook();
   const names = enemyNamesReader(rom);
   if (record) book.restore(record.kept);
@@ -310,8 +325,13 @@ export function panelViews(
       const walking = mode === MODE_MAP;
       const spot = walking ? spotOf(ram, floor.width, floor.height) : place?.spot;
       const chests = walking ? chestDetailsOf(ram) : place?.chests;
-      place = { area: floorArea(floor), areaTitle: `Map ${floor.map}`, ...(spot ? { spot } : {}), ...(chests ? { chests } : {}) };
-    } else if (town) place = { ...town, areaTitle: `Map ${town.area.map}`, chests: chestDetailsOf(ram) };
+      place = {
+        area: floorArea(floor),
+        areaTitle: placeName(floor.map) || `Map ${floor.map}`,
+        ...(spot ? { spot } : {}),
+        ...(chests ? { chests } : {}),
+      };
+    } else if (town) place = { ...town, areaTitle: placeName(town.area.map) || `Map ${town.area.map}`, chests: chestDetailsOf(ram) };
     place ??= { area: floorArea(floor), areaTitle: "No map yet" };
     return {
       party: partyView(ram),
@@ -320,5 +340,8 @@ export function panelViews(
       ...(ram[GAME_MODE] === MODE_BATTLE ? { enemies: enemiesView(ram, names) } : { goal: goalOf(ram) }),
     };
   };
-  return Object.assign(observe, { flush: () => keeper?.flush() });
+  return Object.assign(observe, {
+    flush: () => keeper?.flush(),
+    seen: (map: number, width: number, height: number) => book.seenCells(map, width, height),
+  });
 }

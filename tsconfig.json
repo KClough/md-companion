@@ -14,6 +14,6 @@
     "skipLibCheck": true,
     "resolveJsonModule": true
   },
-  "include": ["apps/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"],
+  "include": ["apps/**/*.ts", "native/**/*.ts", "packages/**/*.ts", "tools/**/*.ts"],
   "exclude": ["node_modules", "local", "dist", "fixtures", "genesis-roms", "**/node_modules"]
 }

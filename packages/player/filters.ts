@@ -157,6 +157,15 @@ const AUTO_ROWS_MOST = 300;
 const isWhole = (v: number) => Math.abs(v - Math.round(v)) < 1e-6;
 
 /**
+ * The size of the pieces drawn apart from the picture (display.ts): the player's choice, or one step above
+ * Zoom's Auto (`chosen` 0); never larger than lets the widest of them (a message box) fit.
+ */
+export function ownSizeZoom(chosen: number, auto: number, width: number, height: number, aspect: number): number {
+  const most = Math.floor(Math.min(width / (256 * aspect), height / 128));
+  return Math.max(1, Math.min(chosen || auto + 1, most));
+}
+
+/**
  * The zoom "Auto" stands for in the bigger picture, for a space of that many real screen
  * pixels. A zoom n means a game pixel is n screen pixels high and n times `aspect` wide (the
  * pixel's shape, pixelAspect: 1 for square pixels, 8/7 for the 256-wide picture as on a TV).

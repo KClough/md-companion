@@ -15,6 +15,8 @@ import { CompanionSession, RisingFrames } from "./session.ts";
 import type { PictureSource } from "./session.ts";
 import { GAME_STYLE_EVENT, gameStyleFromEvent } from "../shared/gamestyle.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import { SentTail, firstKey } from "../shared/sentonce.ts";
+import type { Tail } from "../shared/sentonce.ts";
 
 export { panelFor, sceneOf } from "./panels.ts";
 export type { PageScene } from "./panels.ts";
@@ -24,7 +26,8 @@ export interface PageViews {
   live: LiveView;
   /** What the game is doing now (sceneOf), for following the game. */
   scene: PageScene | null;
-  lines: readonly JournalLine[];
+  /** The journal's lines since those sent before. A panel without the earlier ones asks for them (shared/sentonce.ts). */
+  lines: Tail<JournalLine>;
   /** Where each map's picture comes from: a file kept beside the log (`logDir`/maps/<file>). */
   pictures: Record<number, PictureSource>;
   /** The same for the battlefields, by battle. */
@@ -38,7 +41,7 @@ export interface PageViews {
 /** What a panel may ask: the player's own name for a map, a portrait or the playthrough. */
 export interface LabelAction {
   kind: "label";
-  what: "map" | "speaker" | "playthrough";
+  what: "map" | "speaker" | "playthrough" | "secrets";
   index: number;
   label: string;
 }
@@ -67,6 +70,8 @@ export async function openPageCompanion(
   let live: LiveView | null = null;
   let gameStyle: GameStyleView | null = null;
   let styleSerial = 0;
+  const journal = new SentTail<JournalLine>();
+  const firstJournal = firstKey();
   return {
     session,
     shelf,
@@ -89,7 +94,8 @@ export async function openPageCompanion(
     },
     version() {
       live = session.live();
-      return `${session.openSerial}|${session.viewSerial}|${session.journal.length}|${styleSerial}|${JSON.stringify(live)}`;
+      // `frame` is left out: no panel shows it, and it alone would make every look a new version.
+      return `${session.openSerial}|${session.viewSerial}|${session.journal.length}|${journal.asks}|${styleSerial}|${JSON.stringify({ ...live, frame: 0 })}`;
     },
     views() {
       if (!view || viewMade !== session.viewSerial) {
@@ -102,7 +108,7 @@ export async function openPageCompanion(
         view,
         live: now,
         scene: now.connected ? sceneOf(now) : null,
-        lines: session.journal,
+        lines: journal.part(firstJournal + session.openSerial, session.journal),
         pictures: session.allPictures(),
         fields: session.allFields(),
         logDir: log ? ((log as { dir?: string }).dir ?? "") : "",
@@ -110,6 +116,7 @@ export async function openPageCompanion(
       };
     },
     act(action) {
+      if (journal.asked(action)) return;
       const a = action as Partial<LabelAction | ArtAction> | null;
       if (a && a.kind === "label") session.label(a);
       if (a && a.kind === "art" && Array.isArray(a.names)) {

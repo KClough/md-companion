@@ -45,7 +45,7 @@ export function opening(rom: Uint8Array, visit: (m: Genesis, name: string) => vo
     if (i === 32) reach(142, "town");
   }
   reach(148, "landing");
-  press(36, "Up");
+  press(36, "Up+Right"); // Up alone goes the same way here, but not in the French fan translation
   press(36, "Up+Left");
   press(180);
   reach(148, "cave-door");

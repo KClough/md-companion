@@ -8,7 +8,7 @@ import { JOURNAL_FILTERS } from "../../story.ts";
 import type { PageViews, PanelAction } from "../../views.ts";
 import { drawHere, drawJournal, drawQuests, drawSkills, drawTown } from "../draw.ts";
 import { el } from "../../../shared/dom.ts";
-import { canWalk, changed, latest, nextOf, part, setting, walkLine, walking } from "./shared.ts";
+import { canWalk, changed, latest, nextOf, part, sayLevel, setting, walkLine, walking } from "./shared.ts";
 import type { PanelAct } from "./shared.ts";
 
 // Which half of the Notes panel shows.
@@ -74,12 +74,15 @@ export function drawPlace(root: HTMLElement, v: PageViews, _size: PanelSize, act
   }
   latest.set(box, { v, act });
   for (const b of box.querySelectorAll<HTMLElement>("button[data-tab]")) b.classList.toggle("on", b.dataset.tab === notesTab);
-  part(box, ".level").textContent =
-    notesTab === "here" || notesTab === "town"
-      ? `Place notes: ${NOTES_LEVELS.find((n) => n.value === v.settings.notes)?.label ?? ""}`
-      : notesTab === "journal"
-        ? `Show: ${JOURNAL_FILTERS.find((f) => f.value === v.settings.journal)?.label ?? ""}`
-        : `Reveal: ${QUEST_LEVELS.find((q) => q.value === v.settings.quests)?.label ?? ""}`;
+  const level = part(box, ".level");
+  if (notesTab === "journal") {
+    const shown = JOURNAL_FILTERS.find((f) => f.value === v.settings.journal)?.label ?? "";
+    sayLevel(level, "Show", shown, `Show: ${v.settings.journal === "area" ? "Area" : shown}`);
+  } else if (notesTab === "quests") sayLevel(level, "Reveal", QUEST_LEVELS.find((q) => q.value === v.settings.quests)?.label ?? "");
+  else {
+    const notes = NOTES_LEVELS.find((n) => n.value === v.settings.notes)?.label ?? "";
+    sayLevel(level, "Place notes", notes, `Place: ${notes}`);
+  }
   part(box, ".here-part").hidden = notesTab !== "here";
   part(box, ".town").hidden = notesTab !== "town";
   part(box, ".journal").hidden = notesTab !== "journal";

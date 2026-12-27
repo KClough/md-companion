@@ -34,11 +34,11 @@ const ROOMS: Record<number, Record<number, string>> = {
     0: "Rapadagna · East Market",
     1: "Rapadagna · West Market",
     2: "Rapadagna · Upper Terrace",
-    3: "Rapadagna · Castle Gate",
-    4: "Rapadagna · Castle Courtyard",
+    3: "Rapadagna · Gate Hall Front",
+    4: "Rapadagna · Palace Steps",
     5: "Rapadagna · West Street",
     6: "Rapadagna · Elemental Gate Hall",
-    7: "Rapadagna · Palace Steps",
+    7: "Rapadagna · Fruit Tree",
     8: "Rapadagna · Central Square",
     9: "Rapadagna · Central Square",
     10: "Rapadagna · Castle Promenade",
@@ -49,22 +49,22 @@ const ROOMS: Record<number, Record<number, string>> = {
     15: "Rapadagna · South Street",
   },
   4: {
-    0: "Royal Palace · Great Hall",
-    1: "Royal Palace · Upper Hall",
-    2: "Royal Palace · Entrance",
-    3: "Royal Palace · West Wing",
-    4: "Royal Palace · Gallery",
-    5: "Royal Palace · Study",
-    6: "Royal Palace · West Corridor",
-    7: "Royal Palace · Side Chamber",
-    8: "Royal Palace · Throne Hall",
-    9: "Royal Palace · East Wing",
-    10: "Royal Palace · Inner Hall",
-    11: "Royal Palace · Lower Passage",
-    12: "Royal Palace · Fort Entrance",
-    13: "Royal Palace · Fort Entrance",
-    14: "Royal Palace · Queen’s Wing",
-    15: "Royal Palace · Secret Descent",
+    0: "Royal Palace · Entrance",
+    1: "Royal Palace · Queen’s Room",
+    2: "Royal Palace · Stair Hall",
+    3: "Royal Palace · Portrait Hall",
+    4: "Royal Palace · West Treasure Room",
+    5: "Royal Palace · East Treasure Room",
+    6: "Royal Palace · West Wing",
+    7: "Royal Palace · East Wing",
+    8: "Royal Palace · Antechamber",
+    9: "Royal Palace · Map Gallery",
+    10: "Royal Palace · Queen’s Room",
+    11: "Royal Palace · Antechamber",
+    12: "Royal Palace · Entrance",
+    13: "Royal Palace · Way Down",
+    14: "Royal Palace · Queen’s Room",
+    15: "Royal Palace · Queen’s Room",
   },
   5: {
     0: "Altar Road · West",
@@ -118,38 +118,46 @@ const ROOMS: Record<number, Record<number, string>> = {
   },
   12: {
     0: "Underground Fort · Entrance",
-    1: "Underground Fort · Entry Hall",
-    2: "Underground Fort · Inner Hall",
+    1: "Underground Fort · Last Room",
+    2: "Underground Fort · Last Hall",
   },
   13: {
-    0: "Tower of Silence · Entrance",
-    1: "Tower of Silence · Save room",
-    3: "Tower of Silence · Upper Save room",
+    1: "Tower of Silence · Lower Hall, sage",
+    2: "Tower of Silence · Middle Hall",
+    3: "Tower of Silence · Upper Hall, sage",
+    21: "Tower of Silence · Top",
     18: "Tower of Silence · Chamber",
   },
   14: {
     0: "Stream Sanctuary · Entrance",
     17: "Stream Sanctuary · Save room",
+    23: "Stream Sanctuary · Water Wizard",
+    28: "Stream Sanctuary · Well",
   },
   15: {
     0: "Handera Volcano · Entrance",
     2: "Handera Volcano · Save room",
+    12: "Handera Volcano · Flame Wizard",
     26: "Handera Volcano · Deep Save room",
   },
   16: {
-    0: "Sky Castle · Entrance",
+    0: "Sky Castle · Cloud Wizard",
     1: "Sky Castle · Courtyard",
     14: "Sky Castle · Save room",
     20: "Sky Castle · Upper Save room",
   },
   17: {
-    0: "Ice Pyramid · Entrance",
+    0: "Ice Pyramid 1 · Entrance",
+    4: "Ice Pyramid · Ice Wizard",
     28: "Ice Pyramid 2 · Save room",
     52: "Ice Pyramid 2 · Save room",
     69: "Ice Pyramid 3 · Save room",
     71: "Ice Pyramid 1 · Save room",
   },
 };
+
+/** Which of the pyramid's three doors a room lies behind: no way leads from one part to another. */
+const pyramidPart = (room: number): number => (room <= 26 || room === 53 || room >= 70 ? 1 : room <= 52 || room === 65 ? 2 : 3);
 
 export function areaName(area: number): string | null {
   return AREAS[area] ?? null;
@@ -158,7 +166,14 @@ export function areaName(area: number): string | null {
 export function roomName(area: number, room: number): string {
   const exact = ROOMS[area]?.[room];
   if (exact) return exact;
-  const place = AREAS[area];
+  const place = area === 17 ? `Ice Pyramid ${pyramidPart(room)}` : AREAS[area];
   if (place) return `${place} · Room ${room}`;
   return `Area ${area} · Room ${room}`;
+}
+
+/** A room's name with its area left out where that is the area Asha is in. */
+export function nameFrom(here: number, to: number): string {
+  const name = roomName(to >> 16, to & 0xffff);
+  const cut = name.indexOf(" · ");
+  return cut > 0 && roomName(here >> 16, here & 0xffff).startsWith(name.slice(0, cut + 3)) ? name.slice(cut + 3) : name;
 }

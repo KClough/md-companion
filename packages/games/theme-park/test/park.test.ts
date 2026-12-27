@@ -14,6 +14,8 @@ import { Buildings } from "../objects.ts";
 import { camera, cell, object, park } from "../park.ts";
 import { bankRows, figures, rideRows, pagePanels } from "../pagepanels.ts";
 import { layout, wideView } from "../wideview.ts";
+import { busload, earns, fairTicket, guide, visitorAt, wouldBuy } from "../guide.ts";
+import { warnings } from "../guidepanels.ts";
 import { fades } from "../houserules.ts";
 import { Scroll } from "../touch.ts";
 
@@ -28,12 +30,12 @@ function load(name: string, wide = false) {
   m.restore(states.get(name)!);
   return m;
 }
-test("one module with Park, Rides and Bank, no extras for another dump with the same serial", () => {
+test("one module with its pages, Park, Rides and Bank first, no extras for another dump with the same serial", () => {
   assert.equal(GAMES.find((g) => g.game === game)?.pagePanels, pagePanels);
   assert.ok(!CATALOGUE.some((g) => g.game.id === game.id));
   assert.deepEqual(
     pagePanels.panels.map((p) => p.id),
-    ["park", "rides", "bank"],
+    ["park", "rides", "bank", "choose", "visitors", "warnings", "secrets"],
   );
   assert.equal(pagePanels.margin?.id, "dashboard");
   assert.deepEqual(pagePanels.views!()(new Uint8Array(65536), 0), { park: null });
@@ -635,4 +637,124 @@ test("the main menu from the park selects only the requested row", { skip: !rom 
   assert.equal(s.tap(166, 100), 1);
   assert.equal(u16(a.ram, 0x26), u16(b.ram, 0x26));
   assert.equal(u16(a.ram, 0xcdb0), u16(b.ram, 0xcdb0));
+});
+
+test("the comparison follows the buying menu and gives the cartridge's figures", { skip: !rom }, () => {
+  const m = load("rides-menu");
+  const views = { park: park(m.ram), guide: guide(m.ram) };
+  const g = views.guide!;
+  assert.equal(g.menu?.list, "rides");
+  assert.equal(pagePanels.follow!(views), "choose");
+  const castle = g.rideOffers.find((o) => o.kind === 14)!;
+  assert.deepEqual([castle.cost, castle.fun, castle.holds, castle.turns, castle.fair], [2000, 30, 4, 16, 42]);
+  const duck = g.shopOffers.find((o) => o.kind === 14)!;
+  assert.equal(duck.earns, 15);
+  assert.ok(earns(duck, 60, g.people, 6) < 0, "a chance of 6 in 100 loses money");
+  assert.equal(guide(load("first-ride").ram)!.rides[0].end, 120);
+  assert.equal(guide(new Uint8Array(65536)), null);
+});
+
+// The cartridge's own routines answer for made-up visitors, prices and parks.
+test("who buys and how many a bus brings agree with the cartridge's own sums", { skip: !rom }, () => {
+  const m = load("first-ride");
+  const r = m.ram;
+  const word = (a: number, v: number) => r.set([(v >> 8) & 255, v & 255], a);
+  const kept = m.cpu.r.slice();
+  let seed = 7;
+  const any = (n: number) => {
+    seed = (Math.imul(seed, 1103515245) + 12345) & 0x7fffffff;
+    return (seed >> 8) % n;
+  };
+  const call = (pc: number, ...pointers: number[]) => {
+    m.cpu.r.set(kept);
+    const sp = (kept[15] & 0xffff) - 4 - 4 * pointers.length;
+    [0x200, ...pointers.map((p) => 0xff0000 | p)].forEach((v, i) => {
+      word(sp + 4 * i, v >>> 16);
+      word(sp + 4 * i + 2, v);
+    });
+    m.cpu.r[15] = 0xff0000 | sp;
+    m.cpu.pc = pc;
+    for (let i = 0; i < 9000 && m.cpu.pc !== 0x200; i++) m.cpu.step();
+    assert.equal(m.cpu.pc, 0x200);
+    return m.cpu.r[0] & 255;
+  };
+  const visitor = object(200);
+  const shop = object(201);
+  r[0x20f8] = 1;
+  let bought = 0;
+  for (let i = 0; i < 170; i++) {
+    const kind = i % 17;
+    const row = 0xa90 + 12 * kind;
+    r[row + 10] |= 1;
+    const offer = guide(r)!.shopOffers.find((o) => o.kind === kind)!;
+    word(row + 6, offer.pull === null ? 1 + any(offer.stock * 3) : 20 + any(300));
+    for (const [at, n] of [
+      [0x75, 13],
+      [0x7e, 13],
+    ])
+      r[visitor + at] = any(n);
+    word(visitor + 0x7a, any(5000));
+    word(visitor + 0x2a, any(600) - 200);
+    word(visitor + 0x78, any(4) ? 0 : 0xffff);
+    word(shop + 0x16, 78 * kind);
+    word(shop + 0x14, 0);
+    const yes = call(0x1a428, visitor, shop) !== 0;
+    const g = guide(r)!;
+    assert.equal(wouldBuy(visitorAt(r, visitor), offer, u16(r, row + 6), g.bear), yes, `${offer.name} at ${u16(r, row + 6)}`);
+    if (yes) bought++;
+  }
+  assert.ok(bought > 40 && bought < 150);
+  for (let i = 0; i < 150; i++) {
+    r[0xc677] = any(24);
+    word(0x1e0a, 4 + any(900));
+    r[0x1e00] = 1 + any(24);
+    r[0x1d7a] = [20, 30, 40, 60][any(4)];
+    word(0xb72 + 0x6fa, any(8));
+    r.fill(0, 0xb72 + 0x6f6, 0xb72 + 0x6fa);
+    word(0x1d9c, any(2 * fairTicket(guide(r)!.gate) + 20));
+    call(0x19fa0);
+    assert.equal(busload(guide(r)!.gate), r[0x1d7b]);
+  }
+});
+
+test("a worn ride without a mechanic is named before it goes", { skip: !rom }, () => {
+  const { ram } = load("first-ride");
+  const castle = [...Array(204).keys()].map(object).find((a) => ram[a + 4] === 4)!;
+  assert.ok(!warnings(guide(ram)!).some((w) => w.title.includes("blows up")));
+  ram[castle + 0x1f] = 110;
+  const g = guide(ram)!;
+  assert.match(warnings(g)[0].title, /Castle blows up in about 2 turns/);
+  assert.equal(pagePanels.follow!({ park: null, guide: g }), "warnings");
+});
+
+test("other rides, shops and trees past both sides are the console's own pictures", { skip: !rom }, () => {
+  // A ride, a stall, a tree and a piece of track take the castle's place.
+  for (const [type, kind] of [
+    [4, 4],
+    [10, 13],
+    [24, 1],
+    [24, 21],
+  ]) {
+    const plain = load("first-ride");
+    const { m, view } = running("first-ride");
+    m.restore(states.get("first-ride")!);
+    for (const { ram } of [plain, m]) {
+      const a = [...Array(204).keys()].map(object).find((o) => ram[o + 4] === 4)!;
+      ram[a + 4] = type;
+      ram[a + 0x77] = kind;
+    }
+    for (let f = 0; f < 130; f++) {
+      for (const one of [plain, m]) one.setButtons(0, buttonMask(f < 8 ? "Up" : ""));
+      plain.runFrame();
+      view.beforeFrame();
+      m.runFrame();
+    }
+    assert.equal(m.renderer!.outWidth, 512);
+    for (let y = 0; y < 224; y++)
+      assert.deepEqual(
+        m.renderer!.pixels.subarray(512 * y + 96, 512 * y + 416),
+        plain.renderer!.pixels.subarray(320 * y, 320 * y + 320),
+        `${type}, ${kind}, line ${y}`,
+      );
+  }
 });

@@ -3,6 +3,8 @@
 // and feeds it keys, clicks, touches and controller buttons; nothing here touches the page, so
 // it is tested in Node (test/player-ui.test.ts, test/menu-tidy.test.ts).
 
+import { padButtonLabel } from "./keymap.ts";
+
 export interface MenuChoice {
   value: string;
   label: string;
@@ -79,6 +81,8 @@ export interface MenuPage {
   wide?: boolean;
   /** A page that does not apply to this game: why. Its tab or row stays, greyed. */
   why?: string;
+  /** More to read under the rows, as HTML made by the page itself (Controls: what the game's buttons do). */
+  below?: string;
   /** The leaving bar at the foot (Change game, Quit): the same on every page of the menu. */
   leave?: MenuItem[];
 }
@@ -89,6 +93,46 @@ export interface MenuPage {
  * controls) when it does not fit: up and down scroll it there, so a controller can read it all.
  */
 export type MenuZone = "tabs" | "text" | "rows" | "bar";
+
+/** What the player works the menu with. */
+export type MenuDevice = "keys" | "pad" | "pointer";
+
+/** The buttons or keys that change the tab, for the two ends of the tabs; none for a mouse or a finger. */
+export const tabKeys = (device: MenuDevice): [string, string] | null =>
+  device === "pad" ? [padButtonLabel(4), padButtonLabel(5)] : device === "keys" ? ["PgUp", "PgDn"] : null;
+
+/**
+ * The foot of the menu: what each button or key does on the row in focus, as [its keys, a word or two].
+ * A mouse and a finger get none: the rows themselves are the controls.
+ */
+export function footKeys(o: {
+  device: MenuDevice;
+  zone: MenuZone;
+  /** The row in focus, if one is. */
+  item?: MenuItem | null;
+  /** The cell of a "bind" row in focus cannot be changed. */
+  fixed?: boolean;
+  /** The Controls page waits for a new key or button. */
+  waiting?: boolean;
+  /** B leaves the menu from here (a tab's own page), rather than going back a page. */
+  top: boolean;
+}): [string[], string][] {
+  if (o.device === "pointer") return [];
+  const keys = o.device === "keys";
+  if (o.waiting) return [[[keys ? "Esc" : padButtonLabel(8)], "Cancel"]];
+  const go = [keys ? "Enter" : "A"];
+  const sides = keys ? ["←", "→"] : ["‹ ›"];
+  const back: [string[], string] = [[keys ? "Esc" : "B"], o.top ? "Back to the game" : "Back"];
+  if (o.zone === "tabs") return [[sides, "Tabs"], [go, "Open"], back];
+  if (o.zone === "text") return [[keys ? ["↑", "↓"] : ["D-pad"], "Scroll"], [go, "Skip"], back];
+  if (o.zone === "bar") return [[go, "Choose"], back];
+  if (!o.item) return [back];
+  if (o.item.kind === "choice") return [[sides, "Change"], back];
+  if (o.item.kind !== "bind") return [[go, o.item.kind === "page" ? "Open" : "Choose"], back];
+  // Several cells in the row (keys, then the controller's button): left and right move along them.
+  const along: [string[], string][] = (o.item.cells ?? []).length > 1 ? [[sides, "Key or button"]] : [];
+  return o.fixed ? [...along, back] : [...along, [go, "Change"], [[keys ? "Delete" : "Y"], "Clear"], back];
+}
 
 /**
  * The menu's sections, as tabs along its top: the same four, in this order, in every game, as in
@@ -444,7 +488,7 @@ export function saveStatesPageItems(o: {
   slotWhen: (n: number | string) => string | null;
   slotThumb: (n: number | string) => string;
   slotCount: number;
-  /** How each is done while playing, as the device names it ("F5", "View / Back + Right shoulder"). */
+  /** How each is done while playing, as the device names it ("F5", "Select with R1"). */
   saveKey: string;
   loadKey: string;
   /** Both ways through the slots ("F7 and Shift+F7"). */

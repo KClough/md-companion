@@ -58,7 +58,7 @@ test("the real game: a stage never shows the font, a hidden console finds it, a 
 }, async () => {
   const m = new Genesis(cartridgeImage(new Uint8Array(readFileSync(romFile!))), { render: false });
   m.restore(decodeState(new Uint8Array(readFileSync(state))) as MachineState);
-  const obs = observer();
+  const obs = await observer({ get: async () => null, set: async () => {}, keys: async () => [] }, m.rom);
   let sent: GameStyleView | null = null;
   let sentAt = 0;
   const feed = {

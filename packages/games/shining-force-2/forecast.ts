@@ -6,9 +6,11 @@
 // BuildMovementArrays, GetAttackRange).
 
 import { u16 } from "../shared/bytes.ts";
+import { entitySquare } from "./decode.ts";
 import type { Battle, BattleUnit } from "./decode.ts";
 import { ENEMY_BIT, GRID_SIZE, MAP, RECORD, RECORD_SIZE } from "./memory-map.ts";
 import { FIRST_PROMOTED, critical, itemInfo, resistance, spellInfo, tablesFit } from "./romdata.ts";
+import type { SpellInfo } from "./romdata.ts";
 
 /** ROM: per move type (13), 16 terrain types: the land effect setting in the upper four bits (0, 1, 2 for 0%, 15%, 30%), the move cost below; $FF blocked. */
 const LAND_TABLE = 0xd824;
@@ -148,42 +150,158 @@ export function walkCosts(ram: Uint8Array, rom: Uint8Array, u: BattleUnit, units
   return cost;
 }
 
-/** Per square of the area: 1 where some enemy could walk up and strike this turn. */
-export function dangerGrid(ram: Uint8Array, rom: Uint8Array, b: Pick<Battle, "units" | "area">): number[] {
+type Fighter = Pick<BattleUnit, "x" | "y" | "hp" | "combatant">;
+
+/** The squares of the 48 x 48 grid a unit can stop on this turn: it may walk past its own side, but not stop there. */
+function stops(ram: Uint8Array, rom: Uint8Array, u: BattleUnit, units: readonly BattleUnit[]): number[] {
+  const cost = walkCosts(ram, rom, u, units);
+  const taken = new Set(units.filter((o) => o !== u && o.hp > 0).map((o) => o.y * GRID_SIZE + o.x));
+  const out: number[] = [];
+  for (let s = 0; s < cost.length; s++) if (cost[s] !== 255 && !taken.has(s)) out.push(s);
+  return out;
+}
+
+const apartFrom = (s: number, x: number, y: number) => Math.abs((s % GRID_SIZE) - x) + Math.abs(((s / GRID_SIZE) | 0) - y);
+
+/** The strongest attack spells a unit has the magic for now, one level of each. */
+export function attackSpells(rom: Uint8Array, u: BattleUnit): { index: number; level: number; info: SpellInfo }[] {
+  if (u.condition.silenced) return [];
+  return u.spells.flatMap((s) => {
+    for (let level = s.level; level > 0; level--) {
+      const info = spellInfo(rom, s.index, level);
+      if (info?.kind === "attack" && !info.friends && info.power > 0 && info.cost <= u.mp) return [{ index: s.index, level, info }];
+    }
+    return [];
+  });
+}
+
+const canAct = (u: BattleUnit) => u.hp > 0 && !u.condition.asleep && !u.condition.stunned;
+
+/** Per square of the area: 1 where some enemy could walk up and strike or cast this turn. `me`, the unit about to stand there, is in nobody's way. */
+export function dangerGrid(ram: Uint8Array, rom: Uint8Array, b: Pick<Battle, "units" | "area">, me?: BattleUnit): number[] {
   const { width, height } = b.area;
   const out: number[] = new Array(width * height).fill(0);
-  for (const u of b.units) {
-    if (u.side !== "enemy" || u.hp <= 0 || u.condition.asleep || u.condition.stunned) continue;
-    const cost = walkCosts(ram, rom, u, b.units);
-    const [near, far] = attackReach(rom, u);
-    const taken = new Set(b.units.filter((o) => o !== u && o.hp > 0).map((o) => o.y * GRID_SIZE + o.x));
-    for (let s = 0; s < cost.length; s++) {
-      // It may walk past its own side, but not stop there.
-      if (cost[s] === 255 || taken.has(s)) continue;
-      const x = s % GRID_SIZE,
-        y = (s / GRID_SIZE) | 0;
-      for (let dy = -far; dy <= far; dy++)
-        for (let dx = -far; dx <= far; dx++) {
-          const d = Math.abs(dx) + Math.abs(dy);
-          if (d < near || d > far || x + dx < 0 || y + dy < 0 || x + dx >= width || y + dy >= height) continue;
-          out[(y + dy) * width + x + dx] = 1;
-        }
-    }
+  const units = me ? b.units.filter((u) => u !== me) : b.units;
+  for (const u of units) {
+    if (u.side !== "enemy" || !canAct(u)) continue;
+    const reaches = [attackReach(rom, u), ...attackSpells(rom, u).map((s) => s.info.reach)];
+    const from = stops(ram, rom, u, units);
+    for (const [near, far] of reaches)
+      for (const s of from) {
+        const x = s % GRID_SIZE,
+          y = (s / GRID_SIZE) | 0;
+        for (let dy = -far; dy <= far; dy++)
+          for (let dx = Math.abs(dy) - far; dx <= far - Math.abs(dy); dx++) {
+            if (Math.abs(dx) + Math.abs(dy) < near || x + dx < 0 || y + dy < 0 || x + dx >= width || y + dy >= height) continue;
+            out[(y + dy) * width + x + dx] = 1;
+          }
+      }
   }
   return out;
+}
+
+/** An enemy that can strike a member where they stand, on its next turn. */
+export interface Threat {
+  combatant: number;
+  /** Its blow, or null when only its magic reaches. */
+  hit: [number, number] | null;
+  /** The strongest spell that reaches, and its harm. */
+  spell: Cast | null;
+}
+
+/** The enemies that could walk up and strike `me` where `me` stands, with what each would do. A spell counts too when it takes `me` in from a neighbour. */
+export function threatsTo(ram: Uint8Array, rom: Uint8Array, b: Pick<Battle, "units">, me: BattleUnit): Threat[] {
+  const units = b.units.map((u) => (u.combatant === me.combatant ? me : u));
+  const friends = units.filter((u) => u.side === me.side && u.hp > 0);
+  return units.flatMap((u): Threat[] => {
+    if (u.side === me.side || !canAct(u)) return [];
+    const from = stops(ram, rom, u, units);
+    const reached = (to: Fighter, [near, far]: [number, number]) =>
+      from.some((s) => {
+        const d = apartFrom(s, to.x, to.y);
+        return d >= near && d <= far;
+      });
+    const hit = reached(me, attackReach(rom, u)) ? damage(ram, rom, u.combatant, me.combatant, false, me) : null;
+    let spell: Threat["spell"] = null;
+    for (const s of attackSpells(rom, u)) {
+      const near = friends.filter((f) => Math.abs(f.x - me.x) + Math.abs(f.y - me.y) <= s.info.radius);
+      if (![me, ...near].some((f) => reached(f, s.info.reach))) continue;
+      const harm = spellForecast(ram, rom, u, me, "spell", s)?.hit;
+      if (harm && (!spell || harm[1] > spell.hit[1])) spell = { index: s.index, level: s.level, hit: harm };
+    }
+    return hit || spell ? [{ combatant: u.combatant, hit, spell }] : [];
+  });
+}
+
+/** An attack spell on a unit: which, and its harm. */
+export interface Cast {
+  index: number;
+  level: number;
+  hit: [number, number];
+}
+
+export interface Strike {
+  combatant: number;
+  /** Already in reach from where the member stands. */
+  here: boolean;
+  /** Its weapon reaches (else only magic does). */
+  blow: boolean;
+  /** The spells that reach, the strongest first. */
+  casts: Cast[];
+}
+
+/** The enemies `me` can strike or cast at this turn: from where it stands, or (while it is being moved) from a square it can walk to. */
+export function strikesOf(ram: Uint8Array, rom: Uint8Array, b: Pick<Battle, "units" | "area">, me: BattleUnit, moving: boolean): Strike[] {
+  const taken = new Set(b.units.filter((o) => o.combatant !== me.combatant && o.hp > 0).map((o) => o.y * GRID_SIZE + o.x));
+  const open: number[] = [];
+  if (moving)
+    for (let y = 0; y < b.area.height; y++)
+      for (let x = 0; x < b.area.width; x++) {
+        const s = y * GRID_SIZE + x;
+        if (ram[MAP.moveCost.addr + s] !== 0xff && !taken.has(s)) open.push(s);
+      }
+  const weapon = attackReach(rom, me);
+  const spells = attackSpells(rom, me);
+  return b.units.flatMap((u): Strike[] => {
+    if (u.side === me.side || u.hp <= 0) return [];
+    const inside = (s: number, [near, far]: [number, number]) => {
+      const d = apartFrom(s, u.x, u.y);
+      return d >= near && d <= far;
+    };
+    const stand = me.y * GRID_SIZE + me.x;
+    const reaches = (r: [number, number]) => inside(stand, r) || open.some((s) => inside(s, r));
+    const blow = reaches(weapon);
+    const casts = spells
+      .filter((s) => reaches(s.info.reach))
+      .flatMap((s): Cast[] => {
+        const hit = spellForecast(ram, rom, me, u, "spell", s)?.hit;
+        return hit ? [{ index: s.index, level: s.level, hit }] : [];
+      })
+      .sort((p, q) => q.hit[1] - p.hit[1]);
+    if (!blow && !casts.length) return [];
+    return [{ combatant: u.combatant, here: inside(stand, weapon) || spells.some((s) => inside(stand, s.info.reach)), blow, casts }];
+  });
 }
 
 /** Two random takes of 0 to damage/8, never below 1. */
 const rolls = (d: number): [number, number] => [Math.max(1, d - 2 * (d >> 3)), Math.max(1, d)];
 
 /** A plain attack's damage, lowest to highest roll; `counter` for a strike back (half). */
-export function damage(ram: Uint8Array, rom: Uint8Array, from: number, to: number, counter = false): [number, number] {
+export function damage(
+  ram: Uint8Array,
+  rom: Uint8Array,
+  from: number,
+  to: number,
+  counter = false,
+  /** Where the target stands, when that is not in its record yet (a unit being moved). */
+  at?: { x: number; y: number },
+): [number, number] {
   const a = recordAt(from),
     b = recordAt(to);
   let d = Math.max(1, ram[a + RECORD.attack] - ram[b + RECORD.defence]);
   const mt = moveTypeOf(ram, to);
   // The target's own land effect: 0% keeps 256/256, 15% 230/256, anything else (30%) 205/256.
-  const le = landByte(rom, mt, terrain(ram, ram[b + RECORD.x], ram[b + RECORD.y])) >> 4;
+  const le = landByte(rom, mt, terrain(ram, at?.x ?? ram[b + RECORD.x], at?.y ?? ram[b + RECORD.y])) >> 4;
   d = (d * (le === 0 ? 256 : le === 1 ? 230 : 205)) >> 8;
   if ((mt === FLYING || mt === HOVERING) && ARCHERS.includes(moveTypeOf(ram, from))) d += d >> 2;
   if (counter) d >>= 1;
@@ -217,7 +335,7 @@ export function forecast(ram: Uint8Array, rom: Uint8Array, from: BattleUnit, to:
     what: null,
     hit,
     heal: null,
-    back: strikes ? damage(ram, rom, to.combatant, from.combatant, true) : null,
+    back: strikes ? damage(ram, rom, to.combatant, from.combatant, true, from) : null,
     double: chance(prowess(from.combatant) >> 4),
     counter: strikes ? chance(prowess(to.combatant) >> 6) : 0,
     dodge: from.condition.confused ? 2 : airborne ? 8 : 32,
@@ -279,6 +397,11 @@ export interface BattleExtras {
   forecast: Forecast | null;
   /** While an ally is to act: a plain attack by it on each enemy, by combatant. */
   attacks: Record<number, Forecast> | null;
+  /** While an ally is to act: the enemies it can strike this turn, and those that can strike it where it stands now. */
+  strikes: Strike[] | null;
+  threats: Threat[] | null;
+  /** Where the unit whose turn it is stands now, while it is being moved too. */
+  stand: { x: number; y: number } | null;
 }
 
 /**
@@ -288,8 +411,20 @@ export interface BattleExtras {
  */
 export function battleExtras(ram: Uint8Array, rom: Uint8Array, b: Battle, acting: string, now = ram): BattleExtras {
   const { width, height } = b.area;
-  const me = b.turn ? b.units.find((u) => u.combatant === b.turn!.combatant) : undefined;
-  const none: BattleExtras = { reach: null, land: null, danger: null, forecast: null, attacks: null };
+  const recorded = b.turn ? b.units.find((u) => u.combatant === b.turn!.combatant) : undefined;
+  // A unit being moved is where it is drawn; its record follows once the move is settled.
+  const drawn = recorded && recorded.entity !== null && acting !== "scene" ? entitySquare(ram, recorded.entity) : null;
+  const me = recorded && drawn ? { ...recorded, x: Math.round(drawn.x), y: Math.round(drawn.y) } : recorded;
+  const none: BattleExtras = {
+    reach: null,
+    land: null,
+    danger: null,
+    forecast: null,
+    attacks: null,
+    strikes: null,
+    threats: null,
+    stand: null,
+  };
   if (!me) return none;
   const aimed = (): { index: number; level: number } => {
     const w = u16(now, AIMED);
@@ -311,13 +446,20 @@ export function battleExtras(ram: Uint8Array, rom: Uint8Array, b: Battle, acting
     else if (at && acting === "target" && at.side !== me.side) fc = forecast(ram, rom, me, at);
   }
   const ally = me.side === "ally" && acting !== "scene";
+  const threats = ally ? threatsTo(ram, rom, b, me) : null;
+  const danger = ally ? dangerGrid(ram, rom, b, recorded) : null;
+  // The square stood on is worked out with everybody where they are: the two never say different things of it.
+  if (danger && me.x < width && me.y < height) danger[me.y * width + me.x] = threats!.length ? 1 : 0;
   return {
     reach: acting === "moving" ? reachGrid(ram, width, height) : null,
     land: landGrid(ram, rom, me.combatant, width, height),
-    danger: ally ? dangerGrid(ram, rom, b) : null,
+    danger,
     forecast: fc,
     attacks: ally
       ? Object.fromEntries(b.units.filter((u) => u.side === "enemy" && u.hp > 0).map((u) => [u.combatant, forecast(ram, rom, me, u)]))
       : null,
+    strikes: ally ? strikesOf(ram, rom, b, me, acting === "moving") : null,
+    threats,
+    stand: { x: me.x, y: me.y },
   };
 }

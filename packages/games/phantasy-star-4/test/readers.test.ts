@@ -3,13 +3,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
-import { Genesis } from "../../../machine/src/genesis.ts";
+import { buttonMask, Genesis } from "../../../machine/src/genesis.ts";
 import { decodeState } from "../../../machine/src/state.ts";
 import { localPath } from "../../shared/localdata.ts";
 import { unpackKosinski } from "../../shared/kosinski.ts";
 import { u16 } from "../../shared/bytes.ts";
 import { abilityWords, damage, healing } from "../abilities.ts";
 import { battleOf } from "../battle.ts";
+import { campView, outcomesOf } from "../camp.ts";
 import { areasOf, doorsOf, mapHeader } from "../doors.ts";
 import { tablesFit, techAt, techName } from "../romdata.ts";
 import { bagOf, combosOf, sheetsOf } from "../sheets.ts";
@@ -20,6 +21,7 @@ import { playerSettings } from "../../../player/settings.ts";
 import { NO_GAME } from "../../../machine/src/game.ts";
 import { questsHtml } from "../companion/questspanel.ts";
 import { BAG } from "../sheets.ts";
+import { figures as workedOut } from "../shop.ts";
 
 test("Kosinski: plain bytes, a short copy and the end mark", () => {
   // Flags 1,1 (two plain bytes), 0,0 + count bits 1,0 (copy 4 from 2 back), 0,1 + end mark.
@@ -179,4 +181,112 @@ test("a saved battle: the party's sheets, the bag, the combinations and the enem
   assert.ok(menu.party.every((m) => m.command === ""));
   later.set([0, 5, 0, 0], 0x4106);
   assert.equal(battleOf(rom!, later).fighting, true);
+});
+
+test("before a game is loaded there is no party to draw, nor after one is left for the title", { skip: noRom }, () => {
+  const observer = new PS4PanelObserver(rom);
+  const ram = position("ps4map_town") ?? new Uint8Array(0x10000);
+  const seen = (memory: Uint8Array) => {
+    observer.take(1, memory, []);
+    const v = observer.views();
+    return [v.party.length, v.more!.party.length, v.more!.sheets.length, v.more!.bag.size];
+  };
+  assert.deepEqual(seen(new Uint8Array(0x10000)), [0, 0, 0, 0], "all zeros name the first member five times");
+  if (!u16(ram, 0xef00)) return;
+  assert.ok(
+    seen(ram).every((n) => n > 0),
+    "a town",
+  );
+  const title = Uint8Array.from(ram);
+  title[0xef01] = 4;
+  assert.deepEqual(seen(title), [0, 0, 0, 0], "the title with an earlier game still in memory");
+});
+
+test("a cure's figures before and after: full, down, an android, and the most", () => {
+  const ram = new Uint8Array(0x10000);
+  const put = (id: number, hp: number, most: number, status = 0, job = 0) => {
+    const at = 0xf500 + id * 0x80;
+    ram.set([job >> 8, job & 255], at + 6);
+    ram.set([hp >> 8, hp & 255, most >> 8, most & 255], at + 0x0e);
+    ram[at + 0x16] = status;
+  };
+  put(0, 100, 400);
+  put(1, 395, 400);
+  put(2, 400, 400, 1);
+  put(3, 0, 400, 4);
+  put(7, 100, 400, 0, 5);
+  const monomate = { effect: 18, cost: 24, target: 4, where: 0, power: 24, against: 0, element: 0 };
+  const said = outcomesOf(ram, [0, 1, 2, 3, 7], monomate, 24, true).map((o) => o.none ?? `${o.now} ${o.after}${o.about ? " about" : ""}`);
+  assert.deepEqual(said, ["100 148 about", "395 400", "HP full", "Down", "Nothing for an android"]);
+  const antidote = { ...monomate, effect: 19 };
+  assert.deepEqual(
+    outcomesOf(ram, [0, 2], antidote, 0, true).map((o) => o.none ?? o.says),
+    ["Not poisoned", "Poison cured"],
+  );
+});
+
+test("the game's own Equip menu works out the figures the page gives, for a list, a chosen hand and a piece taken off", {
+  skip: noRom,
+}, (t) => {
+  const path = localPath("states/phantasy-star-4/krup-weapon.state");
+  if (!existsSync(path)) return t.skip("no saved position");
+  const m = new Genesis(rom!, { battery: true });
+  m.restore(decodeState(readFileSync(path)) as Parameters<Genesis["restore"]>[0]);
+  const press = (button: string, wait: number) => {
+    m.setButtons(0, buttonMask(button));
+    for (let i = 0; i < 3; i++) m.runFrame();
+    m.setButtons(0, 0);
+    for (let i = 0; i < wait; i++) m.runFrame();
+  };
+  for (let i = 0; i < 4; i++) press("B", 140);
+  // A made-up bag: a dagger for either hand, a shield, a sword for both.
+  m.ram.set([19, 29, 9], BAG);
+  const chaz = 0xf500;
+  const figures = [
+    ["Attack", "ATK", 0x24],
+    ["Defence", "DEF", 0x28],
+    ["Magic", "MDF", 0x2c],
+  ] as const;
+  // Worked out from the attributes and what is worn: the record itself keeps the figures of an earlier level until Equip is opened.
+  const start = workedOut(rom!, m.ram, chaz, [...m.ram.subarray(chaz + 0x4c, chaz + 0x50)]).slice(4);
+  const agrees = (what: string) => {
+    const view = campView(rom!, m.ram)!;
+    assert.equal(view.chosen, "Chaz", what);
+    figures.forEach(([, stat, at], i) => {
+      const change = view.members[0]!.changes.find((c) => c.stat === stat);
+      assert.equal(change?.after ?? start[i], u16(m.ram, chaz + at), `${what}: ${stat}`);
+    });
+  };
+  press("A", 95);
+  for (let i = 0; i < 3; i++) press("Down", 20);
+  press("C", 80);
+  press("Down", 20);
+  assert.equal(campView(rom!, m.ram), null, "nothing is under the cursor while a member is chosen");
+  press("C", 80);
+  agrees("the first of the list");
+  press("C", 20);
+  press("Down", 12);
+  assert.equal(campView(rom!, m.ram)!.members[0]!.slot, "Left");
+  agrees("the left hand");
+  press("B", 60);
+  press("Left", 30);
+  assert.equal(campView(rom!, m.ram)!.kind, "remove");
+  agrees("taken off");
+});
+
+test("one tap shows the combinations that can be done now, and the choice is kept", { skip: noRom }, async () => {
+  const kept = new Map<string, Uint8Array>();
+  const store = { get: async (k: string) => kept.get(k) ?? null, set: async (k: string, v: Uint8Array) => void kept.set(k, v) } as never;
+  const ram = position("ps4_battle_field");
+  if (!ram) return;
+  const shown = (o: PS4PanelObserver) => {
+    o.take(1, ram, []);
+    return o.views().more!.combosBy;
+  };
+  const first = await PS4PanelObserver.open(rom, store);
+  assert.equal(shown(first), undefined);
+  first.act({ combos: true });
+  assert.equal(shown(first), "tap");
+  await Promise.resolve();
+  assert.equal(shown(await PS4PanelObserver.open(rom, store)), "tap");
 });

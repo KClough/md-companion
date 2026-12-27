@@ -22,9 +22,10 @@ export function createCompanionHost(options: { rom: Uint8Array; dataDir: string 
     keep() {},
   });
   let views: LcViews = OFF;
-  sink.onSnapshot((_frame, ram) => {
-    views = logic.observe(ram);
+  sink.onSnapshot((frame, ram) => {
+    views = logic.observe(ram, frame);
   });
+  sink.onHook((event) => logic.event?.(event));
   return {
     sink,
     status: () => ({

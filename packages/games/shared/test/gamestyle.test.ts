@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import type { Genesis } from "../../../machine/src/genesis.ts";
-import { steadyStyleWatch } from "../gamestyle.ts";
+import { styleWatch as dizzyWatch } from "../../fantastic-dizzy/gamestyle.ts";
+import { styleWatch as kidWatch } from "../../kid-chameleon/gamestyle.ts";
+import { hiddenPace, steadyStyleWatch } from "../gamestyle.ts";
 
 test("live and hidden consoles need separate pairs of readings and share the last look sent", () => {
   const machine = () => ({ frame: 0, vdp: {} }) as Genesis;
@@ -33,4 +35,25 @@ test("live and hidden consoles need separate pairs of readings and share the las
   live.frame = 90;
   watch.afterFrame();
   assert.equal(sent, 2);
+});
+
+test("a hidden console looks at the first pace until the device keeps the look, then after every second frame", () => {
+  const push = () => {};
+  const five = (pace: () => number) => Array.from({ length: 5 }, pace);
+  assert.deepEqual(five(hiddenPace({ push }, 4)), [4, 4, 4, 4, 4]);
+  assert.deepEqual(five(hiddenPace({ push, lookKept: true }, 4)), [1, 0, 1, 0, 1]);
+});
+
+test("a look kept from the same cartridge by the same version starts no hidden console", () => {
+  // A machine without a ROM: making a hidden console from it throws.
+  const machine = { frame: 700, ram: new Uint8Array(0x10000) } as never;
+  const push = () => assert.fail("nothing is sent");
+  for (const watch of [dizzyWatch, kidWatch]) {
+    const same = watch(machine, { push, lookKept: true, lookSame: true });
+    for (let i = 0; i < 10; i++) same.afterFrame();
+    const other = watch(machine, { push, lookKept: true });
+    assert.throws(() => {
+      for (let i = 0; i < 10; i++) other.afterFrame();
+    });
+  }
 });

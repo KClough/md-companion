@@ -31,6 +31,7 @@ import {
 import { decodeCombat, SYSTEM_NAMES, type Combat } from "./combat.ts";
 import { holdValue, type Trade } from "./trade.ts";
 import { romAddress } from "../../addresses.ts";
+import { portFacts } from "../../choice.ts";
 
 export const GAME_STATE_VERSION = 1;
 
@@ -93,7 +94,9 @@ export interface GameState {
     engineClass: number;
     shieldClass: number;
     armorClass: number;
+    /** One bit a weapon, in the shop's order, and their names (empty without a ROM that has them). */
     weaponId: number;
+    weapons: string[];
     cargoPods: number;
     massTons: number;
     acceleration: number;
@@ -276,14 +279,20 @@ export function planetMinerals(
   const view = new RamView(ram);
   const record = map.fields.systemObjects.addr + index * SYSTEM_OBJECT_STRIDE;
   if (((view.u32(map.fields.planetRecord.addr) ^ record) & 0xffff) !== 0) return null;
+  const place = placeOf(view, rom, record, map);
+  const elements = Array.from({ length: 4 }, (_, i) => view.u8(map.fields.planetElements.addr + i));
+  return place != null && elements.every((e) => e < CARGO_ELEMENTS) ? { place, elements } : null;
+}
+
+/** The place number of the planet whose system-object record stands at `record` (ROM `$1990A`), or null. */
+export function placeOf(view: RamView, rom: Uint8Array, record: number, map: RevisionMap = mapOf(rom)): number | null {
   const orbit = view.u16(record + SYSTEM_OBJECT_ORBIT);
   const table = romAddress(map.revision === "REV00" ? "00" : "01", PLACE_KINDS);
   const n = view.u16(map.fields.starNumber.addr) * 8 + orbit - 1;
   if (orbit < 1 || orbit > 8 || table < 0 || table + n > rom.length) return null;
   let place = 0;
   for (let i = 0; i < n; i++) if (rom[table + i]) place++;
-  const elements = Array.from({ length: 4 }, (_, i) => view.u8(map.fields.planetElements.addr + i));
-  return place < PLACE_COUNT && elements.every((e) => e < CARGO_ELEMENTS) ? { place, elements } : null;
+  return place < PLACE_COUNT ? place : null;
 }
 
 /** Why a snapshot's story state is not read ("title": not in a game; "mirror": the places table disagrees with its mirror). */
@@ -304,6 +313,10 @@ export function decodeStoryState(ram: Uint8Array, map: RevisionMap = MAP_REV01):
   }
   return readStoryStores(ram, map);
 }
+
+/** The names of the weapons a ship carries, from the cartridge's own shop list. */
+const weaponNames = (rom: Uint8Array | undefined, mask: number): string[] =>
+  (rom && portFacts(rom)?.weapons.flatMap((w, i) => (mask & (1 << i) ? [w.name] : []))) || [];
 
 /** Cubic metres a cargo pod takes. */
 const POD_ROOM = 50;
@@ -402,11 +415,12 @@ export function decodeGameState(ram: Uint8Array, rom?: Uint8Array, map: Revision
           shieldClass: view.u8(use("shieldClass").addr),
           armorClass: view.u8(use("armorClass").addr),
           weaponId: view.u8(use("weaponId").addr),
-          cargoPods: view.u16(use("cargoPods").addr),
+          weapons: weaponNames(rom, view.u8(map.fields.weaponId.addr)),
+          cargoPods: view.u8(use("cargoPods").addr),
           massTons: view.u16(use("massTons").addr),
           acceleration: view.u16(use("acceleration").addr),
           holdUsed: view.u16(use("holdUsed").addr) / 10,
-          holdRoom: view.u16(map.fields.cargoPods.addr) * POD_ROOM,
+          holdRoom: view.u8(map.fields.cargoPods.addr) * POD_ROOM,
           armorPoints: view.u16(use("armorPoints").addr),
           shieldPoints: view.u16(use("shieldPoints").addr),
           systems: SYSTEM_NAMES.map((_, i) => view.u8(use("systemEfficiency").addr + i)),

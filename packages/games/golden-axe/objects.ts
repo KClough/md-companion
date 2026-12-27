@@ -19,10 +19,14 @@ export class GoldenAxeLines extends WideRenderer {
 
   // Both rows are transparent plane A art. Moving rectangular strips of the
   // composed picture would take scenery and pieces of fighters along with them.
-  static moveCounters(renderer: GoldenAxeLines, row: number, backdrop: number): void {
+  // With `edges` they go to the edges, otherwise to the middle of the wide picture, which at a stage's end is not
+  // where the console's picture is.
+  static moveCounters(renderer: GoldenAxeLines, row: number, backdrop: number, edges: boolean): void {
     const { left, outWidth, seenWidth, pixels } = renderer;
-    const inset = Math.max(0, Math.ceil((outWidth - seenWidth) / 2));
-    if (inset >= left) return;
+    const middle = (outWidth - 320) >> 1;
+    const inset = edges ? Math.min(middle, Math.max(0, Math.ceil((outWidth - seenWidth) / 2))) : middle;
+    const last = inset < middle ? outWidth - 320 - inset : middle;
+    if (inset === left && last === left) return;
     const a = renderer.planeA;
     const b = renderer.planeB;
     const sprites = renderer.sprites;
@@ -34,7 +38,7 @@ export class GoldenAxeLines extends WideRenderer {
     }
     for (let i = 0; i < 320; i++) {
       const pixel = a[left + i];
-      if (pixel & 15) pixels[row + (i < 160 ? inset : outWidth - 320 - inset) + i] = colours[pixel & 63];
+      if (pixel & 15) pixels[row + (i < 160 ? inset : last) + i] = colours[pixel & 63];
     }
   }
 }

@@ -32,6 +32,18 @@ export class SizeChooser {
   }
 }
 
+/**
+ * Pixels left of the console's picture, `own` wide, in a picture `spare` wider, with the camera `at` pixels into a
+ * stage `length` long. The console's picture is centred where the stage goes on to both sides. Near an end the wide
+ * picture stops there, and the extra width goes to the other side. A stage shorter than the wide picture is centred
+ * in it.
+ */
+export function before(own: number, spare: number, length: number, at: number): number {
+  const view = own + spare;
+  const left = length <= view ? ((view - length) >> 1) + at : Math.max(at + view - length, Math.min(spare >> 1, at));
+  return Math.max(0, Math.min(spare, left));
+}
+
 /** Sets the renderer for the size chosen: the console's picture alone, or centred in the wide view (also shared/blockmap.ts).
  * `rows`: lines in the console's own picture, for a game that draws 240. */
 export function showSize(

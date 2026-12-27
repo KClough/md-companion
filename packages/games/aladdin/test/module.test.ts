@@ -1,4 +1,4 @@
-// Aladdin: the module is the catalogue line with a wide view, four Tweaks and a status panel; it
+// Aladdin: the module is the catalogue line with a wide view, four Tweaks and its pages; it
 // recognises a local game file (found by library.ts; skipped without it); each Tweak fits the ROM
 // and, by buttons from power-on, keeps what it says it keeps while the original game loses it.
 
@@ -18,7 +18,7 @@ import { RAM, aladdinView } from "../status.ts";
 
 const found = findGames().find((g) => g.known.game.id === "aladdin");
 
-test("the module is the catalogue line with a wide view, four Tweaks and a status panel", () => {
+test("the module is the catalogue line with a wide view, four Tweaks and its pages", () => {
   assert.equal(game.id, aladdin.id);
   assert.equal(game.title, aladdin.title);
   assert.equal(typeof game.wideView, "function");
@@ -31,7 +31,7 @@ test("the module is the catalogue line with a wide view, four Tweaks and a statu
   const known = GAMES.find((g) => g.game.id === "aladdin")!;
   assert.deepEqual(
     known.pagePanels!.panels.map((p) => p.id),
-    ["status"],
+    ["status", "map", "foes", "guardian", "pedlar"],
   );
 });
 

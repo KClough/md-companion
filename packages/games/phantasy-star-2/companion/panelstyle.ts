@@ -12,6 +12,9 @@ export const PS2_PANEL_TEXT: PanelStyleText = {
   ...PS_PANEL_TEXT,
   bodyMm: 5.2,
   headMm: 6.4,
+  // Its 1 is narrower than the other digits: every number is set close, none of the pages is a table of digits.
+  digitColumns: [],
+  buttons: [...PS_PANEL_TEXT.buttons, ".ps2-plan nav button", ".ps2-guide nav button", ".ps2-near"],
   // Levels and the figures inside the hit point bars at the body Size too (the plain look draws them
   // between Sizes). A card narrower than its three columns need in the game's letters (the column
   // beside the game on a PC) puts its bars under the name and "Next:" under them, their figures at the small Size, and in
@@ -19,6 +22,8 @@ export const PS2_PANEL_TEXT: PanelStyleText = {
   // narrower letters still fit.
   extraCss: (on, surface) => `${PS_PANEL_TEXT.extraCss?.(on, surface) ?? ""}
   ${on} :is(.ps4-party .bar em, .ps4-party .who small) { font-size: var(--gs-body); }
+  ${on} .p4 .t5, ${on} .p4 .t5 * { font-size: var(--gs-head); }
+  ${on} :is(.ps2-plan, .ps2-guide) nav button.set { color: #fff36b; }
   ${on} .ps4-party { container-type: inline-size; font-size: var(--gs-body); }
   @container (max-width: 23em) {
     ${on} .ps4-party:not(.battle) .card { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); row-gap: calc(var(--mm) * 0.8); max-height: none; }

@@ -33,6 +33,8 @@ export const RAM = {
   p2Map: 0x8586,
   p1MapLevel: 0x912c,
   p2MapLevel: 0x912e,
+  highestLevel: 0x9132,
+  levelSeeds: 0x9136,
   visitedCover: 0x91ec,
   revealedCover: 0x92a2,
   p1Active: 0xa248,
@@ -45,7 +47,7 @@ export const RAM = {
   p2Level: 0xa326,
 } as const;
 
-/** Cell kinds sent to the Map panel: 0 unseen, 1 sky/void, 2 ground, 3 water. */
+/** Cell kinds sent to the Map panel: 0 unseen, 1 open space, 2 ground, 3 water. */
 export const CELL_UNSEEN = 0;
 export const CELL_VOID = 1;
 export const CELL_GROUND = 2;
@@ -76,11 +78,16 @@ function i8(ram: Uint8Array, addr: number): number {
   return (ram[addr] << 24) >> 24;
 }
 
-/** Classifies a raw 16-bit map cell word into sky/void, water, or solid ground. */
+/**
+ * Classifies a raw 16-bit map cell word into open space, water, or ground. `$22` is the one empty
+ * tile (the game's own map leaves it out, ROM $0079CC); `$52` to `$55` are plain water, the sea of
+ * Level 1 and the lakes of the levels above alike. A path laid over a cell makes it ground.
+ */
 export function classifyTile(word: number): number {
+  if ((word & 0x1f00) !== 0) return CELL_GROUND;
   const id = word & 0x7f;
-  if (id === 0x52 || id === 0x54) return CELL_VOID;
-  if (id === 0x22) return CELL_WATER;
+  if (id === 0x22) return CELL_VOID;
+  if (id >= 0x52 && id <= 0x55) return CELL_WATER;
   return CELL_GROUND;
 }
 
@@ -159,10 +166,66 @@ export function viewportCells(camX: number, camY: number, splitScreen: boolean):
   return { x0, y0, x1, y1 };
 }
 
-/** Reads the raw terrain kind (void, ground, or water) for cell `(col, row)` of Player 1's map. */
+/** Reads the raw terrain kind (space, ground, or water) for cell `(col, row)` of Player 1's map. */
 export function cellKind(ram: Uint8Array, col: number, row: number): number {
   return classifyTile(u16(ram, RAM.p1Map + (row * MAP_COLS + col) * 2));
 }
+
+/** What a small square of 8 x 8 pixels is on the drawn map. The rim is the rock under an island's edge. */
+export const LAND = { space: 0, grass: 1, sand: 2, road: 3, rim: 4, water: 5, none: 6 } as const;
+/** Small squares to one square of the level's map. */
+export const FINE_W = CELL_W / 8;
+export const FINE_H = CELL_H / 8;
+export const FINE = FINE_W * FINE_H;
+/** The drawn map in small squares. */
+export const PLAN_W = MAP_COLS * FINE_W;
+export const PLAN_H = MAP_ROWS * FINE_H;
+
+const GROUND_TILES = 0x09849c;
+const ROAD_TILES = 0x09fe9c;
+/** One byte for each of the 2048 tiles: what walking on it is like (ROM $00E8BC). */
+const TILE_LAND = 0x0adf8e;
+const SHAPES = 128;
+const ROADS = 16;
+
+function landOf(rom: Uint8Array, tile: number): number {
+  const k = rom[TILE_LAND + (tile & 0x7ff)];
+  if (k >= 0x90) return LAND.space;
+  if (k >= 0x80) return LAND.water;
+  if (k >= 0x40) return LAND.rim;
+  return k >= 0x30 ? LAND.road : k >= 0x20 ? LAND.sand : LAND.grass;
+}
+
+/** The land of every kind of map square, small square by small square: the 128 grounds, then the 16 roads laid over them. */
+export function landShapes(rom: Uint8Array): Uint8Array {
+  const out = new Uint8Array((SHAPES + ROADS) * FINE);
+  for (let i = 0; i < SHAPES * FINE; i++) out[i] = landOf(rom, u16(rom, GROUND_TILES + i * 2));
+  out.fill(LAND.none, SHAPES * FINE);
+  for (let i = FINE; i < ROADS * FINE; i++) {
+    const tile = u16(rom, ROAD_TILES + (i - FINE) * 2);
+    if (tile) out[SHAPES * FINE + i] = landOf(rom, tile);
+  }
+  return out;
+}
+
+/** The land of one small square of a map word (bit 7 and bit 12 mirror the ground and the road). */
+export function fineLand(shapes: Uint8Array, word: number, x: number, y: number): number {
+  const road = (word >> 8) & 15;
+  if (road) {
+    const over = shapes[(SHAPES + road) * FINE + y * FINE_W + (word & 0x1000 ? FINE_W - 1 - x : x)];
+    if (over !== LAND.none) return over;
+  }
+  return shapes[(word & 0x7f) * FINE + y * FINE_W + (word & 0x80 ? FINE_W - 1 - x : x)];
+}
+
+/** Set in the word of a square whose path is hidden until a player steps on its start. */
+export const HIDDEN_PATH = 0x4000;
+
+/**
+ * The hole that leads to Level 0, in the game's pixels: in the island in the bottom left corner of
+ * Level 1, which is the same in every game.
+ */
+export const LEVEL_ZERO_HOLE = { x: 384, y: 1592 } as const;
 
 export function levelName(level: number): string {
   if (level === 0) return "Secret Level 0";

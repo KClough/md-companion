@@ -3,6 +3,7 @@
 import { catalogued } from "../catalogue/catalogue.ts";
 import type { GameModule } from "../../machine/src/game.ts";
 import { HOUSE_RULES } from "./houserules.ts";
+import { watch } from "./watch.ts";
 import { wideView } from "./wideview.ts";
 
 const files: Record<string, string> = {
@@ -34,7 +35,10 @@ const base = catalogued({
 export const game: GameModule = {
   ...base,
   wideView,
+  watch,
   houseRules: HOUSE_RULES,
+  buttonNames: { A: "Call, hold or throw Pepelogoo", B: "Strike", C: "Jump, and once more in the air with Pepelogoo", Start: "Items" },
+  touchNames: { A: "Pepe", B: "Strike", C: "Jump" },
   identify(rom) {
     const id = base.identify(rom);
     if (id.support === "supported" || id.support === "not-this-game") return id;

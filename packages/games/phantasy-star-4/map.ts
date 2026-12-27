@@ -60,7 +60,7 @@ export const CHUNK_PIXELS = 32;
 
 const w16 = (ram: Uint8Array, at: number) => (ram[at & 0xffff] << 8) | ram[(at + 1) & 0xffff];
 const hi16 = (ram: Uint8Array, at: number) => (w16(ram, at) << 16) >> 16;
-function sameBytes(a: Uint8Array, b: Uint8Array, n: number): boolean {
+export function sameBytes(a: Uint8Array, b: Uint8Array, n: number): boolean {
   for (let i = 0; i < n; i++) if (a[i] !== b[i]) return false;
   return true;
 }

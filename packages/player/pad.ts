@@ -74,7 +74,7 @@ export interface PadParts {
   quickLoad: () => Promise<boolean>;
   stepStateSlot: (step: number) => Promise<void>;
   toggleCompanion: () => void;
-  stepPanels: (delta: number) => void;
+  stepPanels: (delta: number, alone: boolean) => void;
   stepDown: () => void;
   stepHeld: () => void;
   stepUp: () => void;
@@ -91,22 +91,33 @@ export class PanelTriggers {
   private chord = false;
   private prev = false;
   private next = false;
+  /** Of the steps last given: no other shoulder button was down at any time during the press (otherShoulder). */
+  alone = true;
+  private crowded = false;
   /** The steps (-1 left, +1 right) to make this frame, given the actions held; `allow` false (a swallowed pad) makes none. */
-  update(acts: ReadonlySet<string>, allow = true): number[] {
+  update(acts: ReadonlySet<string>, allow = true, others = false): number[] {
     const prev = acts.has("panelPrev");
     const next = acts.has("panelNext");
     if (prev && next) this.chord = true;
+    if (others) this.crowded = true;
+    this.alone = !this.crowded;
     const steps = [];
     if (allow && !this.chord) {
       if (this.prev && !prev) steps.push(-1);
       if (this.next && !next) steps.push(1);
     }
-    if (!prev && !next) this.chord = false;
+    if (!prev && !next) this.chord = this.crowded = false;
     this.prev = prev;
     this.next = next;
     return steps;
   }
 }
+
+/** True while a shoulder button is held that is not itself Panel left or Panel right: whatever it does, it makes a chord with them. */
+export function otherShoulder(held: ReadonlySet<string>, padMap: Pick<Keymap, "codes">): boolean {
+  return SHOULDERS.some((code) => held.has(code) && !padMap.codes("panelPrev").includes(code) && !padMap.codes("panelNext").includes(code));
+}
+const SHOULDERS = ["4", "5", "6", "7"];
 
 export function padInput(parts: PadParts) {
   const {
@@ -146,6 +157,7 @@ export function padInput(parts: PadParts) {
     const chords = { save: false, load: false, prev: false, next: false };
     let navBits = 0;
     let name = "";
+    let sticks = { x: 0, y: 0, rightX: 0, rightY: 0 };
     const acts = new Set<string>();
     const press = new Set<string>();
     const raw = new Set<string>();
@@ -154,6 +166,8 @@ export function padInput(parts: PadParts) {
       if (!pad) continue;
       name = padLabel(pad);
       flick |= stick.flick(pad, parts.rightStick);
+      const [x = 0, y = 0, rightX = 0, rightY = 0] = pad.axes;
+      if (Math.max(Math.abs(x), Math.abs(y), Math.abs(rightX), Math.abs(rightY)) > 0.1) sticks = { x, y, rightX, rightY };
       const b = (i: number) => !!pad.buttons[i] && pad.buttons[i].pressed;
       // The console's buttons and the player's own, as mapped (Controls page; by default the
       // right shoulder fast forwards and the left rewinds).
@@ -177,6 +191,7 @@ export function padInput(parts: PadParts) {
     fast = acts.has("fast");
     rewind = acts.has("rewind");
     input.padRaw = raw;
+    input.sticks = sticks;
     input.padName = name;
     input.padNavBits = navBits;
     const sys = system.update(back, start, guide, markButton && settings.markbutton === "on", chords);
@@ -283,7 +298,7 @@ export function padInput(parts: PadParts) {
       else if (action === "companion") toggleCompanion();
       else if (action === "map") toggleQuick();
     }
-    for (const delta of triggers.update(acts, !input.padSwallow)) stepPanels(delta);
+    for (const delta of triggers.update(acts, !input.padSwallow, otherShoulder(raw, padMap))) stepPanels(delta, triggers.alone);
     padActsWas = acts;
     input.padMask = mask;
     if (settings.fastButton === "steps") {

@@ -49,26 +49,23 @@ const LIST = 0x26;
 const POS_X = 0x08;
 const POS_Y = 0x0a;
 
-/** Bytes at a 68000 address, in work RAM when the bank is $FF and in the ROM otherwise. */
-function view(rom: Uint8Array, ram: Uint8Array, addr: number, n: number): Uint8Array | null {
+// The cells of both planes are read thousands of times a frame, so the functions below allocate nothing.
+
+/** True where `n` bytes can be read at a 68000 address: in work RAM when the bank is $FF, in the ROM otherwise. */
+function readable(rom: Uint8Array, ram: Uint8Array, addr: number, n: number): boolean {
   const a = addr >>> 0;
-  if ((a & 0x00ff0000) === 0x00ff0000) {
-    const o = a & 0xffff;
-    if (o + n > ram.length) return null;
-    return ram.subarray(o, o + n);
-  }
-  if (a >>> 24 === 0 && a + n <= rom.length) return rom.subarray(a, a + n);
-  return null;
+  if ((a & 0x00ff0000) === 0x00ff0000) return (a & 0xffff) + n <= ram.length;
+  return a >>> 24 === 0 && a + n <= rom.length;
 }
 
 function wordAt(rom: Uint8Array, ram: Uint8Array, addr: number): number {
-  const s = view(rom, ram, addr, 2);
-  return s ? word(s, 0) : 0xffff;
+  if (!readable(rom, ram, addr, 2)) return 0xffff;
+  return (addr & 0x00ff0000) === 0x00ff0000 ? word(ram, addr & 0xffff) : word(rom, addr >>> 0);
 }
 
 function longAt(rom: Uint8Array, ram: Uint8Array, addr: number): number {
-  const s = view(rom, ram, addr, 4);
-  return s ? long(s, 0) : 0;
+  if (!readable(rom, ram, addr, 4)) return 0;
+  return (addr & 0x00ff0000) === 0x00ff0000 ? long(ram, addr & 0xffff) : long(rom, addr >>> 0);
 }
 
 function mod(n: number, m: number): number {
@@ -85,10 +82,16 @@ function mod(n: number, m: number): number {
  * and so here.
  */
 export function edgeCell(n: number, size: number, first: number, last: number): [number, boolean] {
+  const c = edge(n, size, first, last);
+  return c < 0 ? [~c, true] : [c, false];
+}
+
+/** `edgeCell` as one number: the cell, or its complement (`~`) when it is read flipped. */
+function edge(n: number, size: number, first: number, last: number): number {
   const copy = Math.floor(first / size);
-  if (Math.floor(last / size) !== copy) return [mod(n, size), false];
+  if (Math.floor(last / size) !== copy) return mod(n, size);
   const m = mod(n - copy * size, size * 2);
-  return m < size ? [m, false] : [size * 2 - 1 - m, true];
+  return m < size ? m : ~(size * 2 - 1 - m);
 }
 
 /**
@@ -116,10 +119,10 @@ export function layoutEntry(
   const x1 = Math.max(x, seen ? seen[0] : x);
   const y0 = Math.min(y, seen ? seen[1] : y);
   const y1 = Math.max(y, seen ? seen[1] : y);
-  const [cx, fx] = edgeCell(cellX, width * 16, x0 >> 3, (x1 + SCREEN_WIDTH - 1) >> 3);
-  const [cy, fy] = edgeCell(cellY, height * 16, y0 >> 3, (y1 + SCREEN_HEIGHT - 1) >> 3);
-  const value = inside(rom, ram, base, width, cx, cy);
-  return fx || fy ? (value ^ (fx ? 0x0800 : 0) ^ (fy ? 0x1000 : 0)) & 0xffff : value;
+  const ex = edge(cellX, width * 16, x0 >> 3, (x1 + SCREEN_WIDTH - 1) >> 3);
+  const ey = edge(cellY, height * 16, y0 >> 3, (y1 + SCREEN_HEIGHT - 1) >> 3);
+  const value = inside(rom, ram, base, width, ex < 0 ? ~ex : ex, ey < 0 ? ~ey : ey);
+  return value ^ (ex < 0 ? 0x0800 : 0) ^ (ey < 0 ? 0x1000 : 0);
 }
 
 /** The name-table word of a cell inside the map, overlays included. */
@@ -134,36 +137,30 @@ function inside(rom: Uint8Array, ram: Uint8Array, base: number, width: number, c
   if ((mapWord & 0x0400) === 0) {
     value = (mapWord & 0x0800) !== 0 ? 0x8000 : 0;
   } else {
-    const block = view(rom, ram, longAt(rom, ram, long(ram, BLOCK_TABLE) + (mapWord & 0xff) * 4), 0x200);
-    if (!block) return 0;
+    const block = longAt(rom, ram, long(ram, BLOCK_TABLE) + (mapWord & 0xff) * 4);
+    if (!readable(rom, ram, block, 0x200)) return 0;
     const h = (mapWord & 0x0200) !== 0;
     const v = (mapWord & 0x0100) !== 0;
     const sx = h ? 15 - ix : ix;
     const sy = v ? 15 - iy : iy;
-    value = (word(block, (sy * 16 + sx) * 2) ^ (h ? 0x0800 : 0) ^ (v ? 0x1000 : 0)) & 0xffff;
+    value = (wordAt(rom, ram, block + (sy * 16 + sx) * 2) ^ (h ? 0x0800 : 0) ^ (v ? 0x1000 : 0)) & 0xffff;
   }
   if ((mapWord & 0x8000) === 0) return value;
   const ow = wordAt(rom, ram, long(ram, base + OVERLAY) + (by * width + bx) * 2);
-  const entries: number[] = [];
-  if ((mapWord & 0x4000) === 0) {
-    if (ow !== 0xffff) entries.push(ow);
-  } else {
-    const start = long(ram, base + LIST) + ow;
-    for (let i = 0; i < 64; i++) {
-      const e = wordAt(rom, ram, start + i * 2);
-      if (e === 0xffff) break;
-      entries.push(e);
-    }
-  }
+  const listed = (mapWord & 0x4000) !== 0;
+  const start = listed ? long(ram, base + LIST) + ow : 0;
   const pics = long(ram, OVERLAY_PICS);
-  for (const e of entries) {
+  for (let i = 0; i < (listed ? 64 : 1); i++) {
+    const e = listed ? wordAt(rom, ram, start + i * 2) : ow;
+    if (e === 0xffff) break;
     const x = (e >> 8) & 0xf;
     const y = e >> 12;
     const ptr = longAt(rom, ram, pics + (e & 0xff) * 4);
-    const head = view(rom, ram, ptr, 2);
-    if (!head || head[0] === 0 || head[1] === 0) continue;
-    if (ix < x || iy < y || ix >= x + head[0] || iy >= y + head[1]) continue;
-    value = wordAt(rom, ram, ptr + 2 + ((iy - y) * head[0] + (ix - x)) * 2);
+    if (!readable(rom, ram, ptr, 2)) continue;
+    const head = wordAt(rom, ram, ptr);
+    const wide = head >> 8;
+    if (ix < x || iy < y || ix >= x + wide || iy >= y + (head & 0xff)) continue;
+    value = wordAt(rom, ram, ptr + 2 + ((iy - y) * wide + (ix - x)) * 2);
   }
   return value;
 }

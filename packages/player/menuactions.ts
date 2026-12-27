@@ -9,6 +9,7 @@ import type { MenuNav } from "./menu.ts";
 import type { TestReport } from "./report.ts";
 import { REWIND_CHOICES, rewindCapacity } from "./rewind.ts";
 import type { RewindHistory } from "./rewind.ts";
+import { autoToContinue } from "./autosave.ts";
 import type { AutoInfo } from "./autosave.ts";
 import type { PlayerState, SpeedState } from "./state.ts";
 import type { ExtraSetting, PageLayout } from "./types.ts";
@@ -35,6 +36,8 @@ export interface ActionParts {
   remember: (key: string, value: string) => void;
   keepMaps: () => void;
   lendQuickKey: () => void;
+  /** The default keys and buttons follow the tweaks as set (tweakpatch.ts). */
+  syncTweakButtons: () => void;
   // the menu
   ask: (title: string, body: string, yes: string, run: () => void, no?: string) => void;
   confirmYes: () => void;
@@ -63,10 +66,12 @@ export interface ActionParts {
   flushSaves: () => Promise<void>;
   saveFailed?: () => boolean;
   willSaveExit: () => boolean;
+  /** True when the game comes back where it was left, so leaving asks nothing. */
+  comesBack: () => boolean;
   saveState: (slot: string) => Promise<boolean>;
   loadState: (slot: string) => Promise<boolean>;
   /** Loads the Exit state (saves.ts). */
-  loadExitState: () => Promise<"none" | "loaded" | "bad">;
+  loadExitState: () => Promise<"none" | "loaded" | "bad" | "asked">;
   undoLoadState: () => Promise<boolean>;
   undoSaveState: () => Promise<boolean>;
   loadAuto: (n: number) => Promise<boolean>;
@@ -96,6 +101,7 @@ export function menuActions(parts: ActionParts) {
     remember,
     keepMaps,
     lendQuickKey,
+    syncTweakButtons,
   } = parts;
   const {
     ask,
@@ -161,15 +167,10 @@ export function menuActions(parts: ActionParts) {
       fastForward.fastToggle = false;
       fastForward.stepPressAt = 0;
       showBadge();
-    } else if (
-      key === "fastSpeed" ||
-      key === "gameSpeed" ||
-      key === "skipOpening" ||
-      key === "autosave" ||
-      key === "slowdown" ||
-      key.startsWith("house.")
-    ) {
+    } else if (["fastSpeed", "gameSpeed", "skipOpening", "autosave", "slowdown", "messages", "evenScroll"].includes(key)) {
       // read by the main loop every frame; nothing to redo now
+    } else if (key.startsWith("house.")) {
+      syncTweakButtons(); // the rest is read by the main loop every frame
     } else if (key === "filter" || key === "effect" || key === "strength") {
       applyPicture();
       log(
@@ -227,16 +228,19 @@ export function menuActions(parts: ActionParts) {
     } else if (id === "savereport") saveReport();
     else if (runFolderAction(id, say, renderMenu)) return;
     else if (id === "closegame") {
+      const change = () => leave(() => (location.href = "/?choose=1"));
+      if (parts.comesBack()) return change();
       ask(
         CLOSE_GAME_CONFIRM.title,
         parts.willSaveExit() ? CLOSE_GAME_CONFIRM.kept : CLOSE_GAME_CONFIRM.body,
         CLOSE_GAME_CONFIRM.yes,
-        () => leave(() => (location.href = "/?choose=1")),
+        change,
         CLOSE_GAME_CONFIRM.no,
       );
     } else if (id === "quitapp") {
       const quit = quitAction();
-      if (quit) {
+      if (quit && parts.comesBack()) leave(quit);
+      else if (quit) {
         ask(
           QUIT_APP_CONFIRM.title,
           parts.willSaveExit() ? QUIT_APP_CONFIRM.kept : QUIT_APP_CONFIRM.body,
@@ -269,9 +273,9 @@ export function menuActions(parts: ActionParts) {
       chooseSlot(slot);
       nav.push("slotpage", slotWhen(slot) ? "load" : "save");
       renderMenu();
-    } else if (id === "continue" && autos().length) {
+    } else if (id === "continue" && autoToContinue(autos())) {
       // On the title screen nothing is lost by loading, so there is no question first.
-      const n = autos()[0].auto;
+      const n = autoToContinue(autos())!.auto;
       closeMenu();
       void loadAuto(n);
     } else if (id === "exitstate") {

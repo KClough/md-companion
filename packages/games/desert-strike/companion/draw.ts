@@ -6,7 +6,7 @@
 import { sentenceCase } from "../../shared/sentencecase.ts";
 import { drawArrow } from "../../shared/arrow.ts";
 import { markKey } from "../panels.ts";
-import type { LegendLine, LevelView, StatusView } from "../panels.ts";
+import type { LegendLine, LevelView, MapExtras, StatusView } from "../panels.ts";
 
 /** Nothing, sea, coast, land (LevelView.squares). */
 export const LEVEL_COLOURS = ["#0b0d12", "#1f4f7a", "#7a8a5a", "#b59a62"];
@@ -277,4 +277,80 @@ export function drawMarks(
 /** The helicopter's arrow is four squares long, and never shorter than 14 canvas pixels. */
 export function arrowLength(cell: number): number {
   return Math.max(14, Math.round(cell * 4));
+}
+
+/** The keys of the two kinds of mark a MapExtras adds to the key. */
+export const ZONE_KEY = "zone";
+export const KEEP_KEY = "keep";
+
+/** A red cross: what must not be shot. */
+export function drawKeep(ctx: CanvasRenderingContext2D, x: number, y: number, across: number): void {
+  const r = across / 2;
+  ctx.save();
+  for (const [width, colour] of [
+    [across / 2.4, "#ffffff"],
+    [across / 5, "#e00000"],
+  ] as const) {
+    ctx.beginPath();
+    ctx.lineWidth = Math.max(1, Math.round(width));
+    ctx.strokeStyle = colour;
+    ctx.moveTo(x - r, y - r);
+    ctx.lineTo(x + r, y + r);
+    ctx.moveTo(x + r, y - r);
+    ctx.lineTo(x - r, y + r);
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+
+const ring = (ctx: CanvasRenderingContext2D, [x, y]: [number, number], r: number, width: number, colour: string) => {
+  ctx.beginPath();
+  ctx.arc(x, y, r, 0, Math.PI * 2);
+  ctx.lineWidth = width;
+  ctx.strokeStyle = colour;
+  ctx.stroke();
+};
+
+/**
+ * A MapExtras on any map. Under the marks (`over` false): the danger zones. Over them: what makes
+ * the zones (an orange ring), what must not be shot, what the mission shown alone counts, and the way
+ * to fuel. `unit` is a mark's size in canvas pixels.
+ */
+export function drawExtras(
+  ctx: CanvasRenderingContext2D,
+  v: LevelView,
+  extras: MapExtras,
+  place: (x: number, y: number) => [number, number],
+  unit: number,
+  look: MapLook,
+  over: boolean,
+): void {
+  const alone = look.only >= 0;
+  ctx.save();
+  if (!over) {
+    if (!look.hidden.includes(ZONE_KEY))
+      for (const [x, y, side] of extras.zones) {
+        const [x0, y0] = place(x, y);
+        const [x1, y1] = place(x + side, y + side);
+        ctx.fillStyle = "rgba(255, 40, 0, 0.3)";
+        ctx.fillRect(x0, y0, x1 - x0, y1 - y0);
+      }
+    return void ctx.restore();
+  }
+  const line = Math.max(2, Math.round(unit / 4));
+  if (!look.hidden.includes(ZONE_KEY) && !alone) for (const [x, y] of extras.zoneAt) ring(ctx, place(x, y), unit * 1.5, line, "#ff8000");
+  if (!look.hidden.includes(KEEP_KEY)) for (const [x, y] of extras.keep) drawKeep(ctx, ...place(x, y), unit * 1.2);
+  const mission = alone ? v.legend?.[look.only]?.mission : 0;
+  if (mission) for (const [x, y] of extras.needs[mission] ?? []) ring(ctx, place(x, y), unit * 1.4, line, "#ffffff");
+  if (extras.way && v.at) {
+    const [x, y] = place(...extras.way);
+    ctx.beginPath();
+    ctx.moveTo(...place(v.at.x, v.at.y));
+    ctx.lineTo(x, y);
+    ctx.lineWidth = line;
+    ctx.strokeStyle = "#ffd60a";
+    ctx.stroke();
+    ring(ctx, [x, y], unit * 1.5, line, "#ffd60a");
+  }
+  ctx.restore();
 }

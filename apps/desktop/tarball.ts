@@ -1,11 +1,13 @@
 // Writes a folder as a .tar.gz whose files carry Linux permissions. Windows keeps no "may run" bit,
 // so a Linux build packed there and copied as it is would not start; the archive marks the programs
-// as runnable, and the Deck's own file manager unpacks it with that mark kept.
+// as runnable, and the Deck's own file manager unpacks it with that mark kept. Every entry has one fixed
+// time and no owner name, so the archive says nothing of the machine it was made on.
 import { createReadStream, createWriteStream, readdirSync, statSync } from "node:fs";
 import { join, relative } from "node:path";
 import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { createGzip } from "node:zlib";
+import { TIME } from "./ziplist.ts";
 
 /** The files of an Electron Linux build that are started as programs: they get mode 755. */
 export const RUNNABLE = new Set(["MDCompanion", "chrome-sandbox", "chrome_crashpad_handler"]);
@@ -58,16 +60,16 @@ function* entries(root: string, dir: string): Generator<{ path: string; name: st
 }
 
 async function* tarStream(folder: string, top: string): AsyncGenerator<Buffer> {
-  yield tarHeader(`${top}/`, 0, 0o755, statSync(folder).mtimeMs / 1000, true);
+  yield tarHeader(`${top}/`, 0, 0o755, TIME, true);
   for (const entry of entries(folder, folder)) {
-    const info = statSync(entry.path);
     const name = `${top}/${entry.name}`;
     if (entry.folder) {
-      yield tarHeader(name, 0, 0o755, info.mtimeMs / 1000, true);
+      yield tarHeader(name, 0, 0o755, TIME, true);
       continue;
     }
+    const info = statSync(entry.path);
     const base = entry.name.slice(entry.name.lastIndexOf("/") + 1);
-    yield tarHeader(name, info.size, RUNNABLE.has(base) ? 0o755 : 0o644, info.mtimeMs / 1000, false);
+    yield tarHeader(name, info.size, RUNNABLE.has(base) ? 0o755 : 0o644, TIME, false);
     for await (const chunk of createReadStream(entry.path)) yield chunk as Buffer;
     if (info.size % 512) yield Buffer.alloc(512 - (info.size % 512));
   }

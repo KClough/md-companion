@@ -74,7 +74,7 @@ test("battle grid names the nearest unit, tracks the cursor and leaves town goal
   const d = load("battle1"),
     v = view(d);
   assert.ok(pagePanels.margin);
-  assert.equal(pagePanels.follow!(v), "roster");
+  assert.equal(pagePanels.follow!(v), "battle");
   assert.equal(v.goal, null);
   const list = byCursor(v.field!, v);
   assert.equal(list.length, 14);

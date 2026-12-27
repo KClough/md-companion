@@ -5,7 +5,7 @@
 //
 // A game whose wide view moves no status display only draws one inside the console's own picture,
 // so its column need only stay outside that. A game that moves one (status bars to the edges, a
-// status panel to the right edge) is run from each of its saved states twice, with the display
+// status panel to the right edge) is told where the column stands, as the page tells it, and is run from each of its saved states twice, with the display
 // moved and left in the middle, and the column's pixels compared: any display under the column
 // would differ. Controls move Starflight's column onto its surface gauge, Shadowrun's onto its panel
 // and Wonder Boy in Monster World's onto its status bar in the top-left corner, to show the check sees.
@@ -42,13 +42,13 @@ type Screen = (typeof SCREENS)[number];
 function column(
   id: string,
   s: Screen,
-  inset = known(id).pagePanels!.oneScreenTabs?.inset ?? 0,
   side = known(id).pagePanels!.oneScreenTabs?.side,
+  clear = known(id).pagePanels!.oneScreenTabs?.clear,
 ) {
   const count = known(id).pagePanels!.panels.length + 1;
   const picture = { left: 0, right: s.width, gamePx: s.zoom };
   const top = known(id).pagePanels!.oneScreenTabs?.top;
-  const t = tabLayout({ width: s.width, height: s.height, dpr: 1, touch: true, count, picture, inset, side, top });
+  const t = tabLayout({ width: s.width, height: s.height, dpr: 1, touch: true, count, picture, clear, side, top });
   assert.ok(t, `${id} at ${s.name}: the squares fit`);
   return {
     left: Math.floor(t.x / s.zoom),
@@ -56,6 +56,8 @@ function column(
     top: Math.floor(Math.min(...t.ys) / s.zoom),
     bottom: Math.ceil((Math.max(...t.ys) + t.side) / s.zoom),
     px: t.side,
+    /** What the page tells the picture of the column (overlayer.ts): a game may keep its display that far in. */
+    inset: t.rightTabInset,
   };
 }
 
@@ -77,6 +79,7 @@ test("letters: one each, two where titles share the first", () => {
   assert.deepEqual(tabLetters(titles("starflight")), ["MA", "B", "MI", "P", "L", "S"]);
   assert.deepEqual(tabLetters(titles("phantasy-star-4")), ["M", "B", "P", "I", "Q"]);
   assert.deepEqual(tabLetters(titles("shadowrun")), ["M", "G", "ST", "T", "L", "P", "SH", "R"]);
+  assert.deepEqual(tabLetters(titles("speedball-2")), ["SQ", "N", "MT", "SE", "MR", "F"]);
   for (const k of tabbed) {
     const letters = tabLetters(titles(k.game.id));
     assert.equal(new Set(letters).size, letters.length, `${k.game.id}: ${letters.join(" ")} tell the panels apart`);
@@ -93,7 +96,9 @@ test("a game that moves no status display: the column stays outside the console'
       const consoleLeft = (640 - SCREEN_WIDTH) / 2;
       const outside = c.left >= consoleLeft + SCREEN_WIDTH || c.right <= consoleLeft;
       assert.ok(outside, `${k.game.id} at ${s.name}: column at game pixels ${c.left} to ${c.right}`);
-      assert.ok(c.px >= 7 * (s.height / 69) - 1, `${k.game.id} at ${s.name}: squares of ${c.px} CSS pixels`);
+      // 7 mm each; nine squares fill the whole edge and come a little smaller.
+      const least = k.pagePanels!.panels.length > 7 ? 6 : 7;
+      assert.ok(c.px >= least * (s.height / 69) - 1, `${k.game.id} at ${s.name}: squares of ${c.px} CSS pixels`);
     }
   }
 });
@@ -102,6 +107,38 @@ test("a game whose wide view moves a status panel to the right edge has its colu
   for (const k of tabbed) {
     const rules = k.game.wideView?.(new Genesis(new Uint8Array(0x10000), { render: drawWide }));
     if (rules?.panelAtRight !== undefined) assert.equal(k.pagePanels!.oneScreenTabs!.side, "left", k.game.id);
+  }
+});
+
+test("on a 768 x 432 page (1920 x 1080 at zoom 4) the column stands at the screen's edge and off each game's display", () => {
+  // The rows its display takes at the right edge of a 480 x 270 picture, read off the wide picture with the display moved.
+  const displays: [string, [number, number][]][] = [
+    [
+      "alien-3",
+      [
+        [19, 51],
+        [227, 251],
+      ],
+    ],
+    ["quackshot", [[238, 270]]],
+    ["alex-kidd-enchanted-castle", []],
+  ];
+  for (const [id, rows] of displays) {
+    const { oneScreenTabs, panels } = known(id).pagePanels!;
+    const count = panels.length + 1;
+    const t = tabLayout({
+      width: 768,
+      height: 432,
+      dpr: 2.5,
+      touch: true,
+      count,
+      picture: { left: 0, right: 768, gamePx: 1.6 },
+      ...oneScreenTabs,
+    })!;
+    assert.deepEqual([t.side, t.x + t.side + t.gap], [44, 768], `${id}: 44 points wide, at the edge`);
+    for (const y of t.ys)
+      for (const [first, end] of rows) assert.ok(y + t.side <= first * 1.6 || y >= end * 1.6, `${id}: a square at ${y}`);
+    if (!rows.length) assert.equal(t.ys.at(-1)! + t.side + t.gap, 432, `${id}: from the foot, as before`);
   }
 });
 
@@ -129,21 +166,25 @@ function underColumn(
   id: string,
   state: string,
   s: Screen,
-  inset?: number,
   side?: "left" | "right",
+  clear?: { top?: number; bottom?: number },
   frames = 120,
 ): { differ: number; wide: boolean } {
   const k = known(id);
   const rom = romOf(id)!;
   const cartridge = readCartridge(rom, k.game.cartridge);
   const version = versionRegister(resolveConsole(k.game.region?.(rom), cartridge.regions, undefined));
+  const c = column(id, s, side, clear);
   const run = (moved: boolean) => {
     const m = new Genesis(rom, { render: drawWide, cartridge, sixButton: k.game.sixButton, version, battery: true });
-    m.restore(decodeState(new Uint8Array(readFileSync(state))) as MachineState);
+    // A state from a slot of the app holds the machine beside the app's own facts.
+    const kept = decodeState(new Uint8Array(readFileSync(state))) as MachineState & { machine?: MachineState };
+    m.restore(kept.machine ?? kept);
     const rules = k.game.wideView!(m)!;
     rules.viewWidth = 640;
     rules.viewHeight = s.height / s.zoom;
     mover(rules)!(rules, moved);
+    wideRenderer(m)!.rightTabInset = c.inset;
     for (let f = 0; f < frames; f++) {
       rules.beforeFrame();
       m.setButtons(0, 0);
@@ -155,7 +196,6 @@ function underColumn(
   const b = run(false);
   const wide = a.outWidth === 640 && a.outHeight === s.height / s.zoom;
   if (!wide) return { differ: 0, wide };
-  const c = column(id, s, inset, side);
   let differ = 0;
   for (let y = c.top; y < c.bottom; y++)
     for (let x = c.left; x < c.right; x++) if (a.pixels[y * 640 + x] !== b.pixels[y * 640 + x]) differ++;
@@ -181,11 +221,11 @@ for (const k of tabbed) {
 }
 
 const sfSurface = localPath("states/starflight/surface_tv_start.state");
-test("control: Starflight's column at the very edge would cover the surface gauge", {
+test("control: Starflight's column at the right edge would cover the surface gauge", {
   skip: !romOf("starflight") ? "no Starflight ROM" : !existsSync(sfSurface) ? "no saved state surface_tv_start" : false,
 }, () => {
   for (const s of SCREENS)
-    assert.ok(underColumn("starflight", sfSurface, s, 0).differ > 0, `the gauge under a column at the edge, ${s.name}`);
+    assert.ok(underColumn("starflight", sfSurface, s, "right", {}).differ > 0, `the gauge under a column at the edge, ${s.name}`);
 });
 
 const shadowrunState = localPath("states/shadowrun/sr_o2.state");
@@ -193,7 +233,7 @@ test("control: Shadowrun's column at the right edge would cover its status panel
   skip: !romOf("shadowrun") ? "no Shadowrun ROM" : !existsSync(shadowrunState) ? "no saved state sr_o2" : false,
 }, () => {
   for (const s of SCREENS)
-    assert.ok(underColumn("shadowrun", shadowrunState, s, 0, "right").differ > 0, `the panel under a column at the right, ${s.name}`);
+    assert.ok(underColumn("shadowrun", shadowrunState, s, "right").differ > 0, `the panel under a column at the right, ${s.name}`);
 });
 
 const monsterWorldState = localPath("states/wonder-boy-in-monster-world/castlewall.state");
@@ -206,7 +246,7 @@ test("control: Wonder Boy in Monster World's column at the left, from the top, w
 }, () => {
   for (const s of SCREENS)
     assert.ok(
-      underColumn("wonder-boy-in-monster-world", monsterWorldState, s, 0, "left").differ > 0,
+      underColumn("wonder-boy-in-monster-world", monsterWorldState, s, "left").differ > 0,
       `the bar under a column at the left, ${s.name}`,
     );
 });

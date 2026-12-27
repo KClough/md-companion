@@ -1,6 +1,6 @@
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis } from "../../machine/src/genesis.ts";
-import { GAME_STYLE_EVENT, readGameStyle } from "../shared/gamestyle.ts";
+import { GAME_STYLE_EVENT, hiddenPace, readGameStyle } from "../shared/gamestyle.ts";
 import type { GameStyleFacts } from "../shared/gamestyle.ts";
 import { enemyMeter } from "./status.ts";
 
@@ -33,16 +33,20 @@ export function titleFont(vram: Uint8Array): Uint8Array | null {
   return vram.slice(32, end);
 }
 
-/** The title font from a second machine run from power-on (it is in video memory by frame 91), for a game loaded from a saved position before the title showed. */
-export function fontFromPowerOn(rom: Uint8Array): Uint8Array | null {
-  const scratch = new Genesis(rom);
-  for (let f = 1; f <= 200; f++) {
+/**
+ * The title font from a second machine run from power-on (it is in video memory by frame 91), for a game loaded from
+ * a saved position before the title showed. Runs that machine for up to `frames` more frames.
+ */
+function fontFromPowerOn(scratch: Genesis, frames: number): Uint8Array | null {
+  for (; frames > 0; frames--) {
     scratch.runFrame();
-    const font = f % 10 ? null : titleFont(scratch.vdp.vram);
+    const font = scratch.frame % 10 ? null : titleFont(scratch.vdp.vram);
     if (font) return font;
   }
   return null;
 }
+/** The most frames the second machine runs in all. */
+const SCRATCH_FRAMES = 200;
 
 export function windowStyle(vdp: Genesis["vdp"], font: Uint8Array) {
   if (vdp.reg[18] !== 4 || vdp.vram[0xb001] !== 0x1f || vdp.cram[13] !== 0xeee) return null;
@@ -55,16 +59,21 @@ export const METER = "bloodlines_enemy";
 export function watch(machine: Genesis, feed: WatchFeed): GameWatch {
   let font: Uint8Array | null = null;
   let sent = false;
+  let scratch: Genesis | null = null;
   let booted = false;
+  const pace = hiddenPace(feed, 4);
   let previous = -1;
   const vdp = machine.vdp;
   return {
     afterFrame() {
       if (!font && machine.frame % 10 === 0) font = titleFont(vdp.vram);
       if (feed.holding || vdp.reg[18] !== 4) return;
-      if (!font && !booted) {
-        booted = true;
-        font = fontFromPowerOn(machine.rom);
+      if (!font && !booted && !feed.lookSame) {
+        // A few of its frames for each live one: all at once would stop the game for a moment.
+        scratch ??= new Genesis(machine.rom, { render: false });
+        font = fontFromPowerOn(scratch, pace());
+        booted = !!font || scratch.frame >= SCRATCH_FRAMES;
+        if (booted) scratch = null;
       }
       const enemy = enemyMeter(vdp.vram);
       if (previous !== enemy) {

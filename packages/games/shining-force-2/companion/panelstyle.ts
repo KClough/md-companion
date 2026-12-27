@@ -12,9 +12,10 @@ import { SF2_STYLE } from "../gamestyle.ts";
 export const SF2_PANEL_TEXT: PanelStyleText = {
   bodyMm: 5,
   headMm: 6.2,
-  heads: [".sf2-pp .sf2-where b", ".sf2-pp .sf2-recap h2", ".sf .t5"],
-  small: [".sf .t3"],
+  heads: [".sf2-pp .sf2-where b", ".sf2-pp .sf2-recap h2", ".sf .t5", ".mt-name", ".mt b"],
+  small: [],
   muted: [],
+  digitColumns: [".sf .gd-table span"],
   buttons: [".sf2-pp .fr", ".sf2-pp .rclose"],
   accept: (look) => isBlueBack(look.back) && contrast(look.text, look.back) >= 4.5,
   extraCss: (on, surface) => `
@@ -25,7 +26,7 @@ export const SF2_PANEL_TEXT: PanelStyleText = {
     --raised: var(--gs-back);
     --line: var(--gs-bronze, #884400);
     --text: var(--gs-text);
-    --dim: var(--gs-peach, #eeccaa);
+    --dim: var(--gs-text);
     --accent: var(--gs-sky, #66aaee);
     --warn: var(--gs-gold, #eecc44);
     --bad: #ff8b82;
@@ -39,13 +40,13 @@ export const SF2_PANEL_TEXT: PanelStyleText = {
   /* Button bevels two steps of the letters wide. */
   ${on}, ${surface} { --gs-button-fw: calc(var(--gs-step) * 1.6); }
   ${on} .sf2-pp .sf2-where b { color: var(--gs-gold, #eecc44); }
-  /* What is inside small print or a heading is of its size. */
-  ${on} .sf .t3 * { font-size: var(--gs-small); }
+  /* What is inside a heading is of its size. */
   ${on} .sf .t5 * { font-size: var(--gs-head); }
   /* Figures to read at a glance: two Sizes over the body's. */
   ${on} .sf .t7 { font-size: calc(var(--gs-step) * (var(--gs-kb) + 2)); }
   ${on} .sf2-pp button { border-radius: 0; }
   ${on} .sf .card { border-radius: 0; border-width: 2px; }
+  ${on} .sf .card.mt { border-width: 2px; padding-top: 0; padding-bottom: 0; }
   ${on} .sf .fr { padding: 0 calc(var(--mm) * 2); }
   ${on} .sf button.fr[aria-pressed="true"] { color: var(--gs-gold, #eecc44); }
   ${on} .sf select, ${on} .sf input { background-color: var(--gs-back); }

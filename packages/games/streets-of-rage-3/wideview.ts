@@ -26,6 +26,7 @@
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { isDark } from "../shared/fog.ts";
+import { FIGURES_3, Figures, figureEntries } from "../streets-of-rage/figures.ts";
 import { HUD_LINES, streetLines } from "./lines.ts";
 import { wideRenderer } from "../../wideview/render.ts";
 import type { WideRenderer } from "../../wideview/render.ts";
@@ -274,6 +275,7 @@ export class StreetsOfRage3WideView implements WideViewRules, StreetMap {
   readonly movesPanels = true;
   forceConsole = false;
   scene = "console";
+  readonly skipsUnseen = true;
   readonly originX = new Int32Array(2);
   readonly originY = new Int32Array(2);
   readonly scrollX = new Int32Array(2);
@@ -285,6 +287,8 @@ export class StreetsOfRage3WideView implements WideViewRules, StreetMap {
   parkedY = -1;
   readonly spriteSet = new Uint8Array(80);
   readonly spriteEntry = new Int16Array(80 * 4);
+  extraCount = 0;
+  readonly extraEntry = figureEntries();
   streetX = 0;
   streetFrom = 0;
   streetTo = 0;
@@ -295,9 +299,11 @@ export class StreetsOfRage3WideView implements WideViewRules, StreetMap {
   private on = false;
   private waited = 0;
   private readonly machine: Genesis;
+  private readonly figures: Figures;
 
   constructor(machine: Genesis) {
     this.machine = machine;
+    this.figures = new Figures(machine, FIGURES_3);
     streetLines(machine, this);
   }
 
@@ -317,6 +323,7 @@ export class StreetsOfRage3WideView implements WideViewRules, StreetMap {
     this.street = now;
     this.place();
     this.atLine(0);
+    this.extraCount = this.figures.place(this);
     return true;
   }
 
@@ -368,6 +375,7 @@ export class StreetsOfRage3WideView implements WideViewRules, StreetMap {
     const renderer = wideRenderer(this.machine);
     if (!renderer) return false;
     const want = !this.forceConsole && (this.viewWidth > SCREEN_WIDTH || this.viewHeight > SCREEN_HEIGHT);
+    this.figures.begin(want);
     this.camera = cameras(this.machine.ram);
     const good = want && mapShown(this.machine);
     if (!good) {

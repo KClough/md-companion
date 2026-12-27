@@ -20,6 +20,16 @@
 //   a donation at Middlegate's temple (7,7) set $FFFE34 from 0 to 1, and nothing else in the block.
 // - $FFFE30 and $FFFE32 are the Eagle Eye and Wizard Eye step counts: Middlegate's fountain at 8,4
 //   set both to 50 (by buttons), as the PC game's script for it does.
+// - Each member keeps marks of their own, which the event scripts (one packed list an area, read through ROM
+//   $2C166) set and ask for: +$7E bit 0 the class quest done and bit 1 rewarded, bits 6 and 7 the two wizards
+//   freed; +$7F bit 7 the phaser won; +$81 bit 5 Dawn beaten; +$85 bit 0 a Chosen One, bit 1 the king saved,
+//   bit 3 the adventure won, bit 5 the way to the last code open.
+
+import { PARTY, RECORD_BYTES } from "./panels.ts";
+
+/** How many are in the party, and a member's class in the record. */
+const MEMBERS = 0xfedf;
+const CLASS = 0x14;
 
 /** The temple donations, one bit a town (bit 0 Middlegate). */
 export const TEMPLE_DONATIONS = 0xfe34;
@@ -30,10 +40,18 @@ export const EAGLE_EYE = 0xfe30;
 export const WIZARD_EYE = 0xfe32;
 
 /** A story flag the quest log can read. */
-export type GameFlag = { kind: "temple"; town: number } | { kind: "hireling"; index: number };
+export type GameFlag =
+  | { kind: "temple"; town: number }
+  | { kind: "hireling"; index: number }
+  /** A bit in a member's own record, as the event scripts set it: any member's, or one of a class (0 Knight to 7 Barbarian). */
+  | { kind: "member"; at: number; bits: number; job?: number };
 
 /** True when the game's flag is set. */
 export function flagSet(ram: Uint8Array, flag: GameFlag): boolean {
   if (flag.kind === "temple") return flag.town >= 0 && flag.town < 5 && (ram[TEMPLE_DONATIONS] & (1 << flag.town)) !== 0;
+  if (flag.kind === "member")
+    return Array.from({ length: Math.min(8, ram[MEMBERS]!) }, (_, i) => PARTY + i * RECORD_BYTES).some(
+      (r) => (ram[r + flag.at]! & flag.bits) !== 0 && (flag.job === undefined || ram[r + CLASS] === flag.job),
+    );
   return flag.index >= 0 && flag.index < 24 && ram[HIRELING_FLAGS + flag.index] !== 0;
 }

@@ -10,18 +10,32 @@ import { wideView } from "../wideview.ts";
 import { figures, pagePanels } from "../companion/pagepanels.ts";
 import { roomPlan, roomView } from "../status.ts";
 const found = findGames().find((g) => g.known.game.id === "landstalker");
-test("the room panels wait for a player and a height cell", async () => {
+test("the room panels wait for a player and a height cell", () => {
   assert.equal(GAMES.find((k) => k.game.id === "landstalker")?.pagePanels, pagePanels);
-  const observer = await pagePanels.observe!({} as never);
-  observer.take(0, new Uint8Array(65536), []);
-  assert.equal(observer.views().room, null);
+  const logic = pagePanels.open!({ rom: null, kept: {}, keep() {} });
+  assert.equal(logic.observe(new Uint8Array(65536)).room, null);
 });
 test("the room, player and three-row window through the cave door", { skip: !found, timeout: 180000 }, () => {
   const rom = new Uint8Array(readFileSync(found!.path));
   opening(rom, (m, name) => {
     const view = roomView(m.ram);
     if (name === "ruins-chest" || name === "town") {
-      assert.equal(view, null);
+      // The opening's rooms are known too, and its empty status strip gives way to the room.
+      assert.equal(view?.room, name === "town" ? 142 : 141);
+      const scene = new Genesis(rom, { render: drawWide, sound: true });
+      scene.restore(m.snapshot());
+      const rules = wideView(scene);
+      rules.viewWidth = 400;
+      rules.viewHeight = 256;
+      for (let i = 0; i < 65; i++) {
+        rules.beforeFrame();
+        scene.runFrame();
+      }
+      const { pixels, outWidth } = scene.renderer!;
+      assert.equal(outWidth, 400);
+      assert.equal(rules.topPanel, 24);
+      const strip = pixels.subarray((16 + 8) * outWidth + 40, (16 + 8) * outWidth + 360);
+      if (name === "town") assert.ok(new Set(strip).size > 3, "the town shows where the strip was");
       return;
     }
     assert.ok(view);

@@ -8,8 +8,12 @@ import { test } from "node:test";
 import { computeChecksum } from "../../machine/src/cartridge.ts";
 import type { IncomingMessage } from "node:http";
 import { candidateFiles, findGamesIn, withCopy } from "../../games/library.ts";
-import { chooserPage, HIDDEN_KEY, MENU_BUTTON } from "../chooser.ts";
+import { chooserPage } from "../chooser.ts";
+import type { ChooserData } from "../chooser.ts";
 import { chooserEntries, cookiedGame, dataFolder, pageFor, storagePrefix } from "../routes.ts";
+
+/** The games the page is handed. */
+const handed = (html: string) => JSON.parse(/id="games">(.*?)<\/script>/s.exec(html)![1]) as ChooserData;
 
 /** An invented cartridge: zeros with a header naming a product code, optionally a good checksum. */
 function cart(code: string, size: number, goodChecksum: boolean, fill = 0): Uint8Array {
@@ -50,11 +54,15 @@ test("games are found by their contents, not their file name; any Mega Drive ROM
     );
     assert.equal(found[0].identity.support, "known-unverified");
     assert.equal(found[0].title, "Phantasy Star III", "the game's proper title, not the header's");
-    assert.equal(found[0].note, "US version, no wide view or Tweaks", "an invented copy: not laid out like the game, so it loses them");
+    assert.equal(found[0].note, "US version, no widescreen or Tweaks", "an invented copy: not laid out like the game, so it loses them");
     assert.equal(found[0].plain, false);
     for (const plain of found.slice(1)) {
       assert.equal(plain.title, "INVENTED TITLE", "a plain copy under its header's title");
-      assert.equal(plain.note, "Phantasy Star II, a changed copy: plays without wide view or Tweaks", "it says which game it is a copy of");
+      assert.equal(
+        plain.note,
+        "Phantasy Star II, a changed copy: plays without widescreen or Tweaks",
+        "it says which game it is a copy of",
+      );
       assert.equal(plain.plain, true);
       assert.equal(plain.known.path, "packages/machine/src/game.ts", "the plain player");
       assert.equal(plain.known.game.title, "INVENTED TITLE");
@@ -107,10 +115,7 @@ test("every different copy of one game is kept, the best first; the same file tw
       ["/?play=phantasy-star-3&copy=0", "/?play=phantasy-star-3&copy=1"],
     );
     assert.match(entry.copies![1].label, /^US version|^US: y\.gen$/);
-    const html = chooserPage(chooserEntries(found));
-    assert.match(html, /data-copies="\[\{&#34;label&#34;/);
-    assert.match(html, /which copy\?/);
-    assert.match(html, /Back to the games/);
+    assert.deepEqual(handed(chooserPage(chooserEntries(found))).entries[0].copies, entry.copies);
     // The page's later requests carry the copy in a cookie; the saves stay the game's.
     const req = (cookie: string) => ({ headers: { cookie } }) as unknown as IncomingMessage;
     assert.ok(cookiedGame(req("psc-game=phantasy-star-3; psc-copy=1"), found)!.path.endsWith("y.gen"));
@@ -137,8 +142,14 @@ test("the page: a chooser with several games, the game itself with one, ?play= p
     assert.equal(none.kind === "player" && none.game, null);
     const one = pageFor(new URL("http://x/"), null, two.slice(0, 1));
     assert.equal(one.kind === "player" && one.game?.known.game.id, "phantasy-star-2");
-    const html = chooserPage(chooserEntries(two));
-    assert.ok(html.includes('href="/?play=phantasy-star-2"') && html.includes('href="/?play=phantasy-star-3"'));
+    assert.deepEqual(
+      handed(chooserPage(chooserEntries(two))).entries.map((e) => [e.id, e.level]),
+      [
+        ["phantasy-star-2", null],
+        ["phantasy-star-3", null],
+      ],
+      "copies that get none of the game's extras are not called Enhanced",
+    );
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -151,7 +162,7 @@ test("the first game keeps its folders and settings; the others have their own",
   assert.equal(storagePrefix("phantasy-star-3"), "phantasy-star-3.");
 });
 
-test("the chooser lists every game with a small tag for a wide view or Tweaks, one short note, and starts on the last game played", () => {
+test("the chooser lists every game with a small tag for widescreen or Tweaks, one short note, and starts on the last game played", () => {
   const plain = {
     known: {
       game: {
@@ -188,39 +199,28 @@ test("the chooser lists every game with a small tag for a wide view or Tweaks, o
     );
     assert.equal(page.last, "phantasy-star-2");
     const entries = chooserEntries(page.games);
-    assert.equal(entries[0].tag, "Panels", "this invented copy gets no wide view or Tweaks, so only its panels are tagged");
-    assert.equal(entries[0].note, "US version, no wide view or Tweaks", "one short note, not the long text");
+    assert.equal(entries[0].tag, "Panels", "this invented copy gets no widescreen or Tweaks, so only its panels are tagged");
+    assert.equal(entries[0].note, "US version, no widescreen or Tweaks", "one short note, not the long text");
     assert.equal(entries[1].tag, "");
     const html = chooserPage(entries, page.last);
-    assert.match(html, /<span class="g">Panels<\/span>/);
-    assert.doesNotMatch(html, /Show every game|all=1|extras|module|reference|not yet verified/i);
-    assert.match(html, /let at = 0;/);
-    assert.match(chooserPage(entries, "plain"), /a\.dataset\.id === "plain"\)\);/, "the list starts on the last game played");
+    assert.doesNotMatch(html, /Show every game|all=1|extras|module"?:|reference|not yet verified/i);
+    assert.equal(handed(html).entries[0].tag, "Panels");
+    assert.equal(handed(html).last, "phantasy-star-2", "the list starts on the last game played");
     assert.equal(
       pageFor(new URL("http://x/"), "no-such-game", both).kind === "chooser" &&
         (pageFor(new URL("http://x/"), "no-such-game", both) as { last: string | null }).last,
       null,
     );
-    // A long list scrolls inside its box, and the highlight is kept in view (the top never lost).
-    assert.match(html, /main \{ margin: auto;[^}]*max-height: 100vh; overflow: auto;/);
-    assert.doesNotMatch(html, /align-items: center/);
-    assert.match(html, /scrollIntoView\(\{ block: "nearest" \}\)/);
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 });
 
-test("the chooser offers Hide from list (right click, long press, X, Delete) and a line to bring hidden games back", () => {
-  const html = chooserPage([
-    { id: "a", title: "A", note: "" },
-    { id: "b", title: "B", note: "" },
-  ]);
-  assert.match(html, /X, Delete or a right click to hide a game/);
-  assert.match(html, /addEventListener\("contextmenu"/);
-  assert.match(html, /"Hide from list"/);
-  assert.match(html, /"Show hidden games \(" \+ n \+ "\)"/);
-  assert.ok(html.includes(`menu: b(${MENU_BUTTON})`));
-  assert.match(html, new RegExp(`const HIDDEN_KEY = "${HIDDEN_KEY}"`));
+test("the page is the app's own list, handed the games as data: a title is never taken as the page's code", () => {
+  const html = chooserPage([{ id: "a", title: "</script><b>A & B</b>", note: "" }]);
+  assert.match(html, /import \{ serverList \} from "\/packages\/standalone\/serverlist\.ts"/);
+  assert.doesNotMatch(html, /<b>A/);
+  assert.equal(handed(html).entries[0].title, "</script><b>A & B</b>");
   // The hidden list lives in the browser: nothing in the page writes to the server.
   assert.doesNotMatch(html, /fetch\(/);
 });

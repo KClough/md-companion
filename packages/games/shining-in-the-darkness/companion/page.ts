@@ -40,6 +40,11 @@ function draw(views: SitdViews): void {
   const mm = parseFloat(getComputedStyle(column).getPropertyValue("--mm")) || 3.6;
   const width = Math.max(160, column.clientWidth - 24);
   const [map, party] = pagePanels.panels;
+  // At a counter, on the Equip page, at a gain: the comparison stands above the map.
+  const compare = pagePanels.temporary?.(views);
+  $("compare").hidden = !compare;
+  // As large as in the app's own column, and up to three fifths of this one.
+  compare?.draw($("compare"), views, { width, height: Math.max(90 * mm, Math.round(column.clientHeight * 0.6)), mm: 6 }, tools);
   map.draw($("map"), views, { width, height: Math.max(240, width + 24 * mm), mm }, tools);
   party.draw($("party"), views, { width, height: 60 * mm, mm }, tools);
 }

@@ -44,16 +44,24 @@ const ORDER = 0x02;
 const HP = 0x0a;
 const X = 0x10;
 const Y = 0x12;
+const MISSILES = 0x18;
 const AMMO = 0x19;
 const FUEL = 0x1a;
 const FORM = 0x2c;
+const MENU_TYPE = 0x4a;
+const MENU_ORDER = 0x4c;
 const PROD_STATE = 0x4f;
 const MONEY = 0x54;
 const PROD_TYPE = 0x5e;
 const PROD_ORDER = 0x5f;
+/** Frames until a unit being built is ready. */
+const PROD_LEFT = 0x60;
+/** Frames left of the game's own warning that this side's HQ is being shot at. */
+const HQ_ALARM = 0x6c;
 
 /** obj_flags bits (game.h MECH_* and UNIT_*). */
 const ACTIVE = 0x80;
+const MENU_OPEN = 0x40;
 const DESTROYED = 0x20;
 const TEAM2 = 0x10;
 const CARRIED = 0x08;
@@ -148,6 +156,8 @@ export interface SideView {
   production: Production;
   /** The unit on order and its order, for anything but "none". */
   building: { type: string; order: string } | null;
+  /** Seconds until a unit being built is ready, 0 otherwise. */
+  seconds: number;
   /** The last unit ordered and its order, as numbers; kept after it is collected; null before the first (order 0). */
   last: { type: number; order: number } | null;
   /** The mech's place in world pixels. */
@@ -161,14 +171,25 @@ export interface Post {
   hq: boolean;
   /** 0 neutral, 1 player 1, 2 player 2. */
   owner: 0 | 1 | 2;
+  /** Men of either side in an outpost: the fourth takes it, and each of one side throws one of the other out. */
+  men: [number, number];
+  /** Yours, and the other side is at it: its men are in, its units near, or the HQ is being shot at. */
+  attacked: boolean;
 }
 
 export interface Unit {
+  /** Its place in the game's lists, 0-49 yours, 50-99 theirs. */
+  slot: number;
   x: number;
   y: number;
   side: 1 | 2;
   type: number;
+  order: number;
   carried: boolean;
+  armour: number;
+  fuel: number;
+  ammo: number;
+  missiles: number;
 }
 
 export interface HzViews {
@@ -182,24 +203,37 @@ export interface HzViews {
   units: Unit[];
   /** Player 1's view in world pixels (VIEW in size). */
   camera: { x: number; y: number } | null;
+  /** What the player's order menu stands on while it is open to buy (not to re-order a carried unit), or null. */
+  menu: { type: number; order: number } | null;
   /** The battlefield's number (v_map). */
   map: number;
 }
 
-export const OFF: HzViews = { on: false, demo: false, sides: null, carried: null, posts: [], units: [], camera: null, map: 0 };
+export const OFF: HzViews = { on: false, demo: false, sides: null, carried: null, posts: [], units: [], camera: null, menu: null, map: 0 };
 
 function owner(flags: number): 0 | 1 | 2 {
   return flags & POST_OWNED ? (flags & POST_TEAM2 ? 2 : 1) : 0;
 }
 
+/** A unit of the other side this near a base of yours, in pixels on either axis, is at it (4 squares; the HQ is larger). */
+const AT_BASE = 128;
+const AT_HQ = 192;
+
 /** The used posts: outposts, then the two HQs. */
-export function readPosts(ram: Uint8Array): Post[] {
+export function readPosts(ram: Uint8Array, units: readonly Unit[] = []): Post[] {
   const out: Post[] = [];
   for (let i = 0; i < OUTPOSTS + 2; i++) {
     const at = POSTS + i * POST_SIZE;
     const flags = ram[at];
     if (!(flags & POST_USED)) continue;
-    out.push({ x: u16(ram, at + 4), y: u16(ram, at + 6), hq: (flags & POST_HQ) !== 0, owner: owner(flags) });
+    const hq = (flags & POST_HQ) !== 0;
+    const x = u16(ram, at + 4);
+    const y = u16(ram, at + 6);
+    const men: [number, number] = hq ? [0, 0] : [ram[at + 2], ram[at + 3]];
+    const reach = hq ? AT_HQ : AT_BASE;
+    const near = () => units.some((u) => u.side === 2 && !u.carried && Math.abs(u.x - x) <= reach && Math.abs(u.y - y) <= reach);
+    const attacked = owner(flags) === 1 && (men[1] > 0 || (hq && ram[MECHS[0] + HQ_ALARM] > 0) || near());
+    out.push({ x, y, hq, owner: owner(flags), men, attacked });
   }
   return out;
 }
@@ -213,11 +247,18 @@ export function readUnits(ram: Uint8Array): Unit[] {
       const flags = ram[at];
       if (!(flags & ACTIVE)) continue;
       out.push({
+        slot: s * SIDE_UNITS + i,
         x: u16(ram, at + X),
         y: u16(ram, at + Y),
         side: flags & TEAM2 ? 2 : s === 0 ? 1 : 2,
         type: ram[at + TYPE],
+        order: ram[at + ORDER],
         carried: (flags & CARRIED) !== 0,
+        // A burning wreck counts frames there.
+        armour: flags & DESTROYED ? 0 : u16(ram, at + HP),
+        fuel: u16(ram, at + FUEL),
+        ammo: ram[at + AMMO],
+        missiles: ram[at + MISSILES],
       });
     }
   });
@@ -244,6 +285,7 @@ function side(ram: Uint8Array, p: 0 | 1, posts: Post[], units: Unit[]): SideView
     units: units.filter((u) => u.side === p + 1).length,
     production,
     building: production === "none" ? null : { type: unitName(ram[m + PROD_TYPE]), order: orderName(ram[m + PROD_ORDER]) },
+    seconds: production === "building" ? Math.ceil((u16(ram, m + PROD_LEFT) + 1) / 60) : 0,
     last: ram[m + PROD_ORDER] ? { type: ram[m + PROD_TYPE], order: ram[m + PROD_ORDER] } : null,
     x: u16(ram, m + X),
     y: u16(ram, m + Y),
@@ -252,8 +294,8 @@ function side(ram: Uint8Array, p: 0 | 1, posts: Post[], units: Unit[]): SideView
 
 export function readViews(ram: Uint8Array): HzViews {
   if (!inBattle(ram)) return OFF;
-  const posts = readPosts(ram);
   const units = readUnits(ram);
+  const posts = readPosts(ram, units);
   const held = UNIT_LISTS[0];
   let carried: HzViews["carried"] = null;
   for (let i = 0; i < SIDE_UNITS && !carried; i++) {
@@ -269,6 +311,10 @@ export function readViews(ram: Uint8Array): HzViews {
     posts,
     units,
     camera: { x: u16(ram, CAMERA), y: u16(ram, CAMERA + 2) },
+    menu:
+      (ram[MECHS[0] + FLAGS] & (MENU_OPEN | CARRIED)) === MENU_OPEN
+        ? { type: ram[MECHS[0] + MENU_TYPE], order: ram[MECHS[0] + MENU_ORDER] }
+        : null,
     map: u16(ram, MAP_NUMBER),
   };
 }

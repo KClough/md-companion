@@ -112,10 +112,12 @@ for (const [name, version] of [
       blue: 0,
       drops: 0,
       gold: 0,
-      sword: "Starter",
-      shield: "Basic",
-      armor: "Traveller",
+      sword: "Asha's Sword",
+      shield: "Plain Shield",
+      armor: "Traveler's Armor",
       medicine: false,
+      nurse: false,
+      friend: null,
       carried: [],
     });
     assert.equal(map?.name, "Estafan Village");
@@ -161,7 +163,7 @@ test("the title demonstration never adds ground to the record", { skip: !officia
   assert.equal(demo.drops, u16(m.ram, 0xda8a));
   assert.equal(demo.hearts, m.ram[0xda84] + m.ram[0xda86]);
   assert.equal(demo.capacity, m.ram[0xda85] + m.ram[0xda87]);
-  assert.deepEqual([demo.red, demo.blue, demo.sword, demo.armor], [5, 2, "Khan", "Warrior"]);
+  assert.deepEqual([demo.red, demo.blue, demo.sword, demo.armor], [5, 2, "Khan's Sword", "Warrior's Armor"]);
   o.take(1050, m.ram, []);
   play(m, 0, 5);
   o.take(1055, m.ram, []);
@@ -197,7 +199,7 @@ test("from Grandmother to the crystal, compare the live item screen and a restor
   for (const state of [m, restore(rom, menu)]) {
     o.take(1, state.ram, []);
     assert.equal(o.views().map?.name, "Asha’s house");
-    assert.deepEqual(o.views().bag?.carried, ["Crystal of courage"]);
+    assert.deepEqual(o.views().bag?.carried, ["Courage Crystal"]);
     assert.equal(o.views().bag?.medicine, true);
     assert.equal(o.views().bag?.drops, 5);
     assert.deepEqual([...state.ram.slice(0xdadc, 0xdae1)], [0, 8, 16, 254, 28]);

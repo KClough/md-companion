@@ -4,8 +4,7 @@ import { Genesis } from "../../../machine/src/genesis.ts";
 import { tweakRows } from "../../../player/tweaks.ts";
 import { pagePanels } from "../companion/pagepanels.ts";
 import { appendFarRings, LIST } from "../rings.ts";
-import { nearby } from "../status.ts";
-import { wideView, CAMERA_X, CAMERA_Y } from "../wideview.ts";
+import { wideView } from "../wideview.ts";
 
 test("Find player is optional, hidden outside play and Map is on N", () => {
   const view = wideView(new Genesis(new Uint8Array(0x100000)));
@@ -17,16 +16,6 @@ test("Find player is optional, hidden outside play and Map is on N", () => {
   view.aidOn = true;
   assert.deepEqual(view.pointer(), []);
   assert.deepEqual(pagePanels.quick, { label: "Map", panel: "map", key: "n" });
-});
-
-test("The console rectangle stays near the player across a vertical wrap", () => {
-  const ram = new Uint8Array(65536);
-  ram[CAMERA_X] = 1;
-  ram[CAMERA_Y] = 7;
-  ram[CAMERA_Y + 1] = 240;
-  const { u, v, frame } = nearby(ram, 384, 96);
-  assert.equal(u - frame.u, 8);
-  assert.equal(v - frame.v, 7);
 });
 
 test("Distant rings leave room for a ring touching the right margin", () => {

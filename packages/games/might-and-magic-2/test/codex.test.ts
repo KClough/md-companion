@@ -38,6 +38,7 @@ const foe = (index: number, name: string): Foe => ({
   attacks: 1,
   damage: 4,
   resists: [],
+  bareSafe: false,
   magic: 0,
   touch: "",
   special: "",
@@ -58,6 +59,10 @@ const thing = (index: number, name: string, power = 0): Item => ({
   barred: 0,
   power,
   bonus: "",
+  stat: 0,
+  amount: 0,
+  wearable: true,
+  use: 0,
   value: 5 * index,
 });
 const tables: Tables = {
@@ -127,7 +132,7 @@ test("the codex is off unless asked: no settings on, no view, the same panel lis
   const panels = GAMES.find((g) => g.game.id === "might-and-magic-2")!.pagePanels!.panels;
   assert.deepEqual(
     panels.map((p) => p.id),
-    ["map", "world", "fight", "place", "party"],
+    ["map", "world", "fight", "place", "party", "compare"],
     "off or on, the second screen's panel list is the one it always had",
   );
   // The PC page has the codex's section hidden until the setting is on.

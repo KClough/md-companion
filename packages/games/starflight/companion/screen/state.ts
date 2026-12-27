@@ -18,7 +18,9 @@ export const st = {
   oreOff: new Set<number>(),
   /** The surface map shows the whole planet, not the ground near the vehicle. */
   whole: false,
-  ship: null as "ship" | "hold" | "crew" | null,
+  ship: null as "choice" | "ship" | "hold" | "crew" | null,
+  /** Another thing of the open list the player looks at, for as long as the game's highlight stays (`key`). */
+  look: null as { key: string; at: number } | null,
   fightOrders: false,
   mission: "next" as "next" | "leads" | "route",
   goal: null as string | null,
@@ -59,7 +61,7 @@ export function noteScene(v: SessionView): void {
   // What the pilot last did or why it stopped is said once, until the next tap.
   const said = v.pilot && v.pilot.state !== "working" && v.pilot.state !== "idle" ? v.pilot.text : "";
   if (said !== pilotSaid) st.say = pilotSaid = said;
-  const now = `${l?.class}|${!!l?.inOrbit}|${l?.screen?.startsWith("starport") ? l.screen : ""}|${!!v.state?.combat}|${v.status.jumps ?? 0}`;
+  const now = `${l?.class}|${!!l?.inOrbit}|${l?.screen?.startsWith("starport") ? l.screen : ""}|${!!v.state?.combat}|${v.state?.choice?.id ?? ""}|${v.status.jumps ?? 0}`;
   if (now === scene) return;
   const first = !scene;
   scene = now;
@@ -67,6 +69,7 @@ export function noteScene(v: SessionView): void {
   st.map = null;
   st.planet = null;
   st.ship = null;
+  st.look = null;
   st.fightOrders = false;
   st.camera.follow = true;
   st.say = "";

@@ -30,7 +30,7 @@ import { flagSet } from "./flags.ts";
 import type { QuestLevel, QuestView } from "./quests.ts";
 import { priceView, readPriceTables } from "./prices.ts";
 import type { PriceTables } from "./prices.ts";
-import { spellBookView, suitLines, spellLevel, spellNames } from "./spells.ts";
+import { spellBookView, spellOdds, suitLines, spellLevel, spellNames } from "./spells.ts";
 import type { SpellBookView, SpellLevel } from "./spells.ts";
 import { HireRecord, hireLevel, hireView, sceneOf, shopLists, townView } from "./town.ts";
 import type { HireLevel, HireView, Scene, TownView } from "./town.ts";
@@ -41,6 +41,8 @@ import { calendarOf } from "./panels.ts";
 import { layoutChecked, layoutOn, layoutView } from "./layout.ts";
 import { Walks } from "./walks.ts";
 import type { LayoutView } from "./layout.ts";
+import { blowOdds, compareView, focusOf, readCounters } from "./gear.ts";
+import type { Counters, Focus, MmCompare } from "./gear.ts";
 import { Walker, walkOn, walkRefusal, wayFor } from "./walk.ts";
 import type { Held, WalkView } from "./walk.ts";
 import { gameStyleFromEvent } from "../shared/gamestyle.ts";
@@ -63,6 +65,8 @@ export interface Settings {
   compare: boolean;
   /** The item picked for the compare, or 0. */
   item: number;
+  /** The bonus or curse of a thing carried, which the game keeps to itself, is told on the table that comes up by itself. */
+  secrets: boolean;
   /** The quest log's reveal level: Seen (only what the party has met) unless asked. */
   quests: QuestLevel;
   /** The journal: every line, or this area's. */
@@ -89,6 +93,7 @@ export const ORIGINAL: Settings = {
   foes: "off",
   compare: false,
   item: 0,
+  secrets: false,
   quests: "seen",
   journal: "all",
   search: "",
@@ -113,6 +118,7 @@ export function settingsFrom(saved: unknown): Settings {
     foes: foeLevel(text(s.foes)),
     compare: s.compare === true || compareOn(text(s.compare)),
     item: Number.isInteger(item) && item > 0 && item < 256 ? item : 0,
+    secrets: s.secrets === true,
     quests: questLevel(text(s.quests)),
     journal: journalFilter(text(s.journal)),
     search: (text(s.search) ?? "").replace(/\s+/g, " ").trim().slice(0, 40),
@@ -132,6 +138,8 @@ export interface CompanionViews {
   battle: BattleView;
   bestiary: BestiaryView;
   gear: GearView;
+  /** The before-and-after table for what the game waits for the player to choose (gear.ts), or null. */
+  compare: MmCompare | null;
   party: MemberView[];
   automap: AutomapView;
   /** The whole area, for drawing only: the ways and Tap to walk use `automap`. */
@@ -172,6 +180,10 @@ export class Companion {
   readonly spellNames: string[] | null;
   /** The temples' and training grounds' price tables from the ROM, or null. */
   readonly prices: PriceTables | null;
+  /** What the shops, guilds and temples sell, from the ROM, or null. */
+  private readonly counters: Counters | null;
+  /** What the player was choosing at the last look. */
+  private focus: Focus | null = null;
   /** The blacksmiths' lists from the ROM, or null. */
   readonly shop: number[][][] | null;
   /** The town the party is in, or was in last (-1 before one). */
@@ -200,6 +212,7 @@ export class Companion {
     this.tables = rom && rom.length ? readTables(rom) : null;
     this.spellNames = rom && rom.length ? spellNames(rom) : null;
     this.shop = rom && rom.length ? shopLists(rom, this.tables) : null;
+    this.counters = this.shop && rom ? readCounters(rom) : null;
     this.prices = rom && rom.length ? readPriceTables(rom) : null;
     const hires = openRecord(kept, HIRELINGS_FILE);
     this.hiresFile = hires.file;
@@ -228,6 +241,7 @@ export class Companion {
   observe(ram: Uint8Array): void {
     this.party = isDemo(ram) ? [] : partyView(ram);
     this.automap.observe(ram);
+    this.focus = this.party.length && sceneOf(ram) !== "battle" ? focusOf(ram, this.party.length, this.focus) : null;
     this.visits.observe(ram, layoutChecked(ram, this.rom), this.party);
     if (this.party.length && onMap(ram)) {
       const now = this.now();
@@ -326,6 +340,23 @@ export class Companion {
     const live = ram && this.party.length ? ram : null;
     const automap = this.automap.view(s.automap);
     const town = this.townNow(live, s);
+    const compare =
+      live && this.tables && this.counters
+        ? compareView(
+            {
+              tables: this.tables,
+              counters: this.counters,
+              prices: this.prices,
+              spellNames: this.spellNames,
+              party: this.party,
+              ram: live,
+              town: areaOf(live),
+              day: calendarOf(live)?.day ?? 1,
+              told: s.secrets,
+            },
+            this.focus,
+          )
+        : null;
     const bestiary = bestiaryView(this.tables, this.bestiary, s.foes);
     const spells = spellBookView(
       this.spellNames,
@@ -334,9 +365,17 @@ export class Companion {
       s.spells,
     );
     return {
-      battle: battleView(live, this.tables, this.bestiary, s.foes, (foe) => suitLines(this.spellNames, this.party, foe)),
+      battle: battleView(
+        live,
+        this.tables,
+        this.bestiary,
+        s.foes,
+        (foe) => suitLines(this.spellNames, this.party, foe),
+        (foe) => (live ? [...blowOdds(live, this.party, foe), ...spellOdds(this.spellNames, this.party, foe)] : []),
+      ),
       bestiary,
       gear: gearView(this.tables, this.party, s.compare, s.item),
+      compare,
       party: this.party,
       automap,
       layout: layoutView(s.layout, ram, this.rom, this.visits),
@@ -354,7 +393,7 @@ export class Companion {
         flag: (flag) => (live ? flagSet(live, flag) : null),
       }),
       recap: this.recap,
-      scene: sceneOf(live),
+      scene: compare ? "choosing" : sceneOf(live),
       spells,
       hirelings: hireView(this.hires, this.party, s.hirelings),
       town,
@@ -395,6 +434,7 @@ export class Companion {
       this.tables,
       this.party,
       s.compare,
+      (list, i) => (this.counters && live ? (this.counters.stock(area, [1, 3, 4, 2][list]!, calendarOf(live)?.day ?? 1)[i]?.plus ?? 0) : 0),
     );
     return board.on && this.prices ? { ...board, prices: priceView(this.prices, area, this.party) } : board;
   }
@@ -413,7 +453,9 @@ export type PanelAction =
   | { kind: "set"; settings: Partial<Record<keyof Settings, unknown>> }
   /** Tap to walk: walk to a square of the area the party is in, or stop the walk under way. */
   | { kind: "walk"; area: number; x: number; y: number }
-  | { kind: "stopwalk" };
+  | { kind: "stopwalk" }
+  /** Tell, or hide again, the bonus and curse of a thing carried. */
+  | { kind: "secrets" };
 
 /**
  * The companion run inside the page: the records and the settings come from what was kept
@@ -454,6 +496,9 @@ export function openCompanion(
         settings = settingsFrom({ ...settings, ...(a.settings as object) });
         setup.keep(SETTINGS_FILE, settings);
         if (!settings.walk) companion.walker.stop("Stopped: Tap to walk was turned off.");
+      } else if (a.kind === "secrets") {
+        settings = { ...settings, secrets: !settings.secrets };
+        setup.keep(SETTINGS_FILE, settings);
       } else if (a.kind === "walk") {
         companion.walkTo(settings, a.area as number, a.x as number, a.y as number);
       } else if (a.kind === "stopwalk") {

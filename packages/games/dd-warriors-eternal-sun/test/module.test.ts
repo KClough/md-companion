@@ -6,29 +6,32 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { Genesis, buttonMask } from "../../../machine/src/genesis.ts";
+import { drawWide, wideRenderer } from "../../../wideview/render.ts";
+import { toHall } from "../bot/castle.ts";
+import { wideView } from "../wideview.ts";
 import { patchFits, patchValid, patchesOverlap } from "../../../machine/src/patch.ts";
 import { ddWarriors } from "../../catalogue/games.ts";
 import { findGames } from "../../library.ts";
 import { game } from "../module.ts";
-import { DOUBLE_EXPERIENCE, FREE_SHOPS, HOUSE_RULES } from "../houserules.ts";
+import { DOUBLE_EXPERIENCE, FAST_WALKING, FREE_SHOPS, HOUSE_RULES } from "../houserules.ts";
 import { ATTRIBUTES, CLASS, EXPERIENCE, GOLD, HP, HP_MAX, LEVEL, NAME, PARTY, RECORD_BYTES, partyView } from "../panels.ts";
 
 const found = findGames().find((g) => g.known.game.id === "dd-warriors-eternal-sun");
 
-test("the module is the catalogue line with one Tweak, off unless chosen", () => {
+test("the module is the catalogue line with two Tweaks, off unless chosen", () => {
   assert.equal(game.id, ddWarriors.id);
   assert.equal(game.title, ddWarriors.title);
   assert.deepEqual(
     HOUSE_RULES.map((r) => r.id),
-    ["experience"],
+    ["walking", "experience"],
   );
-  for (const p of [DOUBLE_EXPERIENCE, FREE_SHOPS]) assert.ok(patchValid(p, 0x100000), p.id);
+  for (const p of [DOUBLE_EXPERIENCE, FAST_WALKING, FREE_SHOPS]) assert.ok(patchValid(p, 0x100000), p.id);
   assert.equal(patchesOverlap(DOUBLE_EXPERIENCE, FREE_SHOPS), false);
 });
 
 test("the patches fit a ROM in the library", { skip: !found && "no ROM" }, () => {
   const rom = new Uint8Array(readFileSync(found!.path));
-  for (const p of [DOUBLE_EXPERIENCE, FREE_SHOPS]) assert.ok(patchFits(rom, p), p.id);
+  for (const p of [DOUBLE_EXPERIENCE, FAST_WALKING, FREE_SHOPS]) assert.ok(patchFits(rom, p), p.id);
 });
 
 test("the party is read from its records; an empty record is left out", () => {
@@ -93,4 +96,47 @@ test("buttons reach play with the Tweak on; the panel shows four characters at l
     party.map((m) => m.job),
     ["Fighter", "Cleric", "Magic-User", "Thief"],
   );
+});
+
+test("Walking speed, Fast: every way goes where the plain game goes in half the time, and the wide picture keeps up", {
+  skip: found ? false : "no ROM found",
+  timeout: 120000,
+}, () => {
+  const rom = new Uint8Array(readFileSync(found!.path));
+  const plain = new Genesis(rom, { render: drawWide, sound: false });
+  const press = (m: Genesis, frames: number, button: string) => {
+    for (let i = 0; i < frames; i++) {
+      m.setButtons(0, button ? buttonMask(button) : 0);
+      m.runFrame();
+    }
+  };
+  for (const [frames, button] of toHall) press(plain, frames, button);
+  const hall = plain.snapshot();
+  const fast = new Genesis(rom, { render: drawWide, sound: false });
+  fast.restore(hall);
+  assert.equal(fast.applyPatch(FAST_WALKING), "done");
+  const word = (m: Genesis, at: number) => (m.ram[at] << 8) | m.ram[at + 1];
+  const place = (m: Genesis) => [word(m, PARTY + 0x20), word(m, PARTY + 0x22)];
+  const start = plain.snapshot();
+  const quick = fast.snapshot();
+  for (const way of ["Up", "Down", "Left", "Right", "Up+Left", "Up+Right", "Down+Left", "Down+Right"]) {
+    plain.restore(start);
+    fast.restore(quick);
+    const [x, y] = place(plain);
+    press(plain, 40, way);
+    press(fast, 20, way);
+    const [a, b] = [place(plain), place(fast)];
+    assert.ok(Math.abs(a[0] - x) + Math.abs(a[1] - y) >= 30, way);
+    assert.ok(Math.abs(a[0] - b[0]) <= 2 && Math.abs(a[1] - b[1]) <= 2, `${way}: ${a} and ${b}`);
+    assert.equal(fast.ram[PARTY + 1], plain.ram[PARTY + 1], way);
+  }
+  fast.restore(quick);
+  const view = wideView(fast);
+  const renderer = wideRenderer(fast)!;
+  view.viewWidth = 480;
+  for (let i = 0; i < 90; i++) {
+    view.beforeFrame();
+    press(fast, 1, "Down");
+    if (i > 1) assert.equal(renderer.mapMismatches(view, 0) + renderer.mapMismatches(view, 1), 0, `frame ${i}`);
+  }
 });

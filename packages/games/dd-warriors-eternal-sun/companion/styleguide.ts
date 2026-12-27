@@ -19,9 +19,18 @@ export const STYLE_GUIDE: StyleGuideData = {
     [340, ""],
   ],
   roles: {
-    body: { scale: "body", where: "Each member's hit points", sample: [["HP 7/10"]] },
-    small: { scale: "small", where: "Experience, gold and the six attributes; the map's key", sample: [["XP 120  Gold 30  STR 16"]] },
-    heading: { scale: "head", where: "Each member's name, class and level; the map's line", sample: [["Rowan Fighter 1", "wood"]] },
+    body: {
+      scale: "body",
+      where: "Each member's name, hit points, weapon and armour class; the line under the map",
+      sample: [["Sword: hit +3, damage 4-9 · AC 6"]],
+    },
+    small: { scale: "small", where: "A member's class and spells; a comparison's notes", sample: [["Spells 1 of 1: Magic Missile"]] },
+    heading: {
+      scale: "head",
+      where: "The map's title; a comparison's thing, price and answer",
+      sample: [["Best for Rowan: damage 2-5 to 2-7.", "wood"]],
+    },
+    button: { scale: "small", where: "The map book's buttons", sample: [["Journal"], ["Pin"], ["Near"]] },
     figures: { scale: "body", where: "Hit points", sample: [["HP 10/10"]] },
     tab: { scale: "body", where: "Panel names", sample: [["Party"]] },
     map: { scale: "head", where: "The line over the map", sample: [["Dungeon North 10, 7", "wood"]] },

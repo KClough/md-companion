@@ -3,6 +3,7 @@
 import type { Genesis } from "../../machine/src/genesis.ts";
 import { WideRenderer, wideRenderer } from "../../wideview/render.ts";
 import type { MapSource } from "../../wideview/render.ts";
+import { FigureLines } from "../streets-of-rage/figures.ts";
 
 /** Lines at the top of the picture that hold the counters. */
 export const HUD_LINES = 40;
@@ -69,17 +70,12 @@ class StreetLines extends WideRenderer {
    * Line `y` past an end of the street, output columns `start` to `end`: black, with the fighters
    * and objects there. The planes' rows scroll apart, so this goes by the street and not by a plane.
    */
-  static past(renderer: StreetLines, y: number, start: number, end: number): void {
+  static past(renderer: StreetLines, map: MapSource, y: number, start: number, end: number): void {
     if (end <= start) return;
     const row = (renderer.top + y) * renderer.outWidth;
     renderer.pixels.fill(renderer.black, row + start, row + end);
     if (y < 0 || y >= renderer.pictureHeight || !(renderer.vdp.reg[1] & 64)) return;
-    // Drawing the rows above and below can reuse the sprite line before we see it.
-    if (renderer.top || renderer.bottom) renderer.drawSprites(y, SCREEN_WIDTH, start, end, false);
-    for (let x = start; x < end; x++) {
-      const pixel = renderer.sprites[x];
-      if (pixel & 15) renderer.pixels[row + x] = renderer.rgb[pixel & 63];
-    }
+    FigureLines.over(renderer, map, y, start, end);
   }
 }
 
@@ -94,6 +90,10 @@ export function streetLines(machine: Genesis, map: StreetMap): void {
   let from = 0;
   let to = 0;
   r.renderLine = (y) => {
+    if (r.unseen) {
+      draw(y);
+      return;
+    }
     if (y > 0 && r.map === map && r.mapDrawn) map.atLine(y);
     draw(y);
     if (r.map !== map || !r.mapDrawn || y >= r.pictureHeight) return;
@@ -109,8 +109,8 @@ export function streetLines(machine: Genesis, map: StreetMap): void {
     const line = (y + vsram[map.countersOn]) & 255;
     if (lifted && y < HELD_LINES && line < HUD_LINES && reg[1] & 64) StreetLines.lift(r, y, map.countersOn, reg[7] & 63, held);
     const ends = (row: number) => {
-      StreetLines.past(r, row, 0, from);
-      StreetLines.past(r, row, to, r.outWidth);
+      StreetLines.past(r, map, row, 0, from);
+      StreetLines.past(r, map, row, to, r.outWidth);
     };
     ends(y);
     if (y < r.pictureHeight - 1) return;

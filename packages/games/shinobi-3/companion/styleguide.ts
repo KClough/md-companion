@@ -1,9 +1,9 @@
 import type { StyleGuideData } from "../../shared/panelstyle.ts";
 import { styleFacts } from "../gamestyle.ts";
-import { text } from "./panelstyle.ts";
+import { letters, text } from "./panelstyle.ts";
 export const STYLE_GUIDE: StyleGuideData = {
   title: "Shinobi III",
-  facts: styleFacts,
+  facts: { ...styleFacts, ...letters },
   text,
   presses: [
     [600, ""],

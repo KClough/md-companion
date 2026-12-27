@@ -17,7 +17,7 @@ export const text: PanelStyleText = {
   buttons: [],
   accept: STRIDER_STYLE.accept,
   extraCss: (on, surface) => `
- ${on} .st-info, ${on} .st-empty {color:var(--gs-text);font-family:var(--gs-font),system-ui,sans-serif}
+ ${on} .st-info, ${on} .st-empty, ${on} .st-words, ${on} .st-power {color:var(--gs-text);font-family:var(--gs-font),system-ui,sans-serif}
  ${on} .st-info * {line-height:1.3}
  ${on}, ${on} button, ${surface} .pp-nav, ${surface} .pp-nav button, ${surface} .pp-tabs button, ${surface} .pp-list button {text-transform:uppercase}
  ${surface} .pp-nav .pp-name, ${surface} .pp-tabs button, ${surface} .pp-nav button, ${surface} .pp-list button {font-size:var(--gs-body);border:2px solid var(--gs-text);border-image:none}
@@ -26,6 +26,12 @@ export const text: PanelStyleText = {
  ${on} .st-info .values {row-gap:calc(var(--mm) * 1.2);align-items:baseline}
  ${on} .st-info b {font-size:var(--gs-large);font-weight:normal;color:var(--gs-text)}
  ${on} .st-info i {border-radius:0}
+ ${on} .st-tap {font-family:inherit;font-size:var(--gs-body);font-weight:normal;color:var(--gs-text);background:var(--gs-back);border:2px solid var(--gs-text);border-radius:0}
+ ${on} .st-tap[aria-pressed="true"] {background:var(--gs-shadow,var(--gs-back))}
+ ${on} .st-words, ${on} .st-power, ${on} .st-foe {font-size:var(--gs-body)}
+ ${on} .st-foe b {font-size:var(--gs-body)}
+ ${on} .st-foe * {line-height:1.15}
+ ${on} .st-key b {font-family:system-ui,sans-serif}
  `,
 };
 

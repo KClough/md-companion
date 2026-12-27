@@ -1,5 +1,7 @@
 // The player's public shapes (what mountPlayer is given and hands back) and the save files it reads.
 
+import type { FeedEvent } from "../companion-kit/src/feed.ts";
+import type { TallTable } from "../machine/src/game.ts";
 import type { Genesis, MachineState } from "../machine/src/genesis.ts";
 import type { PadLike } from "./controls.ts";
 import type { MenuChoice } from "./menu.ts";
@@ -11,19 +13,29 @@ export interface SavedGame {
   tag: string;
   /** What the game's wide-view rules keep for this moment (WideViewRules.stateSave), if they keep anything. */
   view?: string;
+  /** The mark of the copy of the game it was made on (othercopy.ts); absent from states made before there was one. */
+  copy?: string;
+}
+
+/** What a list says of a state's copy of the game: `from` by the server (othercopy.ts, stateOrigin), `other` by the player: true for a copy other than the one played. */
+export interface StateCopy {
+  from?: string;
+  other?: boolean;
 }
 
 /** One of the twelve state slots, as the server lists them. */
-export interface SlotInfo {
+export interface SlotInfo extends StateCopy {
   slot: number;
   savedAt: number | null;
   thumb: boolean;
 }
 
 /** The Exit state: when it was saved (null: none) and whether it has a picture (/save/exitinfo). */
-export interface ExitInfo {
+export interface ExitInfo extends StateCopy {
   savedAt: number | null;
   thumb: boolean;
+  /** When the cartridge's save memory was last written (null: never), to tell whether the Exit state is older. */
+  battery?: number | null;
 }
 
 /** One Tweaks row as the menu shows it, with the value it holds now (PlayerHandle.tweaks). */
@@ -46,6 +58,10 @@ export interface PlayerHandle {
   saveState(slot: string): Promise<boolean>;
   /** Loads state slot "0" to "11" as the menu's Load does. */
   loadState(slot: string): Promise<boolean>;
+  /** True while the player is asked whether to load a state of another copy of the game (its loadState answered false). */
+  askingToLoad(): boolean;
+  /** True when a listed state (its `from`) is of another copy of the game than the one played. */
+  otherCopy(from: string | undefined): boolean;
   /** The current state slot, "0" to "11" (the menu's State slot row, F5 and F8). */
   stateSlot(): string;
   /** Makes a slot the current one, as the State slot row does; false for anything but "0" to "11". */
@@ -91,8 +107,13 @@ export interface PlayerHandle {
    */
   setBetweenFrames(fn: ((machine: Genesis) => void) | null): void;
   padActions(pad: PadLike): string[];
-  /** Called with -1 or +1 on a press of the "Panel left" or "Panel right" button or key; null (the default): nothing. */
-  setPanelStep(fn: ((delta: number) => void) | null): void;
+  /** The key and the controller button an action has now, "" for none. */
+  boundTo(action: string): { key: string; button: string };
+  /**
+   * Called with -1 or +1 on a press of the "Panel left" or "Panel right" button or key; null (the default): nothing.
+   * `alone` is false when another shoulder button was down at any time during the press.
+   */
+  setPanelStep(fn: ((delta: number, alone: boolean) => void) | null): void;
   /** The page's layout asks for this zoom where the player's Zoom is Auto (layouts.ts); 0 gives Auto back. */
   setLayoutZoom(zoom: number): void;
   /** Gives the game a picture over the picture (QuickView), or takes it away (null). */
@@ -131,7 +152,29 @@ export interface QuickView {
  * Where the page sits among several games (the server's /game.js says): the prefix of this game's
  * own settings in the page's storage, and whether the menu offers "Change game".
  */
+/** One tall table over two stacked screens (packages/standalone/tallpages.ts): off, it leaves every picture to the player. */
+export interface TallPlace {
+  /** True while the player has it on and a lower screen answers. */
+  on(): boolean;
+  /** How far the lower half was behind, in words, for the test report. */
+  delay(): string;
+  /** Shows the frame just drawn over both screens. False: the ordinary picture is to be shown. */
+  show(
+    table: TallTable | undefined,
+    drawn: { pixels: Uint32Array; outWidth: number },
+    frame: number,
+    stage: HTMLElement,
+    aspect: number,
+  ): boolean;
+  /** The game stands still (paused, the menu). */
+  still(table: TallTable | undefined, drawn: { pixels: Uint32Array; outWidth: number }, stage: HTMLElement): void;
+  /** Set by the player: called when `on` may have changed. */
+  changed: () => void;
+}
+
 export interface PlayerPlace {
+  /** One tall table over two screens, for a game that has it. */
+  tall?: TallPlace;
   /** A plain ROM shares the generic module but has its own save directory. */
   gameId?: string;
   storagePrefix?: string;
@@ -148,7 +191,11 @@ export interface PlayerPlace {
    * storage. Without one they go to the server the page came from.
    */
   transport?: Transport;
+  /** With `transport`: receives the companion's deliveries (/native/push) directly in this page, with no request. */
+  companion?: (frame: number, ram: Uint8Array | null, events: FeedEvent[]) => void;
   withoutSaving?: () => void;
+  /** Told on each change: the game runs, or stands still (paused, a menu, no game). */
+  playing?: ((on: boolean) => void) | undefined;
   /** The page's panels docked beside the game (the app's game page): what Display > Layout shows and changes. */
   layout?: PageLayout;
 }
@@ -189,6 +236,8 @@ export type Transport = (url: string, init?: RequestInit) => Promise<Response>;
 export interface ExtraSetting {
   key: string;
   page: "second" | "single" | "advanced" | "view" | "layout";
+  /** Asked each time the page is drawn: false leaves the row out. */
+  when?(): boolean;
   /** The full storage key, when the page around the player already keeps the value there (and may change it itself). */
   stored?: string;
   label: string;

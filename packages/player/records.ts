@@ -88,7 +88,8 @@ export function saveRecords({ state, records, send, fetchBytes, unreadable, log,
   const saveBattery = async () => {
     if (state.superseded || state.rewinding || unreadable.size) return;
     if (state.machine?.battery && state.machine.batteryDirty) {
-      pending.set("/save/battery", state.machine.battery.slice());
+      records.batteryFile = state.machine.battery.slice();
+      pending.set("/save/battery", records.batteryFile);
       state.machine.batteryDirty = false;
     }
     if (records.slotTagsDirty) {
@@ -98,6 +99,12 @@ export function saveRecords({ state, records, send, fetchBytes, unreadable, log,
     if (pending.size) await retry();
   };
   setInterval(() => void saveBattery(), 2000);
+  /** The cartridge's save file gets these bytes back, whatever the machine holds (Undo load state, saves.ts). */
+  const putBackBattery = (bytes: Uint8Array<ArrayBuffer>) => {
+    records.batteryFile = bytes;
+    pending.set("/save/battery", bytes);
+    void retry();
+  };
 
   // What a game's wide-view rules remember for each playthrough (which parts of each map have
   // been shown) is kept beside the saves, one small file per playthrough (/save/view). The rules
@@ -170,5 +177,5 @@ export function saveRecords({ state, records, send, fetchBytes, unreadable, log,
     await syncViewRecord();
     await writesDone();
   };
-  return { slotEvent, saveBattery, syncViewRecord, flushSaves, hasPending: () => pending.size > 0 };
+  return { slotEvent, saveBattery, putBackBattery, syncViewRecord, flushSaves, hasPending: () => pending.size > 0 };
 }

@@ -13,6 +13,7 @@ import {
   effectiveEffect,
   effectiveFilter,
   largestZoom,
+  ownSizeZoom,
   pixelAspect,
   placePicture,
   viewSize,
@@ -21,10 +22,11 @@ import {
 } from "./filters.ts";
 import type { PresentMode } from "./filters.ts";
 import { GlPresenter } from "./present.ts";
-import { RENDER_SAMPLE_EVERY, reportBridge } from "./report.ts";
+import { WAIT_SAMPLE_EVERY, reportBridge } from "./report.ts";
 import type { TestReport } from "./report.ts";
 import type { PlayerState } from "./state.ts";
-import { houseSettingOn } from "./tweaks.ts";
+import type { TallPlace } from "./types.ts";
+import { aidSetting } from "./tweaks.ts";
 
 /** The biggest picture asked of the runtime, in game pixels. */
 const MAX_VIEW_WIDTH = 1920;
@@ -32,6 +34,7 @@ const MAX_VIEW_HEIGHT = 1080;
 
 export interface DisplayParts {
   game: GameModule;
+  tall?: TallPlace;
   state: PlayerState;
   settings: Record<string, string>;
   /** The stage's part with this data-id. */
@@ -51,6 +54,7 @@ export interface DisplayParts {
 
 export function playerDisplay({
   game,
+  tall,
   state,
   settings,
   part,
@@ -81,13 +85,15 @@ export function playerDisplay({
   // on GPU; wideview/chipmap.ts, presentchip.ts).
   const chipMap = new ChipMap();
   /** May the next frame's map pixels be left to the GPU? Only through WebGL2, and never for a picture wanted as pixels. */
-  const chipWanted = (): boolean => settings.gpu === "on" && !!present && !present.lost && present.chipReady();
+  const chipWanted = (): boolean => settings.gpu === "on" && !!present && !present.lost && present.chipReady() && !tall?.on();
   /** True when the picture the renderer last made has map pixels left for the GPU. */
   const chipFrame = (): boolean =>
     !!state.machine && wideRenderer(state.machine)?.chip === chipMap && chipMap.active && wideRenderer(state.machine)!.mapDrawn;
   /** Drawing with the GPU waited for (ms and frames): [0] frames whose map the GPU drew, [1] the others. Only counted while the setting is on. */
   const waitedMs = [0, 0];
   const waitedFrames = [0, 0];
+  /** The number of the frame last waited for. */
+  let waitedAt = 0;
   const chipLine = (): string =>
     settings.gpu !== "on"
       ? "off"
@@ -180,10 +186,29 @@ export function playerDisplay({
     return worldZoom.step(can && v.onWorldMap, can && settings.worldZoom === "on", immediate);
   };
 
+  /** The zoom Auto stands for in Fill, in the space there is now. */
+  const autoNow = (): number => {
+    const space = stageDevice();
+    const [least, rows] = [consoleWidth(), consoleHeight()];
+    const aspect = pixelAspect(settings.shape, least);
+    const most = largestZoom(space.width, space.height, least, rows, aspect);
+    return Math.min(layoutZoom, most) || autoZoom(space.width, space.height, least, rows, aspect);
+  };
+
   /** Tells the runtime how big a picture we would like; what it can fill of it depends on the scene. */
   function wantView(): void {
     if (state.machine && state.machine.renderer) state.machine.renderer.spriteLimit = settings.sprites !== "all";
     if (!state.wideView) return;
+    const table = tall?.on() ? state.wideView.tall : undefined;
+    if (table) {
+      state.wideView.viewWidth = table.view.width;
+      state.wideView.viewHeight = table.view.height;
+      fillZoom = fillMostZoom = 0;
+      report.set("Lower half of the table", tall!.delay());
+      const drawn = state.machine ? wideRenderer(state.machine) : null;
+      if (drawn) drawn.seenWidth = drawn.seenHeight = Infinity;
+      return;
+    }
     const least = consoleWidth();
     const rows = consoleHeight();
     let width = least;
@@ -203,7 +228,7 @@ export function playerDisplay({
       const space = stageDevice();
       const aspect = pixelAspect(settings.shape, least);
       fillMostZoom = largestZoom(space.width, space.height, least, rows, aspect);
-      fillZoom = effectiveZoom() || Math.min(layoutZoom, fillMostZoom) || autoZoom(space.width, space.height, least, rows, aspect);
+      fillZoom = effectiveZoom() || autoNow();
       const size = viewSize(space.width, space.height, fillZoom, aspect);
       width = size.width;
       height = size.height;
@@ -223,9 +248,13 @@ export function playerDisplay({
       renderer.seenHeight = shown > 0 ? space.height / shown : Infinity;
     }
     state.wideView.panelsAtEdges = settings.panels !== "middle";
+    if (state.wideView.ownSizePieces) state.wideView.drawsOwnSize = true;
     if (state.wideView.showUnexplored !== undefined) state.wideView.showUnexplored = settings.unexplored === "on";
     if (state.wideView.panelAtRight !== undefined) state.wideView.panelAtRight = settings.panelright === "on";
-    if (state.wideView.aid) state.wideView.aidOn = houseSettingOn(settings, state.wideView.aid.id);
+    if (state.wideView.aid) {
+      state.wideView.aidChoice = aidSetting(settings, state.wideView.aid);
+      state.wideView.aidOn = state.wideView.aidChoice !== "off";
+    }
   }
 
   /** Makes the canvas the size of the picture the runtime is producing now. */
@@ -283,6 +312,7 @@ export function playerDisplay({
       redraw();
     }
     drawAid();
+    drawOwnSize();
     placeTouch();
   }
   /** What the browser last said the surface's box covers in screen pixels, and for which CSS size. */
@@ -316,21 +346,22 @@ export function playerDisplay({
   function drawAid(): void {
     const rules = state.wideView;
     if (!rules || !rules.aid || rules.aidOn !== true || !rules.pointer) {
-      aidCanvas.hidden = true;
+      if (!aidCanvas.hidden) aidCanvas.hidden = true;
       return;
     }
     const targets = rules.pointer();
     if (targets.length === 0) {
-      aidCanvas.hidden = true;
+      if (!aidCanvas.hidden) aidCanvas.hidden = true;
       return;
     }
     const shown = surface();
-    aidCanvas.width = canvas.width;
-    aidCanvas.height = canvas.height;
+    const { offsetLeft, offsetTop } = shown; // read before any write, which would force another layout
+    if (aidCanvas.width !== canvas.width) aidCanvas.width = canvas.width;
+    if (aidCanvas.height !== canvas.height) aidCanvas.height = canvas.height;
     aidCanvas.style.width = shown.style.width;
     aidCanvas.style.height = shown.style.height;
-    aidCanvas.style.left = `${shown.offsetLeft}px`;
-    aidCanvas.style.top = `${shown.offsetTop}px`;
+    aidCanvas.style.left = `${offsetLeft}px`;
+    aidCanvas.style.top = `${offsetTop}px`;
     aidCanvas.hidden = false;
     const layer = aidCanvas.getContext("2d");
     if (!layer) return;
@@ -343,6 +374,15 @@ export function playerDisplay({
       const len = Math.hypot(dx, dy) || 1;
       const ux = mark.inside ? 0 : dx / len;
       const uy = mark.inside ? -1 : dy / len;
+      if (mark.kind === "shadow") {
+        // A shadow lies on the ground: a flat dark oval, see-through, and never an arrow at the edge.
+        if (!mark.inside) continue;
+        layer.fillStyle = "rgba(0, 0, 0, 0.5)";
+        layer.beginPath();
+        layer.ellipse(mark.x, mark.y, 8, 4, 0, 0, Math.PI * 2);
+        layer.fill();
+        continue;
+      }
       layer.save();
       layer.translate(mark.x, mark.y);
       layer.fillStyle = mark.kind === "exit" ? "#ffe14a" : "#5ce1ff";
@@ -366,14 +406,68 @@ export function playerDisplay({
     }
   }
 
+  /**
+   * Draws the pieces the game's rules took out of the picture (WideViewRules.ownSizePieces) over it, at
+   * their own size, against the edges of the part of the picture the screen shows.
+   */
+  let ownLayer: HTMLCanvasElement | null = null;
+  const pieceCanvas = document.createElement("canvas");
+  function drawOwnSize(): void {
+    const pieces = state.wideView?.ownSizePieces;
+    if (!pieces || !pieces.length) {
+      if (ownLayer && !ownLayer.hidden) ownLayer.hidden = true;
+      return;
+    }
+    if (!ownLayer) {
+      ownLayer = document.createElement("canvas");
+      ownLayer.dataset.id = "ownsize";
+      aidCanvas.after(ownLayer);
+    }
+    const shown = surface();
+    const ratio = window.devicePixelRatio || 1;
+    // What the screen shows of the picture: a zoomed picture may be larger than the stage.
+    const left = Math.max(0, shown.offsetLeft),
+      top = Math.max(0, shown.offsetTop);
+    const width = Math.round((Math.min(stage.clientWidth, shown.offsetLeft + shown.offsetWidth) - left) * ratio);
+    const height = Math.round((Math.min(stage.clientHeight, shown.offsetTop + shown.offsetHeight) - top) * ratio);
+    if (width <= 0 || height <= 0) return;
+    if (ownLayer.width !== width) ownLayer.width = width;
+    if (ownLayer.height !== height) ownLayer.height = height;
+    ownLayer.style.left = `${left}px`;
+    ownLayer.style.top = `${top}px`;
+    ownLayer.style.width = `${width / ratio}px`;
+    ownLayer.style.height = `${height / ratio}px`;
+    ownLayer.hidden = false;
+    const layer = ownLayer.getContext("2d");
+    const piece = pieceCanvas.getContext("2d");
+    if (!layer || !piece) return;
+    layer.clearRect(0, 0, width, height);
+    layer.imageSmoothingEnabled = false;
+    const aspect = pixelAspect(settings.shape, consoleWidth());
+    const zoom = ownSizeZoom(Number(settings.hudZoom), autoNow(), width, height, aspect);
+    for (const one of pieces) {
+      pieceCanvas.width = one.width;
+      pieceCanvas.height = one.height;
+      piece.putImageData(new ImageData(one.rgba, one.width, one.height), 0, 0);
+      const w = Math.round(one.width * zoom * aspect),
+        h = one.height * zoom;
+      const x = one.at === "bottom" ? (width - w) >> 1 : 6 * zoom;
+      const y = one.at === "bottom" ? height - h - 6 * zoom : 6 * zoom;
+      layer.drawImage(pieceCanvas, x, y, w, h);
+    }
+  }
+
   /** Shows the frame the game has just drawn. */
   function showFrame(): void {
+    const drawn = state.machine!.renderer!;
+    if (tall?.show(state.wideView?.tall, drawn, state.machine!.frame, stage, pixelAspect(settings.shape, drawn.width))) return;
     if (presentMode() === "gl") {
       const r = state.machine!.renderer!;
       const byChip = chipFrame();
-      // While the setting is on, one frame in RENDER_SAMPLE_EVERY is waited for, so the report can say
+      // While the setting is on, one frame in WAIT_SAMPLE_EVERY is waited for, so the report can say
       // what drawing really costs the GPU.
-      const waited = settings.gpu === "on" && state.machine!.frame % RENDER_SAMPLE_EVERY === 0;
+      const waited = settings.gpu === "on" && Math.abs(state.machine!.frame - waitedAt) >= WAIT_SAMPLE_EVERY;
+      if (waited) waitedAt = state.machine!.frame;
       const t = waited ? performance.now() : 0;
       if (byChip) present!.uploadChip(r.pixels, r.outWidth, r.outHeight, chipMap, r.left, r.top, r.width, r.pictureHeight);
       else present!.upload(r.pixels, r.outWidth, r.outHeight);
@@ -386,6 +480,7 @@ export function playerDisplay({
       }
     } else ctx.putImageData(state.image!, 0, 0);
     drawAid();
+    drawOwnSize();
   }
   /** Puts the Filter, Screen effect and Strength settings into effect, on whichever canvas shows. */
   function applyPicture(): void {
@@ -439,6 +534,7 @@ export function playerDisplay({
     wantView();
     fit();
   };
+  if (tall) tall.changed = layoutChanged;
   window.addEventListener("resize", layoutChanged);
   if (typeof ResizeObserver !== "undefined") new ResizeObserver(layoutChanged).observe(stage);
   // A window moved to a screen of another scaling keeps its CSS size, so the ratio is watched too (as the panels do).
@@ -466,12 +562,17 @@ export function playerDisplay({
     syncWorldZoom,
     /** The zoom the bigger picture was last sized for, or 0. */
     fillZoom: () => fillZoom,
+    autoNow,
     /** In Fill, the largest zoom at which the console's own picture still fits, or 0. */
     fillMostZoom: () => fillMostZoom,
     wantView,
     syncCanvas,
     fit,
     showFrame,
+    /** The game stands still: a table over two screens goes back to the ordinary picture. */
+    still(): void {
+      if (tall && state.machine?.renderer) tall.still(state.wideView?.tall, state.machine.renderer, stage);
+    },
     applyPicture,
     layoutChanged,
     /** The page's layout asks for this zoom in place of Auto (0: Auto). */

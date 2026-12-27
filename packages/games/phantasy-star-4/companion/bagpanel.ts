@@ -24,7 +24,7 @@ function row(more: PS4More, l: BagLine): string {
   const wear = l.wearers
     ? l.wearers.length
       ? `<span class="b-faces">${l.wearers.map((id) => face(more, id, 1)).join("")}</span>`
-      : `<span class="dim">Nobody here can wear it</span>`
+      : "<span>Nobody here can wear it</span>"
     : "";
   return `<div class="b-line"><span class="line apart"><span class="nowrap">${esc(l.name)}</span>${l.count > 1 ? `<span class="gold nowrap">x${l.count}</span>` : ""}</span><span>${esc(l.text)}${wear}</span></div>`;
 }
@@ -37,10 +37,11 @@ function html(more: PS4More): string {
     const n = bag.lines.filter((l) => l.group === g).reduce((sum, l) => sum + l.count, 0);
     return `<button type="button" class="box tab${g === shown ? " on gold" : ""}" data-group="${g}" aria-pressed="${g === shown}">${title} ${n}</button>`;
   }).join("");
+  if (!bag.size) return "<p>The bag shows here once a game is loaded.</p>";
   const room = bag.size - bag.used;
   return `<div class="line apart"><span><span class="t5 gold">${bag.meseta.toLocaleString("en-US")}</span> meseta</span><span class="${room ? "" : "red"}">${room ? `Room for ${room} more` : "The bag is full"}</span></div>
   <div class="tabs">${tabs}</div>
-  <div class="scroll">${lines.length ? lines.map((l) => row(more, l)).join("") : `<p class="dim">${none}</p>`}</div>`;
+  <div class="scroll">${lines.length ? lines.map((l) => row(more, l)).join("") : `<p>${none}</p>`}</div>`;
 }
 
 export const ps4BagPanel: PagePanel<PanelViews> = {

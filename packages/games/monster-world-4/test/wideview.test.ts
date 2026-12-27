@@ -78,7 +78,7 @@ for (const [stateName, version] of [
 ]) {
   const file = localPath(`states/monster-world-4/${stateName}.state`);
   const copy = findCopy(version);
-  test(`${version}: wide view grows in village, stays steady walking, drops on door fade and widens in Asha’s house`, {
+  test(`${version}: wide view grows in village, stays steady walking, stays wide through the lit door and widens in Asha’s house`, {
     skip: !copy || !existsSync(file),
   }, () => {
     const { m, wv } = restoreWide(copy!.rom, file);
@@ -100,11 +100,11 @@ for (const [stateName, version] of [
     // Walking right across Estafan Village stays wide on every frame.
     const wide = stepWide(m, wv, 8, 172);
     assert.equal(wide, 172);
-    // Entering Asha's house drops during the door fade and widens again inside.
+    // Entering Asha's house: the door never goes dark, and the picture stays wide on every frame.
     stepWide(m, wv, 0, 12);
     stepWide(m, wv, 1, 8);
     const inHouse = stepWide(m, wv, 0, 200);
-    assert.ok(inHouse > 0 && inHouse < 200, `expected door fade then wide house, got ${inHouse}/200`);
+    assert.equal(inHouse, 200, `the door never goes dark and keeps the bigger picture on every frame, got ${inHouse}/200`);
     assert.equal(wv.scene, "level");
     assert.equal(planeMismatches(m, 0, 1), 0);
     assert.equal(planeMismatches(m, 1, 1), 0);

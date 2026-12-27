@@ -7,17 +7,27 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import { aboutInfo } from "../../player/menu.ts";
+import { checkGames, moveChoices } from "../gamecheck.ts";
 import { MemoryStore } from "../routes.ts";
-import { answerPick, keepPicked, removeGame, storedGames, tagFor } from "../library.ts";
+import type { KeyStore } from "../routes.ts";
+import { answerCopy, answerPick, keepPicked, removeGame, storedGames, tagFor } from "../library.ts";
+import type { StoredGame } from "../library.ts";
 import { makeZip } from "../../archive/test/makezip.ts";
 import { fakeRom, fixtureFiles, JUNGLE, SEVEN } from "../../archive/test/fakeroms.ts";
 import { plainId } from "../../games/copies.ts";
+import { catalogued } from "../../games/catalogue/catalogue.ts";
+import { ALL_GAMES } from "../../games/index.ts";
+import { sha1Hex } from "../../machine/src/hash.ts";
 import { readConfig } from "../../games/library.ts";
 
 const files = fixtureFiles();
 const seven = (name: string) => new Uint8Array(Buffer.from(SEVEN[name], "base64"));
 const rolo = () => fakeRom("ROLO", 5, 0x80000, "GM T-50526 -00");
 const td = new TextDecoder();
+
+/** The check that runs behind the list, to its end. */
+const checked = (store: KeyStore, version: string) => checkGames(store, { version, told: () => {} }).finished;
 
 test("an archive of several versions: the recognised copy, last inside, is taken, said in one line", async () => {
   for (const [name, bytes] of [
@@ -37,7 +47,7 @@ test("an archive of several versions: the recognised copy, last inside, is taken
       games.map((g) => g.id),
       ["jungle-strike"],
     );
-    assert.equal(tagFor(games[0]), "Wide view + Tweaks");
+    assert.equal(tagFor(games[0]), "Widescreen + Tweaks");
     assert.equal(games[0].copies![0].file, "Jungle Strike (UE).gen");
   }
 });
@@ -77,8 +87,8 @@ test("two different games in one archive: the list, recommended first; both can 
   assert.deepEqual(
     q.options.map((o) => [o.title, o.recommended, o.what]),
     [
-      ["Rolo to the Rescue", true, "Wide view + Tweaks"],
-      ["Jungle Strike", false, "Wide view + Tweaks"],
+      ["Rolo to the Rescue", true, "Widescreen + Tweaks"],
+      ["Jungle Strike", false, "Widescreen + Tweaks"],
     ],
   );
   assert.deepEqual(await storedGames(store), [], "nothing is kept before the player answers");
@@ -97,9 +107,9 @@ test("nothing recognised, several ROMs: the list, each with the plain player's n
   assert.deepEqual(
     lines[0].pick!.options.map((o) => [o.title, o.what]),
     [
-      ["INVENTED A", "Plays without wide view or Tweaks"],
-      ["INVENTED B", "Plays without wide view or Tweaks"],
-      ["INVENTED C", "Plays without wide view or Tweaks"],
+      ["INVENTED A", "Plays without widescreen or Tweaks"],
+      ["INVENTED B", "Plays without widescreen or Tweaks"],
+      ["INVENTED C", "Plays without widescreen or Tweaks"],
     ],
   );
   await answerPick(store, lines[0].pick!, [1]);
@@ -228,7 +238,7 @@ test("the real-world case with a real ROM: the verified copy last among altered 
     games.map((g) => g.id),
     ["jungle-strike"],
   );
-  assert.equal(tagFor(games[0]), "Wide view + Tweaks");
+  assert.equal(tagFor(games[0]), "Widescreen + Tweaks");
 });
 
 test("a damaged game record does not stop the game being added again: it is kept anew", async () => {
@@ -249,26 +259,194 @@ test("a copy kept under older rules is listed with today's note and extras, and 
   const [key] = await store.keys("game/");
   const fresh = JSON.parse(td.decode((await store.get(key))!.bytes));
   const old = structuredClone(fresh);
-  old.note = old.copies[0].note = "no wide view or Tweaks";
+  old.note = old.copies[0].note = "no widescreen or Tweaks";
   old.copies[0].extras = false;
   await store.set(key, new TextEncoder().encode(JSON.stringify(old)));
 
-  const [game] = await storedGames(store, "1.0");
+  await checked(store, "1.0");
+  const [game] = await storedGames(store);
+  fresh.copies[0].by = "1.0";
   assert.deepEqual(game, fresh);
   assert.deepEqual(JSON.parse(td.decode((await store.get(key))!.bytes)), fresh, "written back");
 });
 
-test("the same app version does not read the kept ROMs again; a new version does", async () => {
+test("a list opens without a ROM read, after an update too; the check behind it reads only what it must", async () => {
   const reads: string[] = [];
-  const store = new MemoryStore();
+  const changed = fakeRom("CHANGED COPY", 3, 0x200000, "GM T-144026 -00");
+  const store: KeyStore = new MemoryStore();
   const get = store.get.bind(store);
   store.get = async (key) => (key.startsWith("rom/") && reads.push(key), get(key));
-  await keepPicked(store, [{ name: "Jungle.gen", bytes: fakeRom("JUNGLE STRIKE", 0x23, JUNGLE.size, JUNGLE.serial) }]);
-  await storedGames(store, "1.0");
+  store.has = async (key) => (await get(key)) !== null;
+  await keepPicked(store, [
+    { name: "Jungle.gen", bytes: fakeRom("JUNGLE STRIKE", 0x23, JUNGLE.size, JUNGLE.serial) },
+    { name: "Nobody.gen", bytes: fakeRom("NOBODY KNOWS", 1, 0x20000) },
+    { name: "Changed.gen", bytes: changed },
+  ]);
   reads.length = 0;
-  await storedGames(store, "1.0");
-  assert.equal(reads.length, 1, "only the first copy's ROM is opened, as before; no second look");
-  const first = reads.length;
-  await storedGames(store, "1.1");
-  assert.ok(reads.length - first > 1, "a new version looks at the copies again");
+  assert.equal((await storedGames(store)).length, 3);
+  await checked(store, aboutInfo().version);
+  assert.deepEqual(reads, [], "just added: this version has looked at them");
+  await checked(store, "1.1");
+  assert.deepEqual(reads, [`rom/${plainId(changed)}`], "a changed copy of a game here needs its code read; the others do not");
+  await checked(store, "1.1");
+  assert.equal(reads.length, 1);
+});
+
+test("a game kept as nobody's, known now by its verified file only, becomes that game with its saves and playing time", async () => {
+  const rom = fakeRom("ALL IN CAPITALS", 9, 0x40000);
+  const old = plainId(rom);
+  const store: KeyStore = new MemoryStore();
+  await keepPicked(store, [{ name: "Known.gen", bytes: rom }]);
+  // As an older version left it: what it kept of the file has no SHA-1, or there is nothing kept.
+  const record = JSON.parse(td.decode((await store.get(`game/${old}`))!.bytes)) as StoredGame;
+  assert.equal(record.plain, true);
+  delete record.copies![0].facts!.sha1;
+  record.copies![0].by = "1.0";
+  await store.set(`game/${old}`, new TextEncoder().encode(JSON.stringify(record)));
+  await store.set(`save/${old}/battery.bin`, new Uint8Array([1, 2, 3]), 77);
+  await store.set(`companion/${old}/log`, new Uint8Array([4]), 78);
+  const page = new Map([
+    ["psc.timePlayed", JSON.stringify({ [old]: 1234, other: 5 })],
+    ["psc.lastGame", old],
+    [`sfp.${old}.zoom`, "4"],
+    [`sfp.${old}.view`, "original"],
+    ["sfp.known-by-file.view", "fill"],
+  ]);
+  const storage = {
+    get length() {
+      return page.size;
+    },
+    key: (i: number) => [...page.keys()][i] ?? null,
+    getItem: (k: string) => page.get(k) ?? null,
+    setItem: (k: string, v: string) => void page.set(k, v),
+  };
+  const known = catalogued({
+    id: "known-by-file",
+    title: "Known by File",
+    codes: [],
+    size: rom.length,
+    files: { [sha1Hex(rom)]: "US (dump)" },
+    save: "ram",
+    runs: "runs",
+  });
+  ALL_GAMES.push({ game: known, path: "", exported: "" });
+  try {
+    // Another save of that name is not written over: the game stays as it was.
+    await store.set("save/known-by-file/battery.bin", new Uint8Array([9]), 5);
+    await checked(store, "1.5");
+    assert.equal((await storedGames(store))[0].id, old);
+    assert.deepEqual([...(await store.get("save/known-by-file/battery.bin"))!.bytes], [9]);
+    await store.delete("save/known-by-file/battery.bin");
+
+    const heard: string[] = [];
+    await checkGames(store, {
+      version: "2.0",
+      choices: (from, to) => moveChoices(from, to, storage),
+      told: (game, was) => heard.push(`${was} ${game.id}`),
+    }).finished;
+    assert.deepEqual(heard, [`${old} known-by-file`]);
+    const [game, ...more] = await storedGames(store);
+    assert.equal(more.length, 0);
+    assert.deepEqual(
+      [game.id, game.title, game.plain, game.copies![0].version, game.copies![0].extras],
+      ["known-by-file", "Known by File", undefined, "US (dump)", true],
+    );
+    assert.deepEqual((await store.get(game.copies![0].rom))!.bytes, rom, "the same ROM, where it was");
+    for (const id of [old, "known-by-file"]) {
+      const save = (await store.get(`save/${id}/battery.bin`))!;
+      assert.deepEqual([[...save.bytes], save.savedAt], [[1, 2, 3], 77]);
+      assert.equal((await store.get(`companion/${id}/log`))!.savedAt, 78);
+    }
+    assert.deepEqual(JSON.parse(page.get("psc.timePlayed")!), { [old]: 1234, other: 5, "known-by-file": 1234 });
+    assert.equal(page.get("psc.lastGame"), "known-by-file");
+    assert.equal(page.get("sfp.known-by-file.zoom"), "4");
+    assert.equal(page.get("sfp.known-by-file.view"), "fill", "what was chosen there already stays");
+    // Picked again it is the same game; taken out, its ROM goes with it.
+    const [line] = await keepPicked(store, [{ name: "Known.gen", bytes: rom }]);
+    assert.match(line.text, /already kept/);
+    await removeGame(store, "known-by-file");
+    assert.deepEqual(await store.keys("rom/"), []);
+  } finally {
+    ALL_GAMES.pop();
+  }
+});
+
+test("the check after an update changes nothing but what the rules say of a copy, cut short and gone on with too", async () => {
+  const store: KeyStore = new MemoryStore();
+  const name = (i: number) => `INVENTED ${String.fromCharCode(65 + i)}`;
+  await keepPicked(store, [
+    ...Array.from({ length: 6 }, (_, i) => ({ name: `${i}.gen`, bytes: fakeRom(name(i), i, 0x20000) })),
+    { name: "Jungle.gen", bytes: fakeRom("JUNGLE STRIKE", 0x23, JUNGLE.size, JUNGLE.serial) },
+  ]);
+  const said = (await keepPicked(store, [{ name: "Other.gen", bytes: fakeRom("JUNGLE STRIKE", 0x24, JUNGLE.size, JUNGLE.serial) }]))[0];
+  await answerCopy(store, said.ask!, "both");
+  // As an older version left them: no word of who looked, nothing kept to recognise them by.
+  for (const key of await store.keys("game/")) {
+    const game = JSON.parse(td.decode((await store.get(key))!.bytes)) as StoredGame;
+    for (const c of game.copies!) {
+      delete c.by;
+      delete c.facts;
+      c.note = "an old note";
+    }
+    await store.set(key, new TextEncoder().encode(JSON.stringify({ ...game, note: "an old note" })));
+    await store.set(`save/${game.id}/battery.bin`, new Uint8Array([1, 2, 3]), 77);
+    await store.set(`companion/${game.id}/log`, new Uint8Array([4]), 78);
+  }
+  await store.set("meta/rom-sources", new Uint8Array([5]), 79);
+  const all = async () => {
+    const out: Record<string, unknown> = {};
+    for (const key of await store.keys("")) {
+      const e = (await store.get(key))!;
+      if (!key.startsWith("game/")) out[key] = [td.decode(e.bytes), e.savedAt];
+      else {
+        const { note: _, copies, ...rest } = JSON.parse(td.decode(e.bytes)) as StoredGame;
+        out[key] = [rest, copies!.map(({ version: _v, note: _n, extras: _e, rank: _r, by: _b, facts: _f, ...c }) => c)];
+      }
+    }
+    return out;
+  };
+  const before = await all();
+  // Closed in the middle, the way a started game closes it.
+  let seen = 0;
+  const first = checkGames(store, { version: "2.0", told: () => ++seen === 3 && first.stop() });
+  await first.finished;
+  const by = async () => (await storedGames(store)).filter((g) => g.copies!.every((c) => c.by === "2.0")).length;
+  assert.equal(await by(), 3, "what was done is kept");
+  assert.deepEqual(await all(), before);
+  // A game taken out while its file is being read does not come back.
+  const [gone] = (await storedGames(store)).filter((g) => g.copies!.some((c) => c.by !== "2.0"));
+  let reads = 0;
+  const get = store.get.bind(store);
+  store.get = async (key) => {
+    if (key.startsWith("rom/") && reads++ === 0) {
+      await second.pause();
+      await removeGame(store, gone.id);
+      second.resume();
+      reads = 1;
+    }
+    return get(key);
+  };
+  const second = checkGames(store, { version: "2.0", told: () => {} });
+  await second.finished;
+  store.get = get;
+  assert.equal(reads, 4, "only the four games left were opened");
+  assert.equal(
+    (await storedGames(store)).some((g) => g.id === gone.id),
+    false,
+  );
+  const after = await all();
+  for (const key of [`game/${gone.id}`, ...gone.copies!.map((c) => c.rom)]) delete before[key];
+  assert.deepEqual(after, before, "saves, records, ids, titles, the order of the copies: all as they were");
+  assert.ok((await storedGames(store)).every((g) => g.note !== "an old note" && g.copies!.every((c) => c.facts)));
+  // Given the records the list has just read, it reads again only one that another version left.
+  const read = await storedGames(store);
+  read[0].copies![0].by = "1.0";
+  const again: string[] = [];
+  store.get = async (key) => {
+    again.push(key);
+    return get(key);
+  };
+  await checkGames(store, { version: "2.0", read, told: () => {} }).finished;
+  store.get = get;
+  assert.deepEqual(again, [`game/${read[0].id}`]);
 });

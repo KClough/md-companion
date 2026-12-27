@@ -27,6 +27,7 @@ import { attachZoom, stepZoom as sharedStepZoom } from "../../shared/mapzoom.ts"
 import { PS4_PANEL_STYLE } from "./panelstyle.ts";
 import { shopPanel } from "./shop.ts";
 import { shopHelper } from "./shophelper.ts";
+import { KeptPart } from "../../shared/sentonce.ts";
 import { snapToParty, type SnapToParty } from "../../shared/snaptoparty.ts";
 import type { DoorLabel } from "../screen.ts";
 import { ps4BagPanel } from "./bagpanel.ts";
@@ -307,6 +308,8 @@ interface MapState {
   names?: (map: number) => string | null;
   zoom: MapZoom | null;
   area: AreaView | null;
+  /** The cells last sent, for views that hold only their key (AreaView.cellsKey). */
+  cells: KeptPart<{ key: number; cells: string }>;
   art: ArtPanelView | null;
   mapStyle: MapStyle | null;
   unexplored: UnexploredMode;
@@ -562,6 +565,7 @@ function render(s: MapState): void {
           mapH: whole.height,
           target: view.target && { x: view.target.x + cut.x, y: view.target.y + cut.y },
           toCanvas: (x, y) => view.toCanvas(x - cut.x, y - cut.y),
+          mark: (x, y, r) => view.mark(x - cut.x, y - cut.y, r),
         };
         const { ctx, dpr } = o;
         // The party and the screen around it are drawn where the view glides them (ArtUpdate.glideMs).
@@ -783,6 +787,7 @@ function buildMap(root: HTMLElement, game: string, names?: (map: number) => stri
     snap: snapToParty(game),
     names,
     zoom: null,
+    cells: new KeptPart(),
     area: null,
     art: null,
     mapStyle: null,
@@ -828,7 +833,7 @@ function buildMap(root: HTMLElement, game: string, names?: (map: number) => stri
   menu.append(s.styleBtn, s.fogBtn, s.snap.el, zoom);
   if (game === "phantasy-star-4") {
     const hint = document.createElement("span");
-    hint.className = "dim t3";
+    hint.className = "hint";
     hint.textContent = "Help in Display > Second screen";
     menu.append(hint);
   }
@@ -915,7 +920,10 @@ export function mapPanelOf(
     draw(root, views, size, tools) {
       const made = mapStates.get(root);
       const s = made && made.canvas.parentElement === root ? made : buildMap(root, game, names);
-      s.area = views.area;
+      const { cells, cellsKey: key } = views.area;
+      const kept = key === undefined ? views.area : s.cells.of(cells ? { key, cells } : { key }, tools);
+      // Until its cells arrive the map stays as last drawn.
+      if (kept) s.area = { ...views.area, cells: kept.cells };
       s.art = views.art ?? null;
       s.mapStyle = views.mapStyle ?? null;
       s.unexplored = views.unexplored ?? "shown";

@@ -149,7 +149,7 @@ test("invented party records fill all six rows and only the party's eleven bits 
   const party = document.createElement("div");
   pagePanels.panels[1].draw(party, view(), size);
   for (let i = 1; i <= 6; i++) {
-    assert.ok(party.textContent!.includes("Member " + i + "   ·   " + 100 * i + " XP"));
+    assert.ok(party.textContent!.includes("Member " + i + 100 * i + " XP"));
     assert.ok(party.textContent!.includes(10 + i + " / " + (30 + i)));
     assert.ok(party.textContent!.includes(20 + i + " / " + (40 + i)));
   }
@@ -160,10 +160,10 @@ test("invented party records fill all six rows and only the party's eleven bits 
     assert.equal(ringFlags(ram), 1 << i);
     assert.match(view().goal, i === 0 ? /Try Thought/ : /Try Will/);
     pagePanels.panels[3].draw(root, view(), size);
-    const rows = root.querySelectorAll(".rings .stock");
+    const rows = root.querySelectorAll(".ringrow");
     assert.equal(rows.length, 11);
     rows.forEach((row, j) => {
-      assert.equal(row.textContent, rings[j][0] + (i === j ? "Collected" : rings[j][1]));
+      assert.equal(row.textContent, rings[j][0] + (i === j ? "✓ Collected" : rings[j][1]));
     });
   }
   word(0x2e2, 65535);

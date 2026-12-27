@@ -12,9 +12,11 @@ export interface CompanionLinkParts {
   /** A request to the server, refused once this page is superseded (mountPlayer's `send`). */
   send: (url: string, init: RequestInit) => Promise<Response>;
   log: (text: string) => void;
+  /** The companion in this same page (PlayerPlace.companion), called directly in place of a request. */
+  companion?: (frame: number, ram: Uint8Array | null, events: FeedEvent[]) => void;
 }
 
-export function companionLink({ state, send, log }: CompanionLinkParts) {
+export function companionLink({ state, send, log, companion }: CompanionLinkParts) {
   let outbox: FeedEvent[] = [];
   let dropLogged = false; // one log line per absence of the host, not one per delivery
   let sending = false;
@@ -47,6 +49,11 @@ export function companionLink({ state, send, log }: CompanionLinkParts) {
     outbox = [];
     try {
       if (state.superseded) return;
+      if (companion) {
+        await null; // runs after this display tick's work, as the answer to a request would
+        companion(frame, ram, events);
+        return;
+      }
       const res = await send("/native/push", { method: "POST", body: encodeState({ frame, ram, events }) });
       if (res.status >= 500) throw new Error(`push failed: ${res.status}`); // the host's trouble: kept for the next delivery
       if (!res.ok) return; // the host answered and will not take them (no companion there now): dropped, not piled up

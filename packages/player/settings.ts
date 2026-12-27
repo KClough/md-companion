@@ -5,6 +5,7 @@ import { AUTOSAVE_CHOICES, AUTOSAVE_DEFAULT } from "./autosave.ts";
 import { SLOT_COUNT } from "./states.ts";
 import {
   CONSOLE_CHOICES,
+  MESSAGES,
   OFF_ON,
   PANELS,
   SCALING,
@@ -76,6 +77,7 @@ export function playerSettings({ game, place, query }: SettingsParts) {
   const settings: Record<string, string> = {
     view: !wideAvailable ? "original" : fixedView ? fixedView[0] : oneOf(query.get("view") ?? remembered("view"), values(VIEW), "fill"),
     zoom: !wideAvailable ? "0" : oneOf(zoomChosen, values(ZOOM), "0"),
+    hudZoom: !wideAvailable ? "0" : oneOf(query.get("hudzoom") ?? remembered("hudZoom"), values(ZOOM), "0"),
     worldZoom: !wideAvailable ? "off" : oneOf(query.get("worldzoom") ?? remembered("worldZoom"), values(OFF_ON), "off"),
     worldZoomLevel: !wideAvailable
       ? WORLD_ZOOM_DEFAULT
@@ -87,6 +89,7 @@ export function playerSettings({ game, place, query }: SettingsParts) {
     unexplored: oneOf(unexploredChosen, values(OFF_ON), "on"),
     panelright: oneOf(panelRightChosen, values(OFF_ON), "off"),
     sprites: oneOf(remembered("sprites"), values(SPRITES), "console"),
+    evenScroll: oneOf(remembered("evenScroll"), values(OFF_ON), "off"),
     filter: oneOf(remembered("filter"), values(FILTERS), FILTER_DEFAULT),
     effect: oneOf(remembered("effect"), values(EFFECTS), EFFECT_DEFAULT),
     strength: oneOf(remembered("strength"), values(STRENGTHS), STRENGTH_DEFAULT),
@@ -122,6 +125,7 @@ export function playerSettings({ game, place, query }: SettingsParts) {
       "0",
     ),
     companion: "hidden",
+    messages: oneOf(remembered("messages"), values(MESSAGES), "all"),
     log: oneOf(remembered("log"), values(OFF_ON), "off"),
     input: oneOf(remembered("input"), values(OFF_ON), "off"),
     fps: oneOf(remembered("fps"), values(OFF_ON), "off"),

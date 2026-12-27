@@ -3,7 +3,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { openCompanion } from "../companion.ts";
 import { changeLine, pagePanels } from "../companion/pagepanels.ts";
+import { fits, outcome } from "../companion/pages.ts";
+import { walk } from "../facts.ts";
+import { BATTLES, placeOf, winWords } from "../story.ts";
 import {
   attackRange,
   COMBATANT_DATA,
@@ -71,7 +75,7 @@ test("the shop helper: what an item changes, for whoever can equip it", () => {
   assert.equal(changeLine(items[0], members, tables), "");
   assert.deepEqual(
     pagePanels.panels.map((p) => p.id),
-    ["roster", "shop", "map"],
+    ["roster", "shop", "map", "battle", "promotion", "goals"],
   );
   assert.equal(pagePanels.quick?.panel, "roster");
 });
@@ -113,4 +117,71 @@ test("battle forecast: attack minus defence, the land effect the game reads (the
   assert.equal(attackRange(r, t, units, units[1], units[0], 8), null);
   // The Land effect Tweak: the target's own square (terrain 0, no land effect) counts.
   assert.deepEqual(attackRange(r, t, units, units[0], units[1], 8, true), [6, 8]);
+});
+
+test("the shop's item: each member before and after, the most gained first and what is worn last", () => {
+  const members = readViews(ram(), tables).members;
+  const short = fits({ ...items[2], index: 9, classes: 3, adds: { attack: 10 } }, members, tables);
+  assert.deepEqual(
+    short.map((f) => [f.m.name, f.worn, f.changes]),
+    [
+      ["Ken", false, [{ stat: "attack", now: 13, after: 17 }]],
+      ["Max", false, [{ stat: "attack", now: 14, after: 16 }]],
+    ],
+  );
+  assert.deepEqual(
+    fits(items[2], members, tables).map((f) => [f.m.name, f.worn]),
+    [["Max", true]],
+  );
+});
+
+test("what a blow leaves: a foe falls only when the lowest roll is enough", () => {
+  assert.deepEqual(outcome(10, [4, 6]), { words: "4-6 left", falls: false });
+  assert.deepEqual(outcome(5, [4, 6]), { words: "may fall", falls: true });
+  assert.deepEqual(outcome(4, [4, 6]), { words: "falls", falls: true });
+});
+
+test("a walk goes round foes, through friends, and stops on neither", () => {
+  const r = new Uint8Array(0x10000);
+  r.fill(0xff, COMBATANT_DATA, COMBATANT_DATA + 32 * 16);
+  r.fill(1, 0xacc0, 0xacc0 + 5);
+  r.set([0, 0, 0], COMBATANT_DATA);
+  r.set([1, 1, 0], COMBATANT_DATA + 16);
+  r.set([0x80, 4, 0], COMBATANT_DATA + 32);
+  const units = readCombatants(r).map((u) => ({ ...u, move: 6 }));
+  const t: Tables = {
+    ...tables,
+    moveTypes: [1, 1],
+    moveCost: [
+      [2, 2],
+      [2, 2],
+    ],
+    terrainKinds: [0, 0],
+  };
+  // One row: a friend beside, a foe at the end. Ground of cost 2 and a move of 6: three squares.
+  assert.deepEqual([...walk(r, t, units, units[0], 5, 1)], [1, 0, 1, 1, 0]);
+});
+
+test("the goals follow the story bits, and name a battle for each of the thirty", () => {
+  const r = new Uint8Array(0x10000);
+  assert.equal(placeOf(r, null), null);
+  r[0x9c00] = 2;
+  assert.deepEqual(placeOf(r, null), { chapter: 2, battle: 5, over: false });
+  r[0x9c53] = 0b0011;
+  assert.deepEqual(placeOf(r, null), { chapter: 2, battle: 7, over: false });
+  assert.deepEqual(placeOf(r, 0), { chapter: 2, battle: 5, over: false });
+  r[0x9c53] = 0b1111;
+  assert.deepEqual(placeOf(r, null), { chapter: 2, battle: 8, over: true });
+  assert.equal(BATTLES.length, 30);
+  assert.equal(winWords(2), "Win: defeat every foe.");
+});
+
+test("what is hidden stays covered until asked for, and the choice is kept", () => {
+  const kept: Record<string, unknown> = {};
+  const open = () => openCompanion({ rom: null, kept, keep: (name: string, value: unknown) => void (kept[name] = value) } as never);
+  const logic = open();
+  assert.equal(logic.observe(ram()).secrets, false);
+  logic.act!({ secrets: true });
+  assert.equal(logic.observe(ram()).secrets, true);
+  assert.equal(open().observe(ram()).secrets, true);
 });

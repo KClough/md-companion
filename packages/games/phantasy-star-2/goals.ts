@@ -6,6 +6,7 @@
 // of them ($C600), as `CheckItemExistInventory` walks them.
 
 import { u16 } from "../shared/bytes.ts";
+import type { Aim } from "./atlas.ts";
 
 const ARIMA_SEEN = 0xc705;
 const AUKBA_SEEN = 0xc70a;
@@ -118,4 +119,149 @@ export function goalOf(ram: Uint8Array): string | undefined {
     return "Free Darum's daughter Teim from Nido Tower, past the bridge south of Shure (Dynamite opens its door).";
   if (ram[ARIMA_SEEN]) return "Search Shure, the thieves' tower north-east of Arima.";
   return "Go to Arima, the town the thieves raided.";
+}
+
+/** What opens the story's locked doors, by their byte's number (the use of a thing at a door: ROM $9C30 to $9D3A). */
+export function doorNeeds(id: number): string {
+  if (id >= 0x18 && id <= 0x1a) return "DYNAMITE";
+  return { 0x1b: "KEY TUBE", 0x1c: "GREEN CARD", 0x1e: "BLUE CARD", 0x20: "YELLOWCARD", 0x22: "RED CARD", 0x24: "MUSIK" }[id] ?? "";
+}
+
+interface Step {
+  what: string;
+  /** Map, x and y in 16-pixel cells, from the game's own lists of what stands where. */
+  at: [number, number, number];
+  done(ram: Uint8Array): boolean;
+}
+const event = (id: number) => (ram: Uint8Array) => (ram[0xc710 + id] & 0x7f) !== 0;
+const chest = (id: number) => (ram: Uint8Array) => (ram[0xc780 + id] & 0x7f) !== 0;
+const dam = (map: number, x: number, y: number, id: number): Step => ({ what: "Console", at: [map, x, y], done: event(id) });
+/** By a dungeon's first floor: what the story wants there, in order. */
+const STEPS: Record<number, Step[]> = {
+  0x17: [
+    { what: "SMALL KEY, LETTER", at: [0x1a, 0x15, 0x23], done: (ram) => ram[0xc721] >= 2 },
+    { what: "DYNAMITE", at: [0x17, 0x11, 0x21], done: chest(0x12) },
+    { what: "DYNAMITE", at: [0x17, 0x4b, 0x21], done: chest(0x13) },
+  ],
+  0x1b: [{ what: "Teim", at: [0x1d, 0x2f, 0x1f], done: event(0x17) }],
+  0x32: [
+    { what: "DYNAMITE", at: [0x35, 0x2f, 0x41], done: (ram) => chest(0x3f)(ram) || event(0x1a)(ram) || event(0x12)(ram) },
+    { what: "RECORDER", at: [0x32, 0x50, 0x14], done: event(0x12) },
+  ],
+  0x1e: [{ what: "Motavians", at: [0x1e, 0x0b, 0x39], done: (ram) => ram[SCOOTER] !== 0 }],
+  0x13: [{ what: "Climatrol", at: [0x13, 0x04, 0x1d], done: (ram) => ram[CLIMATROL_DONE] !== 0 }],
+  0x36: [{ what: "Neifirst", at: [0x3d, 0x30, 0x19], done: (ram) => ram[CLIMATROL_DONE] !== 0 }],
+  0x3e: [
+    { what: "Musik door", at: [0x3f, 0x2f, 0x0f], done: event(0x24) },
+    { what: "RED CARD", at: [0x3f, 0x35, 0x06], done: event(0x16) },
+    { what: "YELLOWCARD", at: [0x3f, 0x31, 0x06], done: event(0x15) },
+    { what: "BLUE CARD", at: [0x3f, 0x2d, 0x06], done: event(0x14) },
+    { what: "GREEN CARD", at: [0x3f, 0x29, 0x06], done: event(0x13) },
+  ],
+  0x24: [dam(0x26, 0x33, 0x18, 0x21)],
+  0x28: [dam(0x2a, 0x2d, 0x14, 0x23)],
+  0x2b: [dam(0x2e, 0x15, 0x20, 0x1f)],
+  0x30: [dam(0x31, 0x71, 0x1c, 0x1d)],
+  0x41: [{ what: "Control panel", at: [0x41, 0x36, 0x1a], done: event(0x2f) }],
+  0x01: [
+    { what: "MOGIC CAP", at: [0x01, 0x27, 0x1b], done: chest(0x02) },
+    { what: "Aukba", at: [0x03, 0x3e, 0x06], done: (ram) => ram[AUKBA_SEEN] !== 0 },
+  ],
+  0x14: [{ what: "Esper Mansion", at: [0x03, 0x08, 0x34], done: () => false }],
+  0x10: [
+    { what: "Lutz", at: [0x10, 0x0f, 0x08], done: (ram) => ram[0xc743] !== 0 },
+    { what: "PRISM", at: [0x11, 0x0d, 0x0f], done: (ram) => ram[0xc78e] !== 0 },
+    {
+      what: "Lutz",
+      at: [0x11, 0x11, 0x0f],
+      done: (ram) => ram[0xc744] !== 0 || NEI.some(([, a, b]) => !hasItem(ram, a) || !hasItem(ram, b)),
+    },
+    { what: "NEISWORD", at: [0x11, 0x0d, 0x0f], done: (ram) => !ram[0xc744] || ram[0xc78f] !== 0 },
+  ],
+  0x43: [
+    { what: "NEISHIELD", at: [0x44, 0x23, 0x0b], done: chest(0x47) },
+    { what: "NEIEMEL", at: [0x44, 0x23, 0x23], done: chest(0x48) },
+  ],
+  0x48: [
+    { what: "NEICROWN", at: [0x48, 0x37, 0x25], done: chest(0x4e) },
+    { what: "NEIMET", at: [0x4a, 0x29, 0x2f], done: chest(0x50) },
+  ],
+  0x4c: [
+    { what: "NEISHOT", at: [0x4d, 0x25, 0x0f], done: chest(0x53) },
+    { what: "NEISLASHER", at: [0x4d, 0x53, 0x4d], done: chest(0x52) },
+  ],
+  0x53: [
+    { what: "NEICAPE", at: [0x5a, 0x0f, 0x15], done: chest(0x5b) },
+    { what: "NEIARMOR", at: [0x62, 0x0f, 0x0f], done: chest(0x5d) },
+  ],
+  0x63: [
+    { what: "The chest in the way", at: [0x63, 0x21, 0x0d], done: (ram) => ram[0xc745] !== 0 },
+    { what: "Mother Brain", at: [0x64, 0x21, 0x1f], done: (ram) => ram[0xc747] !== 0 },
+  ],
+};
+/** Where the story sends the party in the dungeon whose floors are `maps`; null when nothing is left there. */
+export function storyAim(ram: Uint8Array, maps: readonly number[]): Aim | null {
+  const next = STEPS[Math.min(...maps.filter((m) => m !== 0x03))]?.find((s) => !s.done(ram));
+  return next ? { what: next.what, at: { map: next.at[0], x: next.at[1], y: next.at[2] } } : null;
+}
+
+/** The Guide page: nothing until one of its three is chosen. */
+export type GuidePage = "next" | "friends" | "treasure";
+export interface Friend {
+  name: string;
+  level: number;
+  /** "with you", "waits at your house", "at your house" or what brings them there. */
+  state: string;
+  waits: boolean;
+  gear: string;
+  note: string;
+}
+export interface GuideView {
+  page: GuidePage | null;
+  next?: string;
+  friends?: Friend[];
+  treasure?: { place: string; left: string[] }[];
+}
+
+/** The most members the story has brought to the house so far ($C606), and the latest already met ($C604). */
+const FRIENDS_COME = 0xc606;
+const FRIENDS_MET = 0xc604;
+/** By member number: what raises $C606 to it, and what they are for. */
+const FRIENDS: readonly [number, string, string][] = [
+  [2, "after Arima", "Guns and heavy armour, no techniques."],
+  [3, "after Oputa", "Heals the party."],
+  [4, "after the RECORDER", "Techniques against bio-monsters."],
+  [5, "after Zema", "Slashers: one blow strikes a whole group."],
+  [6, "after Kueri", "Techniques against robots."],
+  [7, "after Piata", "Steals now and then when a shop is left. Needs room in the bag."],
+];
+
+/** Whom the story brings and when, and what each has on: their records are kept filled from the start. */
+export function friendsOf(ram: Uint8Array, itemName: (id: number) => string): Friend[] {
+  const count = Math.min(4, u16(ram, 0xc600) + 1);
+  const party = Array.from({ length: count }, (_, i) => u16(ram, 0xc608 + i * 2));
+  const met = u16(ram, FRIENDS_MET);
+  const come = u16(ram, FRIENDS_COME);
+  return FRIENDS.map(([id, when, note]) => {
+    const base = 0xc000 + id * 64;
+    const name = Array.from(ram.subarray(base + 0x38, base + 0x40), (c) => (c >= 0x27 && c <= 0x40 ? String.fromCharCode(c + 26) : ""));
+    const waits = id > met && id === met + 1 && id <= come;
+    const worn = Array.from(ram.subarray(base + 0x20, base + 0x25), (c) => c & 0x7f).filter(Boolean);
+    return {
+      name: name.join(""),
+      level: u16(ram, base + 0x0a),
+      state: party.includes(id)
+        ? "with you"
+        : id <= met
+          ? "at your house"
+          : id <= come
+            ? waits
+              ? "waits at your house"
+              : "comes next"
+            : when,
+      waits,
+      gear: [...new Set(worn.map(itemName))].join(", "),
+      note,
+    };
+  });
 }

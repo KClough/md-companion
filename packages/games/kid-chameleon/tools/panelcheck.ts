@@ -14,7 +14,7 @@ import { findGames } from "../../library.ts";
 import { game } from "../module.ts";
 import { styleWatch } from "../gamestyle.ts";
 import { decodeState } from "../../../machine/src/state.ts";
-import { nearby, pagePanels } from "../companion/pagepanels.ts";
+import { pagePanels } from "../companion/pagepanels.ts";
 
 const exe = process.argv[2];
 if (!exe) throw Error("Pass the path of a Chromium browser");
@@ -57,26 +57,18 @@ for (const name of ["slope", "stealth", "wall", "surface", "berzerker"]) {
     watcher.afterFrame();
   }
   obs.take(m.frame, m.ram, []);
-  const view = obs.views();
-  if (!view.map.on || !view.gameStyle || !view.player?.goal)
-    throw Error(`Missing panel data at ${name}: map=${view.map.on}, style=${!!view.gameStyle}, goal=${view.player?.goal}`);
+  // The picture itself stays here: the map shows its waiting line, and the other pages are measured whole.
+  const view = { ...obs.views(), art: "", asked: { signs: true, ways: true, whole: true } };
+  if (!view.gameStyle || !view.player?.goal)
+    throw Error(`Missing panel data at ${name}: style=${!!view.gameStyle}, goal=${view.player?.goal}`);
   positions.push(view);
 }
-if (positions[0].ability || !positions[1].ability.includes("sword") || !positions[4].ability.includes("speed"))
-  throw Error("The helmet tip does not match the saved positions");
-const { map } = positions[0];
-const firstCrop = nearby(map);
-if (firstCrop.w * map.square !== 480 || firstCrop.h * map.square !== 320 || firstCrop.w >= map.width)
-  throw Error("The nearby crop must stay within its local bounds");
-const lastCrop = nearby({ ...map, at: { x: map.levelWidth - 1, y: map.levelHeight - 1, angle: 90 } });
-if (lastCrop.x + lastCrop.w !== map.width || lastCrop.y + lastCrop.h !== map.height || lastCrop.x <= firstCrop.x)
-  throw Error("The nearby crop must follow Kid and stop at the level edges");
 const m = new Genesis(rom);
 m.restore(decodeState(readFileSync(localPath("states/kid-chameleon/wall.state"))) as ReturnType<Genesis["snapshot"]>);
 obs.take(m.frame, m.ram, [{ kind: "jump", fields: {}, data: new Uint8Array(0), frame: m.frame }]);
 const reloaded = obs.views();
-if (reloaded.player?.goal !== positions[2].player?.goal || reloaded.hintRevision === positions[2].hintRevision || reloaded.map.on)
-  throw Error("A load must close the same clue and clear the old map");
+if (reloaded.player?.goal !== positions[2].player?.goal || reloaded.hintRevision === positions[2].hintRevision)
+  throw Error("A load must close the same clue");
 const page = `<!doctype html><meta charset=utf-8><style>body{margin:0;background:#0b0d12}*{box-sizing:border-box} .pp-body{--mm:8.13px;padding:0;background:#0b0d12;color:#fff;height:840px;overflow:hidden;font:40px sans-serif}</style>
 <div class="pp-surface"><div class="pp-body"></div></div>
 <script>addEventListener("error",e=>document.body.textContent="PANEL ERROR "+e.message)</script>
@@ -87,7 +79,7 @@ style.textContent=pagePanels.style
 document.head.append(style)
 const root=document.querySelector(".pp-body"),host=root.parentNode,positions=${JSON.stringify(positions)},reloaded=${JSON.stringify(reloaded)}
 const result=[],preview=location.hash.slice(1)
-const panelPreview=preview==="hint"?"status":preview==="level"?"map":preview
+const panelPreview=preview==="hint"?"status":preview
 const ensure=(ok,label)=>{if(!ok)throw Error(label)}
 for(const mode of ["standard","game"])for(const width of [1280,600])for(const panel of pagePanels.panels){
  if(preview&&(mode!=="game"||width!==1280||panel.id!==panelPreview))continue
@@ -119,40 +111,10 @@ for(const mode of ["standard","game"])for(const width of [1280,600])for(const pa
    ensure(clue.hidden,"New level stays closed")
    draw(preview==="status"?positions[1]:positions[2])
   }
- }else{
-  const [kid,level]=root.querySelectorAll("button")
-  const canvas=root.querySelector("canvas"),before=canvas.toDataURL()
-  ensure(kid.getAttribute("aria-pressed")==="true"&&level.getAttribute("aria-pressed")==="false","Map starts near Kid")
-  const point=(kind,id,dx)=>{
-   const rect=canvas.getBoundingClientRect()
-   canvas.dispatchEvent(new PointerEvent("pointer"+kind,{pointerId:id,clientX:rect.left+rect.width/2+dx,clientY:rect.top+rect.height/2}))
-  }
-  point("down",1,0);point("move",1,70);point("up",1,70)
-  ensure(canvas.toDataURL()!==before,"Drag pans the close-up")
-  kid.click()
-  ensure(canvas.toDataURL()===before,"Kid recentres after dragging")
-  point("down",1,-80);point("down",2,80);point("move",2,0);point("up",2,0);point("up",1,-80)
-  ensure(canvas.toDataURL()!==before,"Pinching zooms the close-up out")
-  kid.click()
-  level.click()
-  ensure(level.getAttribute("aria-pressed")==="true"&&before!==canvas.toDataURL(),"Level opens whole layout")
-  const fit=canvas.toDataURL(),rect=canvas.getBoundingClientRect()
-  canvas.dispatchEvent(new WheelEvent("wheel",{deltaY:-100,clientX:rect.left+rect.width/2,clientY:rect.top+rect.height/2}))
-  ensure(canvas.toDataURL()!==fit,"Wheel zooms into the full map")
-  level.click()
-  ensure(canvas.toDataURL()===fit,"Level restores the whole layout")
-  if(preview!=="level"){
-   kid.click()
-   ensure(kid.getAttribute("aria-pressed")==="true"&&before===canvas.toDataURL(),"Kid restores the nearby map")
-   level.click()
-   draw(positions[4])
-   ensure(kid.getAttribute("aria-pressed")==="true","New level opens nearby")
-   draw(preview==="map"?positions[0]:positions[2])
-  }
  }
  const children=[root,...root.querySelectorAll("*")]
  const overflow=children.filter(e=>e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1).map(e=>[e.tagName,e.className,e.scrollWidth-e.clientWidth,e.scrollHeight-e.clientHeight].join("/"))
- const text=panel.id==="status"?root.querySelector("strong"):root.querySelector(".note")
+ const text=panel.id==="status"?root.querySelector("strong"):root.querySelector("strong,.kidChart")
  const css=getComputedStyle(text)
  result.push({mode,width,id:panel.id,overflow,font:css.fontSize,themed:css.fontFamily.includes("kid-chameleon"),scale:host.dataset.gsScale})
 }
@@ -197,7 +159,7 @@ try {
       throw Error("Panel layout or theme failed");
   const shotDir = process.argv[3];
   if (shotDir) mkdirSync(shotDir, { recursive: true });
-  for (const id of ["status", "hint", "map", "level"]) {
+  for (const id of ["status", "hint", "levels"]) {
     const shot = join(shotDir ?? dir, id + (shotDir ? "" : "-" + profile.slice(-6)) + ".png");
     await promisify(execFile)(
       exe,

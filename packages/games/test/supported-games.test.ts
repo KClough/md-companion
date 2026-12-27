@@ -1,5 +1,5 @@
-// docs/SUPPORTED-GAMES.md against the games in the app: each game once, under one of three
-// headings, in title order, naming a Tweak exactly when the game has one.
+// docs/SUPPORTED-GAMES.md against the games in the app: each game once, under a tier or
+// among the new ones, in title order, naming a Tweak exactly when the game has one.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -7,7 +7,7 @@ import { dirname, resolve } from "node:path";
 import { GAMES, type KnownGame } from "../index.ts";
 
 const page = readFileSync(resolve(import.meta.dirname, "../../../docs/SUPPORTED-GAMES.md"), "utf8");
-const TIERS = ["Enhanced", "Supported", "Preliminary"];
+const TIERS = ["Enhanced", "Supported", "Preliminary", "New in 0.71"];
 
 const rows: { tier: string; title: string; extras: string }[] = [];
 const headings: string[] = [];
@@ -59,9 +59,9 @@ test("every game has one row, and every row is a game", () => {
   );
 });
 
-test("the games stand under the three tiers, best first, and a count the page gives for a tier is right", () => {
+test("the games stand under the tiers, best first, then the new ones, and a count the page gives for a tier is right", () => {
   assert.deepEqual([...new Set(rows.map((r) => r.tier))], TIERS);
-  for (const [, tier, count] of page.matchAll(/\b(Enhanced|Supported|Preliminary) \((\d+)\)/g))
+  for (const [, tier, count] of page.matchAll(/\b(Enhanced|Supported|Preliminary|New in 0\.71) \((\d+)\)/g))
     assert.equal(rows.filter((r) => r.tier === tier).length, Number(count), tier);
 });
 

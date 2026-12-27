@@ -21,14 +21,17 @@ function save(name: string, what: string) {
 
 import { start, run, approach, cave, toSamurai } from "../bot/play.ts";
 import { status } from "../status.ts";
-import { bands, inPlay } from "../wideview.ts";
+import { loops, sceneNumber } from "../level.ts";
+
+const inPlay = (g: Genesis): boolean => sceneNumber(g.ram) >= 0;
+const bands = (g: Genesis): boolean => loops(sceneNumber(g.ram));
 const boot = m.snapshot();
 start(m);
 save("forest", "First forest before moving");
 for (let i = 0; i < 10820; i++) {
   run(m, 1, approach(i));
   if (i === 299 || i === 1999 || i === 10819) {
-    console.log(i, status(m.ram), inPlay(m), m.ram[0x37aa], m.read16(0xffe018));
+    console.log(i, status(m.ram), inPlay(m), m.ram[0x37aa], m.read16(0xffe000));
     save(
       i === 299 ? "first-hit" : i === 1999 ? "forest-run" : "cave-approach",
       i === 299 ? "First forest, after damage" : i === 1999 ? "Further along the forest" : "Rocky passage by the torches",

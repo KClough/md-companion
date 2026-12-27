@@ -19,7 +19,7 @@ import type { ArtMapFacts } from "../shared/artmap.ts";
 import { BlockMapCopy } from "../shared/blockmap.ts";
 import { u16 as word } from "../shared/bytes.ts";
 import { LAYOUT } from "./wideview.ts";
-import { BATTLE_SCENE, ROUTINE, ROUTINE_PLAY, SCENE, WINDOW_ROUTINE } from "./panels.ts";
+import { inBattle, ROUTINE, ROUTINE_PLAY, WINDOW_ROUTINE } from "./panels.ts";
 
 /** Cell rows composed per frame: the open field (192 rows) in 3 frames. */
 const ROWS_PER_FRAME = 64;
@@ -33,12 +33,7 @@ export function ps3AreaKey(map: number, columns: number, rows: number): string {
 
 /** True while the game walks a map (free play, nothing over it), so the map in work RAM is whole. */
 export function inFreePlay(ram: Uint8Array): boolean {
-  return (
-    LAYOUT.onMap(ram) &&
-    (word(ram, WINDOW_ROUTINE) & 0x8000) !== 0 &&
-    word(ram, ROUTINE) === ROUTINE_PLAY &&
-    word(ram, SCENE) !== BATTLE_SCENE
-  );
+  return LAYOUT.onMap(ram) && (word(ram, WINDOW_ROUTINE) & 0x8000) !== 0 && word(ram, ROUTINE) === ROUTINE_PLAY && !inBattle(ram);
 }
 
 /** Phantasy Star III's `ArtMapFacts`: the probe answers questions, the frozen copy is the one a build reads. */

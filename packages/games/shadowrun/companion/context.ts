@@ -3,8 +3,9 @@
 import type { PanelSize } from "../../../companion-kit/src/pagepanels.ts";
 import type { FieldGuide } from "../fieldguide.ts";
 import type { PanelViews } from "../panels.ts";
+import type { Offer } from "../shopcompare.ts";
 import type { Readout } from "../screen.ts";
-import { action, deck, div, line, nav, photo, price, present, pages } from "./terminal.ts";
+import { action, deck, div, line, nav, node, photo, price, present, pages } from "./terminal.ts";
 import { shopPick } from "./shopsdraw.ts";
 import { contactLine } from "./notebookdraw.ts";
 
@@ -155,21 +156,83 @@ export function people(root: HTMLElement, size: PanelSize, v: BookViews): void {
 }
 
 type ShopViews = Pick<PanelViews, "shops"> & Partial<PanelViews>;
-type Choice = { shop: number; section: number; cursor: string };
+/** `all`: the whole list is open over the item at the counter; moving the game's cursor closes it. */
+type Choice = { shop: number; section: number; cursor: string; all: boolean };
 const chosenStock = new WeakMap<HTMLElement, Choice>();
+
+/** What is left of the nuyen after a purchase, or how much is missing. */
+function wallet(held: number, asked: number): HTMLElement {
+  return div(held < asked ? "sr-dangertext" : "sr-note", held < asked ? price(asked - held) + " short" : price(held - asked) + " left");
+}
+
+/** The item at the counter: the price asked, a table of now and after, and one plain answer (first in a narrow column, which scrolls). */
+function comparison(offer: Offer, picture: HTMLElement | null, narrow: boolean): HTMLElement[] {
+  const card = div("sr-person"),
+    info = div("sr-details"),
+    asked = div("sr-asked"),
+    figures = div("sr-line");
+  if (picture) card.append(picture);
+  if (offer.price !== null) asked.append(div("sr-price", price(offer.price)));
+  if (offer.buyer) asked.append(div("", "for " + offer.buyer));
+  figures.append(asked, offer.price === null ? div("sr-note", price(offer.held) + " held") : wallet(offer.held, offer.price));
+  info.append(div("sr-title", offer.name), figures);
+  card.append(info);
+  const table = div("sr-offer");
+  table.setAttribute("role", "table");
+  const add = (cells: HTMLElement[], heads = false) => {
+    const line = div("sr-offerrow" + (heads ? " heads" : ""));
+    line.setAttribute("role", "row");
+    for (const cell of cells) cell.setAttribute("role", heads ? "columnheader" : "cell");
+    line.append(...cells);
+    table.append(line);
+  };
+  if (offer.rows.length) add([div("sr-tag"), div("sr-tag", offer.heads[0]), div("sr-tag", offer.heads[1]), div("sr-tag")], true);
+  for (const r of offer.rows) {
+    const tone = r.word === "same" ? "same" : r.tone;
+    const word = div("sr-tag sr-word " + tone, r.word);
+    if (r.tone !== "plain") {
+      const way = node("i", "sr-way" + (r.tone === "bad" ? " down" : ""));
+      way.setAttribute("aria-hidden", "true");
+      word.append(way);
+    }
+    add([div("", r.label), div(tone === "same" ? "same" : "", r.now), div(tone, r.after), word]);
+  }
+  const answer = div("sr-glass sr-answer " + offer.tone);
+  answer.append(div("sr-title", offer.answer), div("", offer.why));
+  if (!offer.rows.length) return [card, answer];
+  return narrow ? [card, answer, table] : [card, table, answer];
+}
+
 export function stock(root: HTMLElement, size: PanelSize, v: ShopViews): void {
   const shops = v.shops.shops;
   const counter = v.guide?.counter;
-  const choice = chosenStock.get(root) ?? { shop: -1, section: 0, cursor: "" };
-  const cursor = JSON.stringify(counter);
+  const offer = v.guide?.offer ?? null;
+  const choice = chosenStock.get(root) ?? { shop: -1, section: 0, cursor: "", all: false };
+  const cursor = JSON.stringify([counter, offer?.name, offer?.buyer]);
   if (choice.cursor !== cursor) {
     choice.cursor = cursor;
+    choice.all = false;
     if (counter) {
       choice.shop = counter.shop;
       choice.section = Math.max(0, counter.section);
     }
   }
   chosenStock.set(root, choice);
+  const narrow = size.width < 100 * size.mm;
+  // Changes between the item and the whole list. The two buttons share one place, so the pad's focus stays on it.
+  const turn = (text: string, all: boolean) => {
+    const b = action(text, text, () => {
+      if (!all && counter) {
+        choice.shop = counter.shop;
+        choice.section = Math.max(0, counter.section);
+      }
+      choice.all = all;
+      draw();
+      root.querySelector<HTMLElement>(".sr-turn")?.focus({ preventScroll: true });
+    });
+    b.className = "sr-turn";
+    return b;
+  };
   const draw = () => {
     const body = deck(size);
     const at = Math.max(
@@ -177,15 +240,25 @@ export function stock(root: HTMLElement, size: PanelSize, v: ShopViews): void {
       shops.findIndex((s) => s.n === shopPick(v.shops, choice.shop)),
     );
     const shop = shops[at];
-    const wallet = v.party?.[0]?.nuyen;
     const here = v.shops.districts[shop.district] || "";
-    body.append(
-      nav(shop.name, here + "  " + (at + 1) + "/" + shops.length, "shop", (by) => {
-        choice.shop = shops[(at + by + shops.length) % shops.length].n;
-        choice.section = 0;
-        draw();
-      }),
-    );
+    const item = !choice.all && counter ? offer : null;
+    // A long table, or a narrow column, takes the room of the shop's name and arrows: the button below leads to every shop.
+    if (!item || (item.rows.length < 5 && !narrow))
+      body.append(
+        nav(shop.name, here + "  " + (at + 1) + "/" + shops.length, "shop", (by) => {
+          choice.shop = shops[(at + by + shops.length) % shops.length].n;
+          choice.section = 0;
+          choice.all = true;
+          draw();
+        }),
+      );
+    if (item && counter) {
+      const drawn =
+        counter.section >= 0 && v.display?.item === [counter.shop, counter.section, counter.row].join("/") ? v.display.image : "";
+      body.append(...comparison(item, drawn ? photo(drawn, 64, 32) : null, narrow), turn("All stock and prices", true));
+      present(root, body);
+      return;
+    }
     const sections = shop.sections;
     const selected = sections[choice.section] ? choice.section : 0;
     if (sections.length > 1) {
@@ -202,61 +275,38 @@ export function stock(root: HTMLElement, size: PanelSize, v: ShopViews): void {
       body.append(tabs);
     }
     const section = sections[selected];
-    const live = counter?.shop === shop.n && counter.section === selected && counter.row >= 0 ? counter : null;
-    const pick = live ? section?.items[live.row] : null;
-    if (live && pick && live.quote !== null) {
-      const card = div("sr-person"),
-        info = div("sr-details");
-      const art = v.display?.item === [live.shop, live.section, live.row].join("/") ? v.display : null;
-      const icon = art?.image && photo(art.image, 64, 32);
-      if (icon) card.append(icon);
-      info.append(div("sr-title", pick.name), line(div("sr-price", price(live.quote)), div("", pick.note)));
-      if (wallet !== undefined)
-        info.append(
-          line(
-            div("", price(wallet) + " held"),
-            div(
-              wallet < live.quote ? "sr-dangertext" : "sr-note",
-              wallet < live.quote ? price(live.quote - wallet) + " short" : price(wallet - live.quote) + " left",
-            ),
-          ),
-        );
-      card.append(info);
-      body.append(card);
-      const gun = v.guide?.crew[v.guide.selected];
-      if (pick.capacity) {
-        const equipped = gun?.capacity ? "  /  Equipped " + gun.capacity : "";
-        body.append(div("sr-glass", "Rounds per clip   " + pick.capacity + equipped));
-      }
-    } else if (wallet !== undefined)
+    const held = v.party?.[0]?.nuyen;
+    if (held !== undefined)
       body.append(
         line(
-          div("sr-price", price(wallet) + " held"),
+          div("sr-price", price(held) + " held"),
           div("", v.shops.off ? "Negotiation  −" + Math.round(v.shops.off * 100) + "%" : "List prices"),
         ),
       );
     if (section?.title.startsWith("Programs")) body.append(div("sr-tag", "Program prices depend on level."));
     const rows: HTMLElement[] = [];
+    let picked = 0;
     for (const item of section?.items ?? []) {
-      if (item === pick) continue;
       const row = line(div("", item.name), div("sr-price", item.price ? price(item.price) : ""));
       row.classList.add("sr-stockline");
+      if (offer?.item === item.name && counter?.shop === shop.n) {
+        row.classList.add("picked");
+        picked = rows.length;
+      }
       if (item.note) row.append(div("sr-tag", item.note));
       rows.push(row);
     }
-    const count =
-      size.width < 100 * size.mm
-        ? pick
-          ? 1
-          : 3
-        : size.height < size.mm * 120
-          ? pick
-            ? 2
-            : section?.items.some((i) => i.note)
-              ? 4
-              : 5
-          : 7;
-    body.append(pages(rows, count, pick ? "Other prices" : "Stock", "div", "sr-stocks"));
+    // The rows that fit above the buttons, in layout units: the shop, its tabs, the money, the pages.
+    const notes = !!section?.items.some((i) => i.note);
+    const taken =
+      29.5 +
+      (sections.length > 1 ? (sections.length > 3 ? 27 : 14) : 0) +
+      (offer ? 14 : 0) +
+      (section?.title.startsWith("Programs") ? 6 : 0);
+    const room = Math.floor((size.height / size.mm - taken) / (notes ? 12 : 7.6));
+    const most = narrow ? 3 : size.height >= size.mm * 120 ? 7 : notes ? 4 : 5;
+    body.append(pages(rows, Math.max(2, Math.min(most, room)), "Stock", "div", "sr-stocks", picked));
+    if (offer) body.append(turn("Back to " + offer.name, false));
     present(root, body);
   };
   draw();

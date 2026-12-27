@@ -2,10 +2,11 @@ import type { Genesis } from "../../machine/src/genesis.ts";
 import { u16 } from "../shared/bytes.ts";
 
 // The game updates the counters by replacing art under three fixed sprites.
-// Move only this group. Other pieces near the top include dialogue and actors.
+// Move only this group, by `margin` pixels to the left (negative: to the right). Other pieces near the top include
+// dialogue and actors.
 export function counters(machine: Genesis, set: Uint8Array, entries: Int16Array, margin: number) {
   set.fill(0);
-  if (margin <= 0) return;
+  if (margin === 0) return;
   const { vram, reg } = machine.vdp;
   const table = (reg[5] & 126) << 9;
   for (let i = 0; i < 3; i++) {

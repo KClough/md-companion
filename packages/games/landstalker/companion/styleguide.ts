@@ -28,13 +28,8 @@ export const STYLE_GUIDE: StyleGuideData = {
   roles: {
     body: {
       scale: "body",
-      where: "the Status panel's figures",
+      where: "every page: figures, hints and the maps' keys",
       sample: [["Health 4 / 4   Gold 120"]],
-    },
-    small: {
-      scale: "small",
-      where: "the way onward and the map's key",
-      sample: [["Lighter ground is higher."]],
     },
     heading: {
       scale: "head",

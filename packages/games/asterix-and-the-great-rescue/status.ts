@@ -16,7 +16,8 @@ export function status(ram: Uint8Array) {
 }
 
 export const pagePanels: PagePanels<ReturnType<typeof status>> = {
-  oneScreenTabs: { inset: 72 },
+  // Item counters stand in the two right-hand corners of the wide view.
+  oneScreenTabs: { clear: { top: 36, bottom: 43 } },
   views: () => status,
   panels: [
     {

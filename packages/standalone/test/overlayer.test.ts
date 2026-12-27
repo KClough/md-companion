@@ -19,6 +19,7 @@ import {
   pauseChoice,
   pausesByHand,
   showsTabs,
+  faintTabs,
   tabLayout,
   tabLetters,
   tabsChoice,
@@ -196,7 +197,6 @@ test("squares and box: 7/69 of the height to touch, the Duo's 1280 x 960 from 10
     touch: true,
     count: 8,
     picture: { left: 0, right: 1920, gamePx: 3 },
-    inset: 0,
   })!;
   assert.equal(rp5.side, 110);
   assert.deepEqual([rp5.box.width, rp5.box.height], [1280, 960]);
@@ -205,7 +205,7 @@ test("squares and box: 7/69 of the height to touch, the Duo's 1280 x 960 from 10
   assert.ok(rp5.ys[0] >= 62, "under the menu's button");
   assert.ok(rp5.box.left + rp5.box.width < rp5.x, "the box beside the column");
   // The same at a device-pixel ratio of 2: the box is still 1280 x 960 screen pixels.
-  const dpr2 = tabLayout({ width: 960, height: 540, dpr: 2, touch: true, count: 3, picture: null, inset: 0 })!;
+  const dpr2 = tabLayout({ width: 960, height: 540, dpr: 2, touch: true, count: 3, picture: null })!;
   assert.deepEqual([dpr2.box.width, dpr2.box.height], [640, 480]);
   // 1280 x 800 (Steam Deck): 4:3 at 90% of the height.
   const deck = tabLayout({
@@ -215,38 +215,19 @@ test("squares and box: 7/69 of the height to touch, the Duo's 1280 x 960 from 10
     touch: true,
     count: 8,
     picture: { left: 0, right: 1280, gamePx: 2 },
-    inset: 0,
   })!;
   assert.equal(deck.side, 81);
   assert.deepEqual([deck.box.width, deck.box.height], [960, 720]);
   // A mouse: 48 CSS pixels.
-  assert.equal(tabLayout({ width: 1920, height: 1080, dpr: 1, touch: false, count: 3, picture: null, inset: 0 })!.side, 48);
-  // A game's inset counts in game pixels from the picture's edge; in a black bar it does not apply.
-  const inset = tabLayout({
-    width: 1920,
-    height: 1080,
-    dpr: 1,
-    touch: true,
-    count: 8,
-    picture: { left: 0, right: 1920, gamePx: 3 },
-    inset: 18,
-  })!;
-  assert.equal(rp5.x - inset.x, 54);
-  const bar = tabLayout({
-    width: 1920,
-    height: 1080,
-    dpr: 1,
-    touch: true,
-    count: 8,
-    picture: { left: 480, right: 1440, gamePx: 4 },
-    inset: 18,
-  })!;
+  assert.equal(tabLayout({ width: 1920, height: 1080, dpr: 1, touch: false, count: 3, picture: null })!.side, 48);
+  // A black bar too narrow to hold the column whole: still at the screen's edge.
+  const bar = tabLayout({ width: 1920, height: 1080, dpr: 1, touch: true, count: 8, picture: { left: 60, right: 1860, gamePx: 4 } })!;
   assert.equal(bar.x, rp5.x);
   // Too little room: no squares.
-  assert.equal(tabLayout({ width: 640, height: 200, dpr: 1, touch: true, count: 8, picture: null, inset: 0 }), null);
+  assert.equal(tabLayout({ width: 640, height: 200, dpr: 1, touch: true, count: 8, picture: null }), null);
 });
 
-test("squares at the left: stacked from under the menu's height, the box to their right, the inset from the picture's left edge", () => {
+test("squares at the left: stacked from under the menu's height, the box to their right", () => {
   const t = tabLayout({
     width: 1920,
     height: 1080,
@@ -254,35 +235,45 @@ test("squares at the left: stacked from under the menu's height, the box to thei
     touch: true,
     count: 9,
     picture: { left: 0, right: 1920, gamePx: 3 },
-    inset: 0,
     side: "left",
   })!;
   assert.equal(t.x, t.gap);
   assert.ok(t.ys[0] >= 62 && t.ys[8] + t.side <= 1080, "nine squares fit the height");
   assert.equal(t.box.left, t.x + t.side + t.gap);
   assert.deepEqual([t.box.width, t.box.height], [1280, 960]);
-  const inset = tabLayout({
-    width: 1920,
-    height: 1080,
-    dpr: 1,
-    touch: true,
-    count: 3,
-    picture: { left: 0, right: 1920, gamePx: 3 },
-    inset: 10,
-    side: "left",
-  })!;
-  assert.equal(inset.x - inset.gap, 30);
   const bar = tabLayout({
     width: 1920,
     height: 1080,
     dpr: 1,
     touch: true,
     count: 3,
-    picture: { left: 480, right: 1440, gamePx: 4 },
-    inset: 10,
+    picture: { left: 60, right: 1860, gamePx: 4 },
     side: "left",
   })!;
-  assert.equal(bar.x, bar.gap, "in the black bar");
+  assert.equal(bar.x, bar.gap, "at the screen's edge also beside a narrow black bar");
+});
+
+test("squares keep to the edge of the screen and go up or down it past the game's display, a little smaller where they must", () => {
+  const at = { width: 768, height: 432, dpr: 2.5, touch: true, picture: { left: 0, right: 768, gamePx: 1.6 } };
+  const plain = tabLayout({ ...at, count: 3 })!;
+  const foot = tabLayout({ ...at, count: 3, clear: { bottom: 40 } })!;
+  assert.deepEqual([foot.x, foot.side], [plain.x, plain.side], "neither further in nor smaller");
+  assert.ok(foot.ys[2] + foot.side <= 432 - 40 * 1.6 && foot.ys[0] >= 62);
+  const head = tabLayout({ ...at, count: 3, clear: { top: 84 }, side: "left" })!;
+  assert.ok(head.x === head.gap && head.ys[0] >= 84 * 1.6);
+  const many = tabLayout({ ...at, count: 7, clear: { top: 84 }, side: "left" })!;
+  assert.ok(many.side < plain.side && many.ys[0] >= 84 * 1.6 && many.ys[6] + many.side <= 432);
+  assert.equal(tabLayout({ ...at, count: 7, clear: { top: 84, bottom: 90 } }), null, "no edge left: the one button");
+  // A zoom too big for the screen: the display steps in by what is cut, and so do the squares.
+  const cut = tabLayout({ ...at, count: 2, picture: { left: 0, right: 768, gamePx: 2, top: -8, bottom: 440 }, clear: { bottom: 40 } })!;
+  assert.ok(cut.ys[1] + cut.side <= 432 - 80);
+});
+
+test("squares turn faint with a controller in use and an untouched screen, never while the panels are open", () => {
+  assert.equal(faintTabs({ controller: true, open: false, quietMs: 2900 }), false);
+  assert.equal(faintTabs({ controller: true, open: false, quietMs: 3000 }), true);
+  assert.equal(faintTabs({ controller: true, open: true, quietMs: 9000 }), false);
+  assert.equal(faintTabs({ controller: false, open: false, quietMs: 9000 }), false, "a mouse or a finger alone: as before");
 });
 
 test("panel shortcuts keep old settings, hide every launcher and can be restored", () => {

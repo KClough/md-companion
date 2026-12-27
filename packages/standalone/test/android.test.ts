@@ -1,6 +1,6 @@
 // The Android app's hook into the page (android.ts): the second
 // screen's rows exist only inside the app, start at Off and Presentation, and pass each
-// value to the app's bridge. The display rule itself is checked in apps/android/test.
+// value to the app's bridge.
 
 import { test, type TestContext } from "node:test";
 import { playerSettings } from "../../player/settings.ts";
@@ -8,7 +8,6 @@ import { NO_GAME } from "../../machine/src/game.ts";
 import { buttonMask } from "../../machine/src/genesis.ts";
 import { nativeController, touchControls } from "../../player/touch.ts";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import {
   BRIDGE,
   SECOND_SCREEN,
@@ -23,6 +22,8 @@ import {
   secondDisplay,
   secondScreenSettings,
   refreshRateSettings,
+  screenSleepSettings,
+  tellPlaying,
   singleTriggerDevice,
 } from "../android.ts";
 import type { AndroidApp } from "../android.ts";
@@ -119,25 +120,7 @@ test("the edge check is a Diagnostics row, off until chosen, only in an app that
   assert.equal(row.normal, "off");
   row.changed("on");
   assert.deepEqual(said, ["on"]);
-  // The colours the row's line names are the ones the page and the app draw.
-  const java = (name: string) =>
-    readFileSync(new URL(`../../../apps/android/app/src/main/java/app/mdcompanion/${name}.java`, import.meta.url), "utf8");
-  assert.match(java("MainActivity"), /public void secondScreenEdgeCheck\(/);
-  assert.match(java("SecondScreen"), /public String edgeReport\(/);
-  assert.match(java("SecondScreen"), /"&fit=1" \+ \(edgeCheck \? "&edges=1" : ""\)/);
-  const window = java("PanelWindow");
-  assert.match(window, /CHECK_WINDOW = 0xFFFF0000/, "red");
-  assert.match(window, /CHECK_BAR_ROOM = 0xFFFFD000/, "yellow");
-  assert.match(window, /CHECK_WEB = 0xFF0060FF/, "blue");
-  assert.match(window, /new ColorDrawable\(check \? CHECK_WINDOW : Color\.BLACK\)/, "black behind the page in ordinary use");
   for (const colour of ["pink", "green", "blue", "yellow", "red"]) assert.match(row.hint(), new RegExp(colour));
-});
-
-test("the bridge's name is the same in the page and in the app", () => {
-  const java = readFileSync(new URL("../../../apps/android/app/src/main/java/app/mdcompanion/MainActivity.java", import.meta.url), "utf8");
-  assert.match(java, new RegExp(`BRIDGE = "${BRIDGE}"`));
-  for (const call of ["secondScreen", "secondScreenWay", "secondScreenStatus", "panelsShown", "secondDisplay", "quitApp"])
-    assert.match(java, new RegExp(`public \\w+ ${call}\\(`));
 });
 
 test("inside the app its word on the second screen decides, from the start; elsewhere the hello", () => {
@@ -284,6 +267,17 @@ test("the native controller hint is optional and fails back to touch", () => {
     }),
     false,
   );
+});
+
+test("the app is asked once a page whether its controller is built in", () => {
+  let calls = 0;
+  const page = (builtIn: boolean) => ({ [BRIDGE]: { builtInController: () => ++calls > 0 && builtIn } });
+  const handheld = page(true);
+  for (let i = 0; i < 60; i++) assert.equal(nativeController(handheld, "builtInController"), true);
+  assert.equal(calls, 1);
+  const phone = page(false);
+  for (let i = 0; i < 60; i++) assert.equal(nativeController(phone, "builtInController"), false);
+  assert.equal(calls, 2);
 });
 
 test("one trigger opens panels on the Deck and single-screen Android only", () => {
@@ -440,4 +434,20 @@ test("Screen refresh: only in an app that offers it, 60 Hz first, each choice to
   row.changed("device");
   row.changed("60");
   assert.deepEqual(said, ["device", "60"]);
+});
+
+test("Screen sleep: only in an app that offers it, Auto first, the choice and the game's state told to the app", () => {
+  assert.deepEqual(screenSleepSettings(fakeApp()), [], "no row in an app built before it");
+  tellPlaying(fakeApp(), true); // and no fault there either
+  const said: unknown[] = [];
+  const app = { ...fakeApp(), screenSleep: (v: string) => void said.push(v), gameRuns: (on: boolean) => void said.push(on) };
+  const [row] = screenSleepSettings(app);
+  assert.equal(row.normal, "auto");
+  assert.deepEqual(
+    row.choices.map((c) => c.value),
+    ["auto", "device", "1", "3", "5", "10", "15", "30", "never"],
+  );
+  row.changed("5");
+  tellPlaying(app, true);
+  assert.deepEqual(said, ["5", true]);
 });

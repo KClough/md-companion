@@ -18,10 +18,11 @@ import { MAIN, localPath } from "../../shared/localdata.ts";
 import { contrast, gameStyleFromEvent, readGameStyle, styleGlyphs } from "../../shared/gamestyle.ts";
 import type { GameStyleView } from "../../shared/gamestyle.ts";
 import { lookFits } from "../../shared/panelstyle.ts";
-import { LC_STYLE, lcLookFits, lcStyleWatch } from "../gamestyle.ts";
+import { LC_STYLE, boxLook, lcLookFits, lcStyleWatch } from "../gamestyle.ts";
 import { LC_PANEL_TEXT } from "../companion/panelstyle.ts";
 import { openCompanion } from "../companion.ts";
 import { SHA1_EU, SHA1_US, game } from "../module.ts";
+import { hasState, jumpTo, press, start } from "./visit.ts";
 
 const chars = (look: GameStyleView) => new Set(styleGlyphs(LC_STYLE, look).map((g) => String.fromCharCode(g.char)));
 
@@ -41,7 +42,7 @@ test("white capitals on the status strip's dark blue, from palette line 0", () =
   assert.ok(look);
   assert.equal(look.text, "#eeeeee");
   assert.equal(look.back, "#000066");
-  assert.equal(look.accents, "gold=#eeee00,orange=#ee8800,red=#cc0000,sky=#66ccee");
+  assert.equal(look.accents, "gold=#eeee00,orange=#ee8800,red=#cc0000,sky=#66ccee,band=#0000cc");
   assert.ok(lcLookFits(look) && lookFits(look, LC_PANEL_TEXT));
   const got = chars(look);
   for (const c of ["0", "9", "A", "Z", ".", ",", "!", "?", ":", '"', "'"]) assert.ok(got.has(c), c);
@@ -80,13 +81,15 @@ function machine(rom: Uint8Array): Genesis {
   return new Genesis(rom, { render: false, sound: false, battery: true, cartridge, version });
 }
 
-/** Runs the watcher for up to `frames` frames with `pad` pressed; the look it sent, or null. */
+/** Runs the watcher for up to `frames` frames with `pad` pressed; the strip's look once it is sent, or null. */
 function watchFor(m: Genesis, frames: number, pad: (f: number) => number = () => 0): GameStyleView | null {
   let sent: GameStyleView | null = null;
   const feed = {
     holding: false,
     push(kind: string, fields: Record<string, string>) {
-      sent = gameStyleFromEvent({ frame: m.frame, kind, fields, data: new Uint8Array(0) }) ?? sent;
+      // The talk window's look has a test of its own.
+      const look = gameStyleFromEvent({ frame: m.frame, kind, fields, data: new Uint8Array(0) });
+      if (look && !boxLook(look)) sent = look;
     },
   };
   const w = lcStyleWatch(m, feed as never);
@@ -124,12 +127,37 @@ test("the real game: one look in every saved room on both consoles, reaching the
     // The same letters and frame everywhere (colours 10 to 14 of the line change with the room).
     if (first) assert.equal(look.glyphs + look.frame, first.glyphs + first.frame, name);
     first ??= look;
-    const logic = openCompanion({ rom: rom! } as never);
+    const logic = openCompanion({ rom: rom!, kept: {}, keep() {} });
     logic.event!({ frame: m.frame, kind: "game_style", fields: { ...look } as never, data: new Uint8Array(0) });
     const views = logic.observe(m.ram);
     assert.deepEqual(views.gameStyle, look, name);
     assert.equal(views.on, true, name);
   }
+});
+
+test("the talk window's look is read too, and worn only while a deal is on", {
+  skip: !us || !hasState("us-shop") ? "ROM or saved state missing" : false,
+}, () => {
+  const m = start(us!, "us-shop");
+  const logic = openCompanion({ rom: us, kept: {}, keep() {} });
+  const got: string[] = [];
+  const watch = lcStyleWatch(m, {
+    holding: false,
+    push(kind: string, fields: Record<string, string>) {
+      got.push(fields.back!);
+      logic.event!({ frame: m.frame, kind, fields, data: new Uint8Array(0) });
+    },
+  } as never);
+  press(m, "C*4 -*150", () => watch.afterFrame());
+  assert.deepEqual(got.toSorted(), ["#000000", "#000066"]);
+  const shop = logic.observe(m.ram, m.frame);
+  assert.equal(shop.gameStyle?.back, "#000066");
+  assert.equal(shop.passingStyle?.back, "#000000");
+  assert.ok(boxLook(shop.passingStyle!) && lookFits(shop.passingStyle!, LC_PANEL_TEXT));
+  // Made up: back in the throne room.
+  jumpTo(m, 0);
+  const away = logic.observe(m.ram, m.frame);
+  assert.deepEqual([away.gameStyle?.back, away.passingStyle, away.compare], ["#000066", undefined, undefined]);
 });
 
 test("the real game: nothing is sent on the screens before play", { skip: !us ? "US Light Crusader ROM not found" : false }, () => {

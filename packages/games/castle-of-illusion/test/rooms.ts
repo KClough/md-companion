@@ -101,6 +101,7 @@ for (let room = 0; room <= 27; room++) {
   const view = wideView(g);
   view.viewWidth = 480;
   view.panelsAtEdges = true;
+  view.barAcross = false;
   const renderer = wideRenderer(g)!;
   let wide = 0,
     far = 0,

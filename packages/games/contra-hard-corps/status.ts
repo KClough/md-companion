@@ -1,16 +1,16 @@
-// Contra: Hard Corps Status panel (US release only): what the second screen shows for each player.
+// Contra: Hard Corps panels (US release only): what the second screen shows, for each player and for the weapon in hand.
 // Reads work RAM only (never writes it); no page code. Probotector (Europe) and unidentified
 // cartridges show a US-only notice instead, because Probotector has different characters.
 
 import type { PanelLogic, PanelSetup } from "../../companion-kit/src/pagepanels.ts";
 import { u16 } from "../shared/bytes.ts";
-import { RAM, identify } from "./module.ts";
+import { wish, wished } from "./buttons.ts";
+import { BOMB, CHOOSES, DEMO, GAME_STEP, HEROES, hitOf, identify, inPicture, PLAYERS, RAM, type Way, wayOf } from "./facts.ts";
+import type { WeaponsView } from "./pages.ts";
 import { panel } from "./panel.ts";
 
-/** The game's main step, a word every change of scene sets (ROM $69E): $0D is play, see IN_GAME. */
-export const GAME_STEP = 0xa002;
-/** 1 while a demo plays, 2 as it ends, 0 in a game. */
-export const DEMO = 0xa008;
+export { DEMO, GAME_STEP } from "./facts.ts";
+
 /**
  * The steps between a game's start and its end. $09-$0C and $13 load (the character choice is in $0A), $0D plays, $0E
  * leaves a stage, $10 is the game over and $0F the continue screen. All others are the title,
@@ -86,11 +86,89 @@ export function status(ram: Uint8Array): StatusView {
   return { scene: "play", players, continues: Math.max(0, u16(ram, RAM.continuesWord) - 1) };
 }
 
-/** Opens the Status panel logic for a cartridge: live status only on the verified US release. */
-export function openStatus(setup: PanelSetup): PanelLogic<StatusView> {
-  if (isUsCartridge(setup.rom)) return { observe: status };
-  const unsupported: StatusView = { scene: "other", note: US_ONLY_NOTE };
-  return { observe: () => unsupported };
+/** What the other pages show; a copy that is not the US release has none of it. */
+export interface Pages {
+  /** The heroes under the players' marks while one is chosen, or null. */
+  choosing: number[] | null;
+  weapons: WeaponsView | null;
+  way: Way | null;
+  /** The player asked for the ways through the game. */
+  ways: boolean;
+}
+export type View = StatusView & { pages?: Pages };
+export type Action = { weapon: number } | { ways: boolean };
+
+/** The player's answer to "Show the ways", kept between sessions. */
+const KEPT = "ways.json";
+const HERO_STEP = 0x0a;
+
+function choosing(ram: Uint8Array): number[] | null {
+  if (ram[DEMO]) return null;
+  const step = u16(ram, GAME_STEP);
+  const players = [0, 0x20].filter((_, n) =>
+    step === HERO_STEP ? ram[PLAYERS] & (1 << n) || n === 0 : step === 0x0d && ram[CHOOSES + _] === 3,
+  );
+  return players.length ? players.map((base) => ram[RAM.p1Character + base] & 3) : null;
+}
+
+export function weapons(ram: Uint8Array, rom: Uint8Array, wanted: number): WeaponsView | null {
+  // Player 1, or player 2 where they play on alone.
+  const base = [0, 0x20].find((b) => ram[RAM.p1Lives + b] > 0);
+  if (base === undefined) return null;
+  const hero = ram[RAM.p1Character + base] & 3;
+  const both = (ram[PLAYERS] & 3) === 3;
+  const hand = ram[RAM.p1Weapons + base];
+  return {
+    hero,
+    hand,
+    wanted: wanted === hand ? -1 : wanted,
+    held: ram[RAM.p1Weapons + 1 + base],
+    bombs: ram[RAM.p1Bombs + base],
+    both,
+    hits: [...HEROES[hero].weapons.map((w) => hitOf(rom, w, both)), hitOf(rom, BOMB, both)],
+    ...inPicture(ram),
+    taps: base === 0,
+  };
+}
+
+/** Opens the panels' logic for a cartridge: live only on the verified US release. */
+export function openStatus({ rom, kept, keep }: PanelSetup): PanelLogic<View> {
+  if (!rom || !isUsCartridge(rom)) {
+    const unsupported: View = { scene: "other", note: US_ONLY_NOTE };
+    return { observe: () => unsupported };
+  }
+  let ways = kept[KEPT] === true;
+  let asked = -1;
+  let wanted = -1;
+  return {
+    observe(ram) {
+      const v = status(ram);
+      return {
+        ...v,
+        pages: {
+          choosing: choosing(ram),
+          weapons: v.scene === "play" ? weapons(ram, rom, wanted) : null,
+          way: ram[DEMO] ? null : wayOf(ram),
+          ways,
+        },
+      };
+    },
+    act(action) {
+      const a = action as Partial<{ weapon: number; ways: boolean }> | null;
+      if (typeof a?.weapon === "number") asked = wanted = a.weapon;
+      if (typeof a?.ways === "boolean") {
+        ways = a.ways;
+        keep(KEPT, ways);
+      }
+    },
+    // Nothing is pressed here: fire has to be let go for a moment, and only the game's own button mapping can do that.
+    pad(ram) {
+      if (asked >= 0) wish(ram, asked);
+      asked = -1;
+      wanted = wished(ram);
+      return 0;
+    },
+  };
 }
 
 export const pagePanels = panel(openStatus);

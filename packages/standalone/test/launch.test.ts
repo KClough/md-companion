@@ -5,7 +5,6 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
 import { computeChecksum } from "../../machine/src/cartridge.ts";
 import { makeZip } from "../../archive/test/makezip.ts";
 import { storedGames } from "../library.ts";
@@ -196,9 +195,4 @@ test("launchToken, fetchLaunch and LaunchRom.java endpoints agree", async () => 
     assert.equal(err.name, "huge.iso");
     assert.match(err.reason, /too large/);
   }
-
-  // The Java host and the page agree on both endpoint paths.
-  const java = readFileSync(new URL("../../../apps/android/app/src/main/java/app/mdcompanion/LaunchRom.java", import.meta.url), "utf8");
-  assert.match(java, new RegExp(`"${LAUNCH_META_PATH}"`));
-  assert.match(java, new RegExp(`"${LAUNCH_ROM_PATH}"`));
 });

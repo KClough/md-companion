@@ -54,14 +54,11 @@ function signed(n: number): number {
   return n & 0x8000 ? n - 0x10000 : n;
 }
 
-/** Bytes at a 68000 address (24 bits), in work RAM when the bank is $FF and in the ROM otherwise. */
-function view(rom: Uint8Array, ram: Uint8Array, addr: number, n: number): Uint8Array | null {
-  const a = addr & 0xffffff;
-  if (a >= 0xff0000) {
-    const o = a & 0xffff;
-    return o + n <= ram.length ? ram.subarray(o, o + n) : null;
-  }
-  return a + n <= rom.length ? rom.subarray(a, a + n) : null;
+// The cells of both planes are read thousands of times a frame, so the functions below allocate nothing.
+
+/** True where `n` bytes can be read at a 24-bit address: in work RAM when the bank is $FF, in the ROM otherwise. */
+function readable(rom: Uint8Array, ram: Uint8Array, a: number, n: number): boolean {
+  return a >= 0xff0000 ? (a & 0xffff) + n <= ram.length : a + n <= rom.length;
 }
 
 function mod(n: number, m: number): number {
@@ -72,12 +69,11 @@ function base(layer: number): number {
   return layer === 0 ? CTX_A : CTX_B;
 }
 
-/** The map's width and height in blocks, or null when the context holds no usable map. */
-function mapSize(ram: Uint8Array, ctx: number): [number, number] | null {
+/** The map's height in blocks, or 0 when the context holds no usable map. Its width is the word at STRIDE. */
+function mapHeight(ram: Uint8Array, ctx: number): number {
   const stride = word(ram, ctx + STRIDE);
   const size = word(ram, ctx + SIZE);
-  if (stride === 0 || size === 0 || size % stride !== 0) return null;
-  return [stride, size / stride];
+  return stride === 0 || size % stride !== 0 ? 0 : size / stride;
 }
 
 /**
@@ -89,10 +85,16 @@ function mapSize(ram: Uint8Array, ctx: number): [number, number] | null {
  * picture itself crosses from one copy to the next, the level wraps in the game and so here.
  */
 export function edgeCell(n: number, size: number, first: number, last: number): [number, boolean] {
+  const c = edge(n, size, first, last);
+  return c < 0 ? [~c, true] : [c, false];
+}
+
+/** `edgeCell` as one number: the cell, or its complement (`~`) when it is read flipped. */
+function edge(n: number, size: number, first: number, last: number): number {
   const copy = Math.floor(first / size);
-  if (Math.floor(last / size) !== copy) return [mod(n, size), false];
+  if (Math.floor(last / size) !== copy) return mod(n, size);
   const m = mod(n - copy * size, size * 2);
-  return m < size ? [m, false] : [size * 2 - 1 - m, true];
+  return m < size ? m : ~(size * 2 - 1 - m);
 }
 
 /**
@@ -108,9 +110,9 @@ export function layoutEntry(
   seen?: readonly [number, number],
 ): number {
   const ctx = base(layer);
-  const dims = mapSize(ram, ctx);
-  if (!dims) return 0;
-  const [width, height] = dims;
+  const height = mapHeight(ram, ctx);
+  if (height === 0) return 0;
+  const width = word(ram, ctx + STRIDE);
   // The picture as the context places it, joined with the one the chip shows (`seen`, a frame's
   // step away while moving), so that a plane crossing a copy's edge wraps for both.
   const x = signed(word(ram, ctx + POS_X));
@@ -119,18 +121,19 @@ export function layoutEntry(
   const x1 = Math.max(x, seen ? seen[0] : x);
   const y0 = Math.min(y, seen ? seen[1] : y);
   const y1 = Math.max(y, seen ? seen[1] : y);
-  const [cx, fx] = edgeCell(cellX, width * 16, x0 >> 3, (x1 + SCREEN_WIDTH - 1) >> 3);
-  const [cy, fy] = edgeCell(cellY, height * 16, y0 >> 3, (y1 + SCREEN_HEIGHT - 1) >> 3);
-  return (inside(rom, ram, ctx, width, cx, cy) ^ (fx ? 0x0800 : 0) ^ (fy ? 0x1000 : 0)) & 0xffff;
+  const ex = edge(cellX, width * 16, x0 >> 3, (x1 + SCREEN_WIDTH - 1) >> 3);
+  const ey = edge(cellY, height * 16, y0 >> 3, (y1 + SCREEN_HEIGHT - 1) >> 3);
+  const value = inside(rom, ram, ctx, width, ex < 0 ? ~ex : ex, ey < 0 ? ~ey : ey);
+  return value ^ (ex < 0 ? 0x0800 : 0) ^ (ey < 0 ? 0x1000 : 0);
 }
 
 /** The name-table word of a cell inside the map. */
 function inside(rom: Uint8Array, ram: Uint8Array, ctx: number, width: number, cellX: number, cellY: number): number {
   const bx = cellX >> 4;
   const by = cellY >> 4;
-  const at = view(rom, ram, long(ram, ctx + MAP) + by * width + bx, 1);
-  if (!at) return 0;
-  const b = at[0];
+  const at = (long(ram, ctx + MAP) + by * width + bx) & 0xffffff;
+  if (!readable(rom, ram, at, 1)) return 0;
+  const b = at >= 0xff0000 ? ram[at & 0xffff] : rom[at];
   let ptr = EMPTY_BLOCK;
   let h = false;
   let v = false;
@@ -139,11 +142,13 @@ function inside(rom: Uint8Array, ram: Uint8Array, ctx: number, width: number, ce
     h = (b & 0x80) !== 0;
     v = (b & 0x40) !== 0;
   }
-  const block = view(rom, ram, ptr, 0x200);
-  if (!block) return 0;
+  ptr &= 0xffffff;
+  if (!readable(rom, ram, ptr, 0x200)) return 0;
   const ix = h ? 15 - (cellX & 15) : cellX & 15;
   const iy = v ? 15 - (cellY & 15) : cellY & 15;
-  return (word(block, (iy * 16 + ix) * 2) ^ (h ? 0x0800 : 0) ^ (v ? 0x1000 : 0)) & 0xffff;
+  const cell = (iy * 16 + ix) * 2;
+  const value = ptr >= 0xff0000 ? word(ram, (ptr & 0xffff) + cell) : word(rom, ptr + cell);
+  return value ^ (h ? 0x0800 : 0) ^ (v ? 0x1000 : 0);
 }
 
 /** The value nearest `near` that is congruent to `target` modulo `size`. */
@@ -177,7 +182,7 @@ function planeWord(machine: Genesis, layer: number, sx: number, sy: number): num
 export function contradictions(machine: Genesis, layer = 0): number {
   const vdp = machine.vdp;
   if ((vdp.reg[11] & 7) !== 0) return 40 * 28;
-  if (!mapSize(machine.ram, base(layer))) return 40 * 28;
+  if (!mapHeight(machine.ram, base(layer))) return 40 * 28;
   const seen = shown(machine, layer);
   const [ox, oy] = seen;
   let bad = 0;
@@ -198,7 +203,7 @@ export function inPlay(machine: Genesis): boolean {
   if ((reg[12] & 6) !== 0) return false;
   if ((reg[12] & 1) === 0) return false;
   if ((reg[16] & 0x33) !== 1) return false;
-  if (!mapSize(machine.ram, CTX_A) || !mapSize(machine.ram, CTX_B)) return false;
+  if (!mapHeight(machine.ram, CTX_A) || !mapHeight(machine.ram, CTX_B)) return false;
   return contradictions(machine, 0) === 0 && contradictions(machine, 1) === 0;
 }
 

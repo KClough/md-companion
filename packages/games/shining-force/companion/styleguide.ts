@@ -17,26 +17,18 @@ export const STYLE_GUIDE: StyleGuideData = {
   roles: {
     body: {
       scale: "body",
-      where: "member figures, the shop's changes and the margin's hit points",
-      sample: [["AT 12 · DF 9 · AG 8 · MV 6"]],
-    },
-    small: {
-      scale: "small",
-      where: "item and spell lists, the board's key and notes",
-      sample: [["Short Sword (E), Medical Herb"]],
+      where: "class and level, hit and magic points, items and spells, the shop's changes, the boards' keys",
+      sample: [["HP 14/14  MP 8/8"]],
     },
     heading: {
       scale: "head",
-      where: "member names with class and level, the summary line and the shop's item names",
-      sample: [["Max · Swordsman L3", "gold"]],
+      where: "member names, the summary line and the shop's item names",
+      sample: [["Max", "gold"]],
     },
     figures: {
-      scale: "body",
-      where: "hit points, magic points, experience and coins",
-      sample: [
-        ["HP 14/14  MP 0/0  ", "text"],
-        ["100 coins", "gold"],
-      ],
+      scale: "head",
+      where: "attack, defence, agility, move and experience on the Roster, and the shop's prices",
+      sample: [["14  4  4  6"]],
     },
     tab: {
       scale: "body",

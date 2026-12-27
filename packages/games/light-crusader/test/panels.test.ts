@@ -112,7 +112,7 @@ test("Light Crusader is registered with host and jump/status page panels before 
   assert.equal(known.host, "packages/games/light-crusader/host.ts");
   assert.deepEqual(
     known.pagePanels!.panels.map((p) => p.id),
-    ["jump", "status"],
+    ["jump", "map", "status", "goals", "elements"],
   );
 });
 
@@ -181,12 +181,13 @@ test("readJump predicts stationary jump, drop off dais, step up, pit, wall stop 
   assert.equal(g.floorUnder, 96);
   assert.equal(g.landingFrames, 0);
   assert.equal(g.grid.length, LOCAL_GRID_SIZE * LOCAL_GRID_SIZE);
-  assert.equal(jumpLines(g).landing, "Grounded");
-  assert.equal(jumpLines(g).landingFloor, "Reach +37 px");
+  assert.equal(jumpLines(g).landing, "On the ground");
+  assert.deepEqual([jumpLines(g).heading, jumpLines(g).floorName], ["", "Jump reach"]);
+  assert.equal(jumpLines(g).floor, "2 blocks up");
 
   // High-jump flag bit 3
   r[STATUS_FLAGS] = 0x08;
-  assert.equal(jumpLines(readJump(r)).landingFloor, "Reach +96 px");
+  assert.equal(jumpLines(readJump(r)).floor, "6 blocks up");
   r[STATUS_FLAGS] = 0x00;
 
   // 2. Stationary jump from dais (z=120 = floor 96 + foot 21 + 3, vz=+3.0 -> lands in exactly 48 frames)
@@ -199,7 +200,8 @@ test("readJump predicts stationary jump, drop off dais, step up, pit, wall stop 
   assert.equal(stat.landingFrames, 48);
   assert.equal(stat.landingFloor, 96);
   assert.equal(stat.landingDelta, 0);
-  assert.equal(jumpLines(stat).landing, "Landing in 48 frames");
+  assert.equal(jumpLines(stat).landing, "In 48 frames");
+  assert.equal(jumpLines(stat).heading, "Estimated landing", "in the air the figures stand under a heading that says so");
   assert.equal(jumpLines(stat).tone, "level");
 
   // 3. Moving jump down off a dais (cells with cy >= 17 drop from 96 to 32)
@@ -213,6 +215,7 @@ test("readJump predicts stationary jump, drop off dais, step up, pit, wall stop 
   assert.equal(drop.landingDelta, -64);
   assert.ok(drop.landingFrames > 48, "falling onto lower floor takes longer than level jump");
   assert.equal(jumpLines(drop).tone, "drop");
+  assert.equal(jumpLines(drop).floor, "4 blocks down");
 
   // 4. Jump over a pit (floor 0)
   for (let cy = 17; cy < 40; cy++) {
@@ -222,7 +225,7 @@ test("readJump predicts stationary jump, drop off dais, step up, pit, wall stop 
   assert.equal(pit.landingFloor, 0);
   assert.equal(pit.landingPit, true);
   assert.equal(jumpLines(pit).tone, "pit");
-  assert.equal(jumpLines(pit).landingFloor, "Pit (0 px)");
+  assert.equal(jumpLines(pit).floor, "A pit");
 
   // 5. Jump onto a higher reachable ledge (32 -> 56)
   const rUp = makeRam(32);
@@ -238,6 +241,7 @@ test("readJump predicts stationary jump, drop off dais, step up, pit, wall stop 
   assert.equal(up.landingFloor, 56);
   assert.equal(up.landingDelta, 24);
   assert.equal(jumpLines(up).tone, "up");
+  assert.equal(jumpLines(up).floor, "1.5 blocks up");
 
   // 6. Wall stop ($F0 wall directly ahead stops horizontal movement)
   const rWall = makeRam(32);
@@ -310,8 +314,8 @@ test("readStatus reads room, life, max life, gold, gear, elements, spell casts a
     spells: Array.from({ length: 16 }, (_, i) => `Spell ${i}`),
   };
   const s = readStatus(r, fakeNames);
-  assert.equal(s.roomCode, "Floor B2 $07");
-  assert.equal(roomLabel(0x0016), "Village $16");
+  assert.equal(s.roomCode, "Floor B2");
+  assert.equal(roomLabel(0x0016), "Castle and town");
   assert.deepEqual([s.hp, s.hpMax, s.gold], [85, 120, 435]);
   assert.equal(s.sword, "Name 65"); // $40 + 1
   assert.equal(s.armour, "Name 74"); // $48 + 2
@@ -419,6 +423,24 @@ test("Dashboard clears outside play and Jump switches scales without losing the 
     assert.deepEqual([cells, dots], [1681, 2]);
     root.querySelector("button")!.onclick!();
     assert.deepEqual([cells, dots], [1762, 3]);
+    // In the air one heading takes the place of the two figures' names; on the ground they are back.
+    const ram = makeRam();
+    put16(ram, HERO_FLAGS, 0);
+    put32(ram, HERO_Z, 120 << 16);
+    put32(ram, HERO_VZ, 0x30000);
+    const inAir = openCompanion({ rom: new Uint8Array(0), kept: {}, keep() {} }).observe(ram);
+    const shown = () =>
+      [".landhead", ".s-land .k", ".s-lfloor .k"]
+        .map((q) => root.querySelector(q) as unknown as { hidden: boolean; textContent: string })
+        .filter((e) => !e.hidden)
+        .map((e) => e.textContent);
+    assert.deepEqual(shown(), ["Landing", "Jump reach"]);
+    pagePanels.panels[0].draw(host, inAir, size);
+    assert.deepEqual(shown(), ["Estimated landing"]);
+    pagePanels.panels[0].draw(host, views, size);
+    assert.deepEqual(shown(), ["Landing", "Jump reach"]);
+    cells = 1762;
+    dots = 3;
     const slim = { width: 160, height: 900, mm: 3.5 };
     pagePanels.margin!.draw(host, views, slim);
     assert.ok(root.children[0].children.some((c) => c.textContent === "200 GP"));

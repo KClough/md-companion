@@ -46,6 +46,31 @@ export interface MemberView {
   gold: number;
 }
 
+/** One of the party as the journal follows them. */
+export interface Follow {
+  name: string;
+  level: number;
+  down: boolean;
+}
+
+/**
+ * Who has risen to a level and who has fallen between two looks at the party. The game moves its records
+ * about, so members are known by name; those who share a name are taken from the highest level down.
+ */
+export function partyNews(before: Follow[], after: Follow[]): { level: [name: string, level: number][]; fell: string[] } {
+  const out: ReturnType<typeof partyNews> = { level: [], fell: [] };
+  for (const name of new Set(after.map((m) => m.name))) {
+    const levels = (party: Follow[]) => party.flatMap((m) => (m.name === name ? [m.level] : [])).sort((a, b) => b - a);
+    const down = (party: Follow[]) => party.filter((m) => m.name === name && m.down).length;
+    const then = levels(before);
+    levels(after).forEach((level, i) => {
+      if (level > (then[i] ?? level)) out.level.push([name, level]);
+    });
+    if (then.length) for (let i = down(before); i < down(after); i++) out.fell.push(name);
+  }
+  return out;
+}
+
 /** The party from one work-RAM snapshot: a record with no name or no class is left out. */
 export function partyView(ram: Uint8Array): MemberView[] {
   const out: MemberView[] = [];

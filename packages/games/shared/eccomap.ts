@@ -60,8 +60,6 @@ export interface EccoMapView {
   square: number;
   /** Three hex digits a square (red, green, blue), row by row. */
   colours: string;
-  /** One character a square: 1 rock, 2 air (above the surface), 0 water. */
-  rock: string;
   /** The palette lines (a bit each) counted as rock in this level. */
   rockLines: number;
   /** Ecco: his position and the way he faces (degrees, 0 east, 90 south). */
@@ -78,7 +76,6 @@ export const MAP_OFF: EccoMapView = {
   height: 0,
   square: 16,
   colours: "",
-  rock: "",
   rockLines: 0,
   at: null,
   screen: null,
@@ -300,7 +297,6 @@ interface Picture {
   height: number;
   square: number;
   colours: string;
-  rock: string;
   rockLines: number;
 }
 
@@ -311,11 +307,7 @@ export function pictureOf(e: HookEvent): Picture | null {
     height = n("height");
   if (width <= 0 || height <= 0 || e.data.length !== width * height * 3) return null;
   const colours: string[] = new Array(width * height);
-  const rock: string[] = new Array(width * height);
-  for (let i = 0; i < width * height; i++) {
-    colours[i] = (((e.data[i * 3] & 15) << 8) | e.data[i * 3 + 1]).toString(16).padStart(3, "0");
-    rock[i] = String(e.data[i * 3 + 2] & 3);
-  }
+  for (let i = 0; i < width * height; i++) colours[i] = (((e.data[i * 3] & 15) << 8) | e.data[i * 3 + 1]).toString(16).padStart(3, "0");
   return {
     key: e.fields.key ?? "",
     levelWidth: n("levelWidth"),
@@ -324,7 +316,6 @@ export function pictureOf(e: HookEvent): Picture | null {
     height,
     square: n("square") || 16,
     colours: colours.join(""),
-    rock: rock.join(""),
     rockLines: n("rockLines"),
   };
 }
@@ -337,6 +328,7 @@ export class EccoMapObserver {
   private picture: Picture | null = null;
   private scene = false;
   private ram: Uint8Array | null = null;
+  /** Counts the events, the only way the picture and the guard change. */
   private stamp = 0;
   private readonly facts: EccoMapFacts;
 
@@ -355,14 +347,16 @@ export class EccoMapObserver {
         this.stamp++;
       }
     }
-    if (ram) {
-      this.ram = ram;
-      this.stamp++;
-    }
+    if (ram) this.ram = ram;
   }
 
+  /**
+   * The picture and the guard by the event count, the rest by value: a new snapshot that changes nothing gives the
+   * same version.
+   */
   version(): string {
-    return String(this.stamp);
+    const { on, at, screen } = this.views();
+    return `${this.stamp}|${on}|${at ? `${at.x},${at.y},${at.angle}` : ""}|${screen ? `${screen.x},${screen.y}` : ""}`;
   }
 
   views(): EccoMapView {

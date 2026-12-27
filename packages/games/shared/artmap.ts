@@ -73,6 +73,11 @@ export interface ArtMapFacts {
    * judged on the whole sum.
    */
   settleSum?(cram: Uint16Array): number;
+  /**
+   * Is the screen dark? Without it: the display's switch is off. For a game that turns the display
+   * off for the lines under its picture, where that switch says nothing between two frames.
+   */
+  dark?(machine: Genesis): boolean;
 }
 
 /** A decoded game-art area picture: deduplicated composed 8 x 8 tiles + cell index grid + CRAM. */
@@ -668,7 +673,7 @@ export function artMapWatch(
     return {
       reset,
       afterFrame() {
-        const dark = isDark(machine);
+        const dark = facts.dark ? facts.dark(machine) : isDark(machine);
         const whole = cramBrightnessSum(machine.vdp.cram);
         const sum = facts.settleSum ? facts.settleSum(machine.vdp.cram) : whole;
         const areaKey = facts.areaKey(machine.rom, machine.ram);

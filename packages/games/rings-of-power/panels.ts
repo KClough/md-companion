@@ -8,10 +8,7 @@
 // - Food the word $FFC364, water $FFC366 (2,000 each at the start, at most 30,000; walking takes them).
 // - The item byte $FFC340: a new game sets 1; the public code's $C1 adds the Map and the Sextant
 //   (bits 7 and 6; which is which was not separated).
-// The world map itself was not decoded: the screen routine at $E36C reads 22-cell rows through
-// a pointer table at $5F524 (rows at $603E4 + offset, one header byte a cell, its high nibble
-// the count of extra bytes), but which row the party's place selects was not found, so the panel
-// draws plain cells.
+// The land itself is read by land.ts; the PC server page draws plain cells.
 
 import { u16 as word } from "../shared/bytes.ts";
 

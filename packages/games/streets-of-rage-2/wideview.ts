@@ -20,6 +20,7 @@
 // The gameplay HUD is the top five rows of the window plane (VDP reg 17 = 0, reg 18 = $05); at the
 // edges only its own pixels are moved (counters.ts).
 
+import { FIGURES_2, Figures, figureEntries } from "../streets-of-rage/figures.ts";
 import { streetObjects } from "../streets-of-rage/objects.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
@@ -143,6 +144,12 @@ const REDRAW_FRONT: readonly number[] = [0xa0, 0xc2, 0x1cc, 0x33e, 0x49e, 0x54c,
  * plane holds a hole in the wall, put by until the camera words jump to it.
  */
 const STILL_FRONT = 0x110;
+
+/**
+ * Stage 1's bar: a red cap on each pillar of plane A, in the counters' last row and nowhere else in
+ * the stage. The console never shows it, for there the counters stand in the plane's place.
+ */
+const BAR = { stage: 0, row: 4, cap: 0x810d } as const;
 
 /** Which of the game's two layers (0 = "A", 1 = "B", the street) the chip's plane shows. */
 function layerOn(ram: Uint8Array, plane: number): number {
@@ -313,6 +320,7 @@ export class StreetsOfRage2WideView implements WideViewRules, MapSource {
   }
   forceConsole = false;
   scene = "console";
+  readonly skipsUnseen = true;
   readonly originX = new Int32Array(2);
   readonly originY = new Int32Array(2);
   readonly scrollX = new Int32Array(2);
@@ -324,14 +332,18 @@ export class StreetsOfRage2WideView implements WideViewRules, MapSource {
   parkedY = -1;
   readonly spriteSet = new Uint8Array(80);
   readonly spriteEntry = new Int16Array(80 * 4);
+  extraCount = 0;
+  readonly extraEntry = figureEntries();
   private on = false;
   private waited = 0;
   private readonly maps: PlaneMap[] = [BLANK, BLANK];
   private readonly machine: Genesis;
+  private readonly figures: Figures;
   private readonly tables: RomMapTables | null;
 
   constructor(machine: Genesis) {
     this.machine = machine;
+    this.figures = new Figures(machine, FIGURES_2);
     streetObjects(machine, this, hScroll);
     movedCounters(machine, this);
     this.tables = romTables(machine.rom);
@@ -346,17 +358,23 @@ export class StreetsOfRage2WideView implements WideViewRules, MapSource {
     if (!this.on || !this.tables || isDark(this.machine) || !mapShown(this.machine, this.tables)) return false;
     this.primary = layerOn(this.machine.ram, 1);
     for (let layer = 0; layer < 2; layer++) this.maps[layer] = planeMap(this.machine.rom, this.tables, this.machine.ram, layer);
+    this.extraCount = this.figures.place(this);
     return true;
   }
 
   tile(layer: number, cellX: number, cellY: number): number {
-    return this.tables ? entryAt(this.machine.rom, this.tables, this.machine.ram, this.maps[layer], cellX, cellY) : 0;
+    if (!this.tables) return 0;
+    const { rom, ram } = this.machine;
+    const entry = entryAt(rom, this.tables, ram, this.maps[layer], cellX, cellY);
+    const cap = layer === 0 && cellY === BAR.row && entry === BAR.cap && word(ram, STAGE_ADDR) === BAR.stage;
+    return cap ? entryAt(rom, this.tables, ram, this.maps[layer], cellX, cellY - 1) : entry;
   }
 
   beforeFrame(): boolean {
     const renderer = wideRenderer(this.machine);
     if (!renderer || !this.tables) return false;
     const want = !this.forceConsole && (this.viewWidth > SCREEN_WIDTH || this.viewHeight > SCREEN_HEIGHT);
+    this.figures.begin(want);
     const good = want && mapShown(this.machine, this.tables);
     if (!good) {
       this.on = false;

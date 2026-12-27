@@ -161,6 +161,29 @@ test("the wagon's wheels and cloth move in the sides as the game moves them", { 
   assert.ok(wrongFrames * 20 < looked, `${wrongFrames} of ${looked} frames differ`);
 });
 
+test("a taller picture: while the wagon shakes the sides keep the console's lines, and black ones round them", { skip }, () => {
+  const s = session(320, 224);
+  const lit = (line: number, from: number, to: number) => {
+    let n = 0;
+    for (let x = from; x < to; x++) if (s.renderer.pixels[line * 480 + x] & 0xffffff) n++;
+    return n;
+  };
+  let shaken = 0;
+  frames(TO_WAGON).forEach((k, f) => {
+    if (f === 6000) [s.view.viewWidth, s.view.viewHeight] = [480, 270];
+    s.step(k);
+    if (f < 6100) return;
+    assert.equal(s.renderer.mapDrawn, true, "frame " + f);
+    // The console's picture is lines 23 to 246: a pixel down, the ground of the last one goes on to both edges.
+    if (s.g.vdp.vsram[0] === 1) {
+      shaken++;
+      assert.ok(lit(246, 0, 80) > 60 && lit(246, 400, 480) > 60, "frame " + f);
+    }
+    assert.equal(lit(22, 0, 480) + lit(247, 0, 480), 0, "frame " + f);
+  });
+  assert.ok(shaken > 40, "frames a pixel down: " + shaken);
+});
+
 test("6A: no stray tiles past the backdrop, and it goes on right after a spell has moved it", { skip }, () => {
   const s = session(640, 360);
   for (const k of frames(stage(9))) s.step(k);

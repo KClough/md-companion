@@ -9,7 +9,9 @@
 // blacksmith's lists, the journal and the quest log; Party holds the members with their gear, the
 // spell book and the hireling roster. The surface follows the game (PagePanels.follow): the map
 // while walking, Fight in a fight, the town board at a town's service, Party at a rest
-// (followScene); the Last time card lies over whichever panel is shown until Carry on. A panel that
+// (followScene); in a shop, a guild, a temple, a training ground and wherever gear is put on, taken off or
+// traded a sixth page comes up by itself with the figures before and after (gear.ts), and is gone after;
+// the Last time card lies over whichever panel is shown until Carry on. A panel that
 // cannot take key focus cannot use the keyboard, so nothing here is typed:
 //   - Map: tap a square for the way there and its number of steps; tap it again, or hold it, for
 //     a short list of stock pins ("locked", "come back", "danger", "shop", "quest"). A pin is a
@@ -37,6 +39,8 @@ import { openCompanion } from "../views.ts";
 import type { PageViews } from "../views.ts";
 import { drawRecap } from "./draw.ts";
 import { el } from "../../shared/dom.ts";
+import { comparePanel } from "../../shared/comparetable.ts";
+import type { MmCompare } from "../gear.ts";
 import { MM2_PANEL_STYLE } from "./panelstyle.ts";
 
 /** How a panel is drawn: its root, the views, the room it has, and how it asks the game's logic for something. */
@@ -49,7 +53,7 @@ export const inFight = (v: PageViews): boolean => v.battle.on && v.battle.state 
  * Following the game on the panel surface (PagePanels.follow). When the scene changes, the panel
  * that suits it is asked for until it has been drawn once: walking, the map; a fight (with Foe
  * details on), Fight; standing at a town's service, Notes on its Town half; a rest, Party. After a
- * fight the panel the player had before comes back, but only if the fight took the surface to Fight
+ * fight, or a choice in a shop or on a member's sheet, the panel the player had before comes back, but only if the fight took the surface to Fight
  * and the player is still on it. Between changes nothing is asked, so a tab picked by hand stays
  * (the surface itself also waits a minute after a tab is picked by hand).
  */
@@ -57,22 +61,32 @@ export interface SceneFollow {
   scene: Scene;
   /** The panel asked for, until it is drawn. */
   pending: string | null;
-  /** The panel shown when a fight took the surface to Fight. */
+  /** The panel shown when a fight, or a choice, took the surface to its page. */
   back: string | null;
   /** True while a fight that moved the surface is on. */
   moved: boolean;
 }
-export const SCENE_PANEL: Record<Scene, string | null> = { none: null, walking: "map", town: "place", battle: "fight", rest: "party" };
+export const SCENE_PANEL: Record<Scene, string | null> = {
+  none: null,
+  walking: "map",
+  town: "place",
+  battle: "fight",
+  rest: "party",
+  choosing: "compare",
+};
 export function followScene(state: SceneFollow, scene: Scene, fightShown: boolean, shown: string | null): string | null {
   if (scene !== state.scene) {
     const was = state.scene;
     state.scene = scene;
-    if (scene === "battle") {
-      state.pending = fightShown ? "fight" : null;
-      state.moved = fightShown;
-      state.back = fightShown && shown !== "fight" ? shown : null;
-    } else if (was === "battle") {
-      state.pending = state.moved && shown === "fight" ? (state.back ?? SCENE_PANEL[scene]) : null;
+    const visit = scene === "battle" ? "fight" : scene === "choosing" ? "compare" : null;
+    if (visit) {
+      const goes = visit === "compare" || fightShown;
+      state.pending = goes ? visit : null;
+      state.moved = goes;
+      state.back = goes && shown !== visit ? shown : null;
+    } else if (was === "battle" || was === "choosing") {
+      // The before-and-after page is gone with the choice, so something has to come in its place.
+      state.pending = state.moved && shown === (was === "battle" ? "fight" : "compare") ? (state.back ?? SCENE_PANEL[scene]) : null;
       state.moved = false;
       state.back = null;
     } else {
@@ -110,6 +124,25 @@ const panel = (id: string, title: string, draw: Draw): PagePanel<PageViews> => (
     drawRecapOver(root, views);
   },
 });
+
+/** The page that is there only while something is being chosen: a tap tells, or hides, what the game keeps to itself. */
+const choosing = comparePanel<MmCompare>({
+  tab: (v) => v.tab,
+  tap: (v) => (v.secret ? { kind: "secrets" } : null),
+  title: "Before and after",
+  band: "wood",
+  noDim: true,
+  up: 1,
+});
+const comparing: PagePanel<PageViews> = {
+  ...choosing,
+  draw: (root, views, size, tools?: PanelTools) => {
+    recapTabChange(root, "compare", views);
+    shownPanel = "compare";
+    if (following.pending === "compare") following.pending = null;
+    choosing.draw(root, views, size, tools);
+  },
+};
 
 /** The Last time card over whatever panel is shown, until Carry on. */
 function drawRecapOver(root: HTMLElement, v: PageViews): void {
@@ -173,6 +206,12 @@ const STYLE = `
   .mm2 .line .dim { display: block; }
   .mm2 .spells .line, .mm2 .town .line, .mm2 .hirelings .line { font-size: calc(var(--mm) * 4); line-height: calc(var(--mm) * 5.2); }
   .mm2 .spells h2, .mm2 .town h2 { font-size: calc(var(--mm) * 4.5); }
+  .mm2 .spells .spell { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: calc(var(--mm) * 3); }
+  .mm2 .spells .spell b { font-weight: 650; }
+  .mm2 .spells .spell .does, .mm2 .spells .spell .who { grid-column: 1 / -1; }
+  .mm2 .spells .level { margin-top: calc(var(--mm) * 2); color: #e0b15a; }
+  .mm2 .card .odds { display: grid; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: calc(var(--mm) * 3); margin: calc(var(--mm) * 1) 0; }
+  .mm2 .card .odds .chance { text-align: right; }
   .mm2 .codexpane { flex: 1; min-height: 0; display: flex; flex-direction: column; gap: calc(var(--mm) * 1); }
   .mm2 .codexpane[hidden] { display: none; }
   .mm2 .codexrow2 { flex-wrap: nowrap; }
@@ -202,6 +241,11 @@ const STYLE = `
   .mm2 .line.haswalk span { flex: 1; min-width: 0; }
   .mm2 button.walkbtn { flex: none; min-width: calc(var(--mm) * 16); }
   .mm2 .buttons button.wholerow { flex-basis: 100%; }
+  /* A button is as wide as its words, so a row of them is one line high; one with no room goes to the next row. */
+  .mm2.list > .buttons { gap: calc(var(--mm) * 1); }
+  .mm2.list > .buttons button { flex: 1 1 auto; }
+  .mm2.list > .buttons button.sharedrow { flex-basis: 40%; }
+  .mm2.map .buttons button:not(.wholerow) { flex: 1 1 auto; }
   .mm2.tall .buttons button.sharedrow { flex-basis: 40%; }
   .mm2 .walkline { flex: none; color: #dfe4ec; }
   .mm2 .walkline.stopped { color: #e0b15a; }
@@ -233,6 +277,7 @@ export const pagePanels: PagePanels<PageViews> = {
     MM2_PANEL_STYLE.wrap(panel("fight", "Fight", drawFight)),
     MM2_PANEL_STYLE.wrap(panel("place", "Notes", drawPlace)),
     MM2_PANEL_STYLE.wrap(panel("party", "Party", drawPartyPanel)),
+    MM2_PANEL_STYLE.wrap(comparing),
   ],
   // The bar left of the picture on one wide screen: figures only, outside the five tabs.
   margin: MM2_PANEL_STYLE.wrap({ id: "dashboard", title: "Dashboard", draw: drawDashboard }),

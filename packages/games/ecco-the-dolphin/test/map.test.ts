@@ -55,7 +55,6 @@ test("a picture event becomes colours and classes", () => {
     height: 1,
     square: 16,
     colours: "f0002a",
-    rock: "12",
     rockLines: 0,
   });
   assert.equal(pictureOf(event("ecco_map", { width: "2", height: "2" }, [1, 2, 3])), null);
@@ -81,6 +80,9 @@ test("the observer is off without a picture, when the guard is off, and for anot
   assert.equal(v.on, true);
   assert.equal(v.width, 16);
   assert.deepEqual(v.screen, { x: 0, y: 0, width: 320, height: 224 });
+  const version = o.version();
+  o.take(2, ram.slice(), []);
+  assert.equal(o.version(), version, "nothing new: nothing to send");
   o.take(3, ram, [event("ecco_scene", { on: "0" })]);
   assert.equal(o.views().on, false, "the guard is off");
   o.take(4, ram, [event("ecco_scene", { on: "1" })]);
@@ -184,10 +186,12 @@ for (const [name, password] of LEVELS) {
     const events: HookEvent[] = [];
     const w = watch(m, { push: (kind, fields, data) => events.push({ frame: m.frame, kind, fields, data: Uint8Array.from(data ?? []) }) });
     const o = new EccoMapObserver(ECCO_MAP);
+    let squares = new Uint8Array(0);
     const frame = (mask: number) => {
       m.setButtons(0, mask);
       m.runFrame();
       w.afterFrame();
+      for (const e of events) if (e.kind === "ecco_map") squares = e.data.filter((_, i) => i % 3 === 2);
       o.take(m.frame, m.ram, events.splice(0));
     };
     const hold = (n: number, b?: string) => {
@@ -264,8 +268,7 @@ for (const [name, password] of LEVELS) {
     }
     assert.ok(all >= 20, `${all} stretches of travel compared`);
     assert.ok(agreed >= all * 0.85, `the arrow was within 45 degrees of the travel on ${agreed} of ${all} stretches`);
-    const v = o.views();
-    assert.ok(v.rock.includes("1") && v.rock.includes("0"), "the picture holds rock and water");
+    assert.ok(squares.includes(1) && squares.includes(0), "the picture holds rock and water");
   });
 }
 
@@ -281,7 +284,6 @@ test("the panel paints the whole level, centred, at the fit, and the frame stays
     height: 80,
     square: 32,
     colours: "08f".repeat(168 * 80),
-    rock: "0".repeat(168 * 80),
   };
   const size = { width: 1280, height: 800, mm: 8 };
   const roomHeight = 800 - 7 * 8; // less the note's line

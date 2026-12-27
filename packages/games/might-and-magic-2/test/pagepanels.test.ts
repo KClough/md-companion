@@ -68,11 +68,11 @@ test("the game is on the page host, with five panels for a touch screen", () => 
   assert.ok(MM2.host, "and still has its Node host");
   assert.deepEqual(
     MM2.pagePanels!.panels.map((p) => p.id),
-    ["map", "world", "fight", "place", "party"],
+    ["map", "world", "fight", "place", "party", "compare"],
   );
-  // One row of tabs: at most five, each a short word.
-  assert.ok(MM2.pagePanels!.panels.length <= 5);
-  for (const p of MM2.pagePanels!.panels) assert.ok(p.title.length <= 12, p.title);
+  // One row of tabs: five short words, and a sixth only while something is being chosen.
+  assert.equal(MM2.pagePanels!.panels[5]!.tabLabel!({ compare: null }), null);
+  for (const p of MM2.pagePanels!.panels.slice(0, 5)) assert.ok(p.title.length <= 12, p.title);
 });
 
 test("the page host's views are the Node host's, from the same logic", async () => {

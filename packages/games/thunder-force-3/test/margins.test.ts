@@ -88,6 +88,22 @@ for (const [planet, flight, from, to] of [
   });
 }
 
+test("Gorgon: the ground goes on past the last column of its map, and no other planet's does", () => {
+  const machine = new Genesis(new Uint8Array(0x80000));
+  const map = wideView(machine) as unknown as MapSource;
+  const { ram } = machine;
+  // The last six blocks of a row of the map, each made of its own number.
+  for (let i = 0; i < 6; i++) {
+    ram[0x4000 + ((506 + i) << 4) + 5] = i + 1;
+    for (let k = 1; k < 32; k += 2) ram[((i + 1) << 5) + k] = i + 1;
+  }
+  const blocks = () => Array.from({ length: 6 }, (_, i) => map.tile(0, (509 + i) * 4, 20));
+  ram[0xf2a1] = 1;
+  assert.deepEqual(blocks(), [4, 5, 6, 4, 5, 6]);
+  ram[0xf2a1] = 3;
+  assert.deepEqual(blocks(), [4, 5, 6, 0, 0, 0]);
+});
+
 test("Haides: a wall the player shot away stays away in the left margin, on a loaded state and further left too", (t) => {
   if (roms.length === 0) return t.skip("Thunder Force III ROM not present locally");
   for (const { name, path } of roms) {

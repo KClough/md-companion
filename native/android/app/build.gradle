@@ -1,0 +1,116 @@
+// SPDX-License-Identifier: GPL-3.0-only
+plugins {
+    id 'com.android.application'
+}
+
+// Each program is a flavour with its own application id. Its Rust library is built from the crate in this folder.
+def programs = [next: '../../app', player: '../../app']
+
+android {
+    namespace 'app.mdcompanion.host'
+    compileSdk 35
+
+    defaultConfig {
+        minSdk 30
+        targetSdk 35
+        versionCode 71
+        versionName '0.71'
+        ndk {
+            abiFilters 'arm64-v8a'
+        }
+    }
+
+    flavorDimensions = ['program']
+    productFlavors {
+        next {
+            applicationId 'app.mdcompanion.next'
+            manifestPlaceholders = [appLabel: 'MD Companion (native)']
+        }
+        // The published app. To update earlier versions it must keep the id and increase versionCode.
+        player {
+            applicationId 'app.mdcompanion.player'
+            manifestPlaceholders = [appLabel: 'MD Companion']
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    packagingOptions {
+        jniLibs {
+            // Cargo has stripped it already.
+            keepDebugSymbols += '**/*.so'
+        }
+    }
+
+    buildTypes {
+        debug {
+            // Android runs the Java of a debuggable app slowly. With -Pinspect, `run-as` can read the app's files.
+            debuggable project.hasProperty('inspect')
+            vcsInfo.include = false
+        }
+        // Not signed here.
+        release {
+            minifyEnabled false
+            vcsInfo.include = false
+        }
+    }
+
+    // An encrypted list of dependencies that only the Play Store can read.
+    dependenciesInfo {
+        includeInApk = false
+        includeInBundle = false
+    }
+}
+
+abstract class Cargo extends DefaultTask {
+    @Internal abstract DirectoryProperty getCrate()
+    @Internal abstract DirectoryProperty getSources()
+    @Internal abstract DirectoryProperty getBuilds()
+    @OutputDirectory abstract DirectoryProperty getLibraries()
+    @Inject abstract ExecOperations getExec()
+
+    static String cargoHome() {
+        return System.getenv('CARGO_HOME') ?: new File(System.getProperty('user.home'), '.cargo').path
+    }
+
+    @TaskAction
+    void build() {
+        def ndk = System.getenv('ANDROID_NDK_ROOT')
+        if (!ndk) throw new GradleException('ANDROID_NDK_ROOT must name the folder of the Android NDK.')
+        def clang = new File(ndk, 'toolchains/llvm/prebuilt').listFiles()?.first()?.toPath()?.resolve('bin/clang')
+        def target = 'aarch64-linux-android'
+        def flags = ["-Clinker=$clang", "-Clink-arg=--target=${target}30", '-Clink-arg=-Wl,-z,max-page-size=16384',
+                     // An undefined function must fail here, not when the app starts.
+                     '-Clink-arg=-Wl,--no-undefined',
+                     // Keeps the paths of the building computer out of the library.
+                     "--remap-path-prefix=${sources.get().asFile}=native", "--remap-path-prefix=${cargoHome()}=cargo"]
+        def out = builds.get().asFile
+        exec.exec {
+            workingDir crate.get().asFile
+            commandLine 'cargo', 'build', '--release', '--locked', '--config', 'profile.release.strip=true',
+                '--target', target, '--target-dir', out.path
+            environment 'CARGO_ENCODED_RUSTFLAGS', flags.join('\u001f')
+        }
+        def made = new File(out, "$target/release").listFiles().findAll { it.name ==~ /lib.*\.so/ }
+        if (made.size() != 1) throw new GradleException("One library was expected, not $made.")
+        def folder = libraries.dir('arm64-v8a').get().asFile
+        folder.mkdirs()
+        new File(folder, 'libmdcompanion.so').bytes = made[0].bytes
+    }
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        def cargo = tasks.register("cargo${variant.name.capitalize()}", Cargo) {
+            crate = file(programs[variant.flavorName])
+            sources = file('../..')
+            builds = layout.buildDirectory.dir("cargo/${variant.flavorName}")
+            // Cargo decides what is out of date.
+            outputs.upToDateWhen { false }
+        }
+        variant.sources.jniLibs.addGeneratedSourceDirectory(cargo) { it.libraries }
+    }
+}

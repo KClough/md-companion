@@ -259,7 +259,7 @@ for (const [name, buttons] of [
       }
       const r = wide.renderer!,
         p = plain.renderer!;
-      assert.deepEqual(wide.ram, plain.ram);
+      assert.ok(Buffer.compare(wide.ram, plain.ram) === 0, `work RAM differs at frame ${plain.frame}`);
       if (!r.left) continue;
       frames++;
       if (rules.built) assert.ok(farPieces(rules.scratch!.ram, wide.ram, far) >= 0);
@@ -305,7 +305,7 @@ function checkRoom(state: MachineState, gate: boolean) {
     rules.beforeFrame();
     plain.runFrame();
     wide.runFrame();
-    assert.deepEqual(wide.ram, plain.ram);
+    assert.ok(Buffer.compare(wide.ram, plain.ram) === 0, `work RAM differs at frame ${plain.frame}`);
     const p = plain.renderer!;
     const r = wide.renderer!;
     if (!r.left) continue;

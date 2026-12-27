@@ -8,13 +8,13 @@ export const STYLE_GUIDE: StyleGuideData = {
   text,
   presses: [[700, ""]],
   roles: {
-    body: { scale: "body", where: "Status and the next landmark", sample: [["HEALTH 3 · LIVES 3"]] },
+    body: { scale: "body", where: "Status, the ways on and the key to the map", sample: [["HITS 3 OF 3"]] },
     small: { scale: "body", where: "Notes use the body size", sample: [["START A LEVEL"]] },
     heading: { scale: "head", where: "Level name", sample: [["BLUE LAKE WOODS II"]] },
-    figures: { scale: "large", where: "Time remaining", sample: [["2:31"]] },
+    figures: { scale: "body", where: "Time remaining", sample: [["2:31"]] },
     tab: { scale: "body", where: "Tab name", sample: [["STATUS"]] },
     button: { scale: "body", where: "Save and Tweak controls", sample: [["SAVE"]] },
-    map: { scale: "body", where: "Map caption", sample: [["ARROW MARKS KID."]] },
+    map: { scale: "body", where: "Key to the map", sample: [["HIDDEN BLOCK"]] },
   },
   meanings: { text: "Story letters", back: "Black behind the opening text" },
 };

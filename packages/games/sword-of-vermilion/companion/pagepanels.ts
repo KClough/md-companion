@@ -1,16 +1,23 @@
 // Sword of Vermilion's panels: on the second screen, over the game (the Map button), and beside the
 // game on the PC. Map: streets, floors, overworld and cave rooms, only what the hero has seen or
 // the game revealed, with + / - / Centre, drag, pinch and wheel (shared/mapzoom.ts). Party: level,
-// HP, MP, the five stats, kims, experience, kit, items and spells. Browser only.
+// HP, MP, the five stats, kims, experience, kit, items and spells. Goals: the story's next step, how at
+// a tap. Fight: the foes' strength against yours. Towns: which lies where. Compare (../compare.ts) comes
+// forward by itself at a counter, in the menus, at a thing found and at a level gained. Browser only.
 
+import { caveName } from "../atlas.ts";
 import { OWN_DRAG_ATTR } from "../../../companion-kit/src/pagepanels.ts";
 import type { PagePanel, PagePanels, PanelSize } from "../../../companion-kit/src/pagepanels.ts";
+import { comparePanel } from "../../shared/comparetable.ts";
 import { drewAlready } from "../../shared/panelfit.ts";
 import { attachZoom } from "../../shared/mapzoom.ts";
 import { snapToParty, type SnapToParty } from "../../shared/snaptoparty.ts";
 import type { MapZoom, PlanOf, ZoomPlan } from "../../shared/mapzoom.ts";
 import { openCompanion } from "../companion.ts";
-import type { MapView, PartyView, SovViews } from "../panels.ts";
+import type { SovCompare } from "../compare.ts";
+import { QUIET, unpackLand, type Guide, type MapView, type PartyView, type SovViews } from "../panels.ts";
+import { drawFight, drawGoals, drawLand, drawMark, drawSigns, GOLD, penFor, placer, SIGN_COLOUR, type Pen } from "./pages.ts";
+import { compareHelper } from "./helper.ts";
 import { SOV_LOOK as look } from "./panelstyle.ts";
 import { el } from "../../shared/dom.ts";
 
@@ -18,8 +25,8 @@ const STYLE = `
   .sov { display: flex; flex-direction: column; gap: calc(var(--mm) * 1.2); width: 100%; height: 100%; overflow: hidden; font-size: calc(var(--mm) * 4.2); line-height: calc(var(--mm) * 5.4); color: #dfe4ec; }
   .sov > * { flex: none; }
   .sov .title { line-height: 1.25; font-weight: 650; color: #f2d488; font-size: calc(var(--mm) * 4.8); }
-  .sov .sub { color: #9aa3b5; font-size: calc(var(--mm) * 3.6); line-height: calc(var(--mm) * 4.6); }
-  .sov canvas { display: block; flex: 1 1 auto; min-height: 0; width: 100%; background: #0b0d12; image-rendering: pixelated; touch-action: none; }
+  .sov .sub { color: #dfe4ec; }
+  .sov canvas { display: block; flex: 1 1 0; min-height: 0; width: 100%; background: #000; image-rendering: pixelated; touch-action: none; }
   .pp-surface:has(.sov) .pp-title { line-height: 1.3; }
   .sov .bar { display: flex; flex-wrap: wrap; align-items: center; gap: calc(var(--mm) * 1.5); }
   .sov button { min-height: calc(var(--mm) * 12); min-width: calc(var(--mm) * 12); border: 2px solid #333a4a; border-radius: calc(var(--mm) * 1.5); background: #1b202b; color: #dfe4ec; font: inherit; padding: 0 calc(var(--mm) * 2); cursor: pointer; }
@@ -32,12 +39,15 @@ const STYLE = `
     .sov.party .inventory h4 { margin: 0; }
   }
   @container (max-width: 11em) { .sov.party .columns .rows, .sov.party .columns > .inventory { grid-template-columns: 1fr; } }
+  .sov button[aria-pressed="true"] { border-color: #f2d488; }
+  .sov.page { gap: calc(var(--mm) * 1.2); }
+  .sov.page canvas { background: none; touch-action: auto; }
   .sov .bar .snap-party { min-height: calc(var(--mm) * 12); }
   .sov .rows { display: grid; grid-template-columns: auto 1fr; column-gap: calc(var(--mm) * 3); font-variant-numeric: tabular-nums; }
-  .sov .rows span { color: #9aa3b5; white-space: nowrap; }
+  .sov .rows span { color: #dfe4ec; white-space: nowrap; }
   .sov .rows b { font-weight: 600; min-width: 0; overflow-wrap: anywhere; }
   .sov .rows b.bad { color: #e08a8a; }
-  .sov h4 { margin: calc(var(--mm) * 1) 0 0; font-size: calc(var(--mm) * 3.8); color: #9aa3b5; font-weight: 650; }
+  .sov h4 { margin: calc(var(--mm) * 1) 0 0; font-size: inherit; color: #f2d488; font-weight: 650; }
   .sov.journey { font-size: calc(var(--mm) * 3.7); font-variant-numeric: tabular-nums; }
   .sov.journey canvas { flex: none; width: 100%; aspect-ratio: 1; }
   .sov .track { height: calc(var(--mm) * 1.6); background: #292e38; }
@@ -47,21 +57,23 @@ const STYLE = `
 
 /** Colour of each square kind (world.ts GROUND_LETTER); unknown squares stay the canvas's own. */
 export const SQUARE_COLOUR: Record<string, string> = {
-  ".": "#8a7550",
-  T: "#2f6b34",
-  "^": "#6e6e78",
-  "#": "#3d3d46",
+  ".": "#a89066",
+  T: "#2f7a38",
+  "^": "#7d7d8c",
+  "#": "#5b5f7a",
   H: "#a0522d",
-  c: "#e0a030",
+  c: SIGN_COLOUR.stairs,
   "@": "#f2d488",
-  X: "#8fc8ff",
-  o: "#4f5866",
+  X: SIGN_COLOUR.out,
+  o: SIGN_COLOUR.door,
   D: "#7ee8aa",
   L: "#d09368",
 };
+/** Land not seen yet: near black, with the frame round it showing how far the map goes. */
+const UNSEEN = "#0a0b12";
 
 /** Close enough on the overworld to tell squares apart: what the map opens at there. */
-export const OVERWORLD_CELL = 8;
+export const OVERWORLD_CELL = 20;
 
 /** The window for a zoom: null is the whole map; a closer look is centred on `centre`, or on the hero. Pure. */
 export function mapPlan(view: MapView, width: number, height: number, zoom: MapZoom | null): ZoomPlan {
@@ -76,15 +88,25 @@ export function mapPlan(view: MapView, width: number, height: number, zoom: MapZ
   return { cell: zoom.cell, centre: { x: keep(want.x, view.width, width), y: keep(want.y, view.height, height) }, zoomed: true };
 }
 
-function drawMap(canvas: HTMLCanvasElement, view: MapView, plan: ZoomPlan): void {
+/** The road from so far off that marks and names must be fewer. */
+const wholeLand = (view: MapView, plan: ZoomPlan) => !view.local && view.place !== "cave" && plan.cell < 10;
+
+function drawMap(canvas: HTMLCanvasElement, view: MapView, plan: ZoomPlan, pen: Pen | null = null, width = canvas.width): void {
   const ctx = canvas.getContext("2d");
   if (!ctx) return;
-  const { width, height } = canvas;
-  ctx.fillStyle = "#0b0d12";
+  const { height } = canvas;
+  ctx.fillStyle = "#000000";
   ctx.fillRect(0, 0, width, height);
   const cell = plan.cell;
   const left = width / 2 - plan.centre.x * cell;
   const top = height / 2 - plan.centre.y * cell;
+  ctx.fillStyle = UNSEEN;
+  ctx.fillRect(left, top, view.width * cell, view.height * cell);
+  if (!plan.zoomed) {
+    ctx.strokeStyle = "#5b5f7a";
+    ctx.lineWidth = 2;
+    ctx.strokeRect(left - 1, top - 1, view.width * cell + 2, view.height * cell + 2);
+  }
   const c0 = Math.max(0, Math.floor(-left / cell));
   const c1 = Math.min(view.width, Math.ceil((width - left) / cell));
   const r0 = Math.max(0, Math.floor(-top / cell));
@@ -104,6 +126,39 @@ function drawMap(canvas: HTMLCanvasElement, view: MapView, plan: ZoomPlan): void
     ctx.lineWidth = 1;
     for (let c = Math.ceil(c0 / 16) * 16; c <= c1; c += 16) ctx.strokeRect(Math.floor(left + c * cell) + 0.5, 0, 0, height);
     for (let r = Math.ceil(r0 / 16) * 16; r <= r1; r += 16) ctx.strokeRect(0, Math.floor(top + r * cell) + 0.5, width, 0);
+  }
+  if (pen && wholeLand(view, plan)) {
+    // Too small for numbers: a dot for each chest, and the towns.
+    const dot = Math.round(pen.body * 0.3);
+    for (const sign of view.signs ?? []) {
+      const [x, y] = [left + (sign.x + 0.5) * cell - dot / 2, top + (sign.y + 0.5) * cell - dot / 2];
+      pen.fill(x - 2, y - 2, dot + 4, dot + 4, "#000000");
+      pen.fill(x, y, dot, dot, SIGN_COLOUR[sign.kind]);
+    }
+    const name = placer(pen, left, top, view.width * cell, view.height * cell, cell, pen.body * 0.3);
+    if (view.goal) name(view.goal.name, view.goal.x, view.goal.y, GOLD);
+    for (const t of view.towns ?? []) if (t.name !== view.goal?.name) name(t.name, t.x, t.y, "#ffffff");
+    if (view.signs) pen.text("Gold square: a chest. Close by names them.", left, top + view.height * cell + pen.body * 0.2, GOLD);
+  } else if (pen) {
+    const box = Math.max(cell, Math.round(pen.body * 0.8));
+    const at = (x: number, y: number) => [left + (x + 0.5) * cell, top + (y + 0.5) * cell] as const;
+    const name = (words: string, x: number, y: number, colour: string) => {
+      const [cx, cy] = at(x, y);
+      if (cx < 0 || cy < 0 || cx > width || cy > height) return;
+      const w = pen.measure(words);
+      const lx = Math.min(width - w - 4, Math.max(4, cx - w / 2));
+      // Over its gate: he stands under it when he leaves.
+      const ly = cy - cell < pen.body ? cy + cell : cy - cell * 0.7 - pen.body * 0.85;
+      pen.fill(lx - 4, ly - 4, w + 6, pen.body * 0.95, "#000000");
+      pen.text(words, lx, ly, colour);
+    };
+    for (const sign of view.signs ?? []) {
+      const [cx, cy] = at(sign.x, sign.y);
+      if (cx < 0 || cy < 0 || cx > width || cy > height) continue;
+      drawMark(pen, Math.round(cx - box / 2), Math.round(cy - box / 2), box, sign);
+    }
+    for (const t of view.towns ?? []) if (t.name !== view.goal?.name) name(t.name, t.x, t.y, "#ffffff");
+    if (view.goal) name(view.goal.name, view.goal.x, view.goal.y, GOLD);
   }
   if (!view.hero) return;
   const s = Math.max(cell, 6);
@@ -128,71 +183,132 @@ function drawMap(canvas: HTMLCanvasElement, view: MapView, plan: ZoomPlan): void
 
 /** The line over the map (the tab names the place). Pure. */
 export function mapLine(view: MapView): string {
-  const facing = view.hero ? `, facing ${view.hero.facing}` : "";
-  const seen = `${view.seen} ${view.seen === 1 ? "square" : "squares"} seen`;
-  if (view.local) return `Green entrance · Copper closed · Blue exit${facing}`;
-  if (view.place === "cave") return `${seen}${view.revealed ? ", room revealed" : ""}${facing}`;
-  const at =
-    view.place === "town" ? "In a town (shown at its gate)" : view.sector ? `Sector ${view.sector.x}, ${view.sector.y}${facing}` : "";
-  return `${at} · ${seen} · ${view.revealed} of 128 sectors revealed`;
+  const facing = view.hero ? `Facing ${view.hero.facing}` : "";
+  if (view.local) return "Green: entrance  Copper: closed  Blue: exit";
+  if (view.place === "cave") return facing;
+  const known = `${view.revealed} of 128 parts of the land mapped`;
+  return view.place === "town" ? `In a town, shown at its gate  ${known}` : `${facing}  ${known}`;
+}
+
+/** The list beside the map: every sign on it, or what a cave's colours are while signs are off. */
+function besideMap(pen: Pen, view: MapView, plan: ZoomPlan, room: number, x: number, w: number): void {
+  if (view.signs) {
+    const within = (at: number, centre: number, side: number) => Math.abs(at + 0.5 - centre) * plan.cell <= side / 2;
+    const shown = view.signs.filter((s) => within(s.x, plan.centre.x, room) && within(s.y, plan.centre.y, pen.h));
+    if (shown.length) drawSigns(pen, x, 0, w, shown);
+    else {
+      pen.y = 0;
+      pen.para(view.place === "cave" ? "Nothing left to find here" : "No chest on this part of the land", { x, w: x + w });
+    }
+    return;
+  }
+  pen.y = 0;
+  for (const [colour, words] of [
+    [SIGN_COLOUR.out, "Way out"],
+    [SIGN_COLOUR.stairs, "Stairs"],
+    [SIGN_COLOUR.door, "Door"],
+  ] as const) {
+    pen.fill(x, pen.y, pen.body * 0.8, pen.body * 0.8, colour);
+    pen.text(words, x + pen.body * 1.4, pen.y + pen.body * 0.05);
+    pen.y += pen.line * 1.15;
+  }
+  pen.gap();
+  pen.para("Show signs marks ways out, stairs, gates and chests, seen or not.", { x, w: x + w });
 }
 
 interface MapBox {
   snap: SnapToParty;
   box: HTMLElement;
   canvas: HTMLCanvasElement;
+  signs: HTMLButtonElement;
+  whole: HTMLButtonElement;
   view: MapView;
+  size: PanelSize;
   zoom: MapZoom | null;
+  /** The part of the canvas the map has, in its own pixels: a list stands beside it in a wide box. */
+  room: number;
   /** Which map the zoom belongs to: a new map opens again at its own start. */
   key: string;
 }
 
 const boxes = new WeakMap<HTMLElement, MapBox>();
+const near = (view: MapView): MapZoom | null => (view.local || view.place === "cave" ? null : { cell: OVERWORLD_CELL, centre: null });
 
 function render(s: MapBox): void {
-  const rect = s.canvas.getBoundingClientRect();
-  const width = Math.max(64, Math.floor(rect.width));
-  const height = Math.max(64, Math.floor(rect.height));
-  if (s.canvas.width !== width) s.canvas.width = width;
-  if (s.canvas.height !== height) s.canvas.height = height;
-  if (!s.view.on) s.canvas.getContext("2d")?.clearRect(0, 0, width, height);
-  else drawMap(s.canvas, s.view, mapPlan(s.view, width, height, s.zoom));
+  const pen = penFor(s.box, s.canvas, s.size);
+  if (!pen) return;
+  if (!s.view.on) {
+    s.canvas.getContext("2d")?.clearRect(0, 0, pen.w, pen.h);
+    return;
+  }
+  const far = wholeLand(s.view, mapPlan(s.view, pen.w, pen.h, s.zoom));
+  const list = !far && !s.view.local && (s.view.place === "cave" || s.view.signs !== undefined) && pen.w > pen.h * 1.45;
+  s.room = list ? Math.min(pen.w - pen.body * 9, Math.round(pen.h * 1.02)) : pen.w;
+  const plan = mapPlan(s.view, s.room, pen.h, s.zoom);
+  drawMap(s.canvas, s.view, plan, pen, s.room);
+  if (list) {
+    pen.fill(s.room, 0, pen.w - s.room, pen.h, "#000000");
+    besideMap(pen, s.view, plan, s.room, s.room + pen.body * 0.6, pen.w - s.room - pen.body * 0.6);
+  }
+  s.whole.textContent = s.zoom ? "Whole map" : "Close by";
+}
+
+/** A button that asks the game's page to tell more or less, kept for next time. */
+function guideButton(
+  key: keyof Guide,
+  show: string,
+  hide: string,
+): HTMLButtonElement & { set(g: Guide, act?: (a: unknown) => void): void } {
+  const button = el("button");
+  button.type = "button";
+  return Object.assign(button, {
+    set(g: Guide, act?: (a: unknown) => void) {
+      button.textContent = g[key] ? hide : show;
+      button.setAttribute("aria-pressed", String(g[key]));
+      button.onclick = () => act?.({ guide: { [key]: !g[key] } });
+    },
+  });
 }
 
 const mapPanel: PagePanel<SovViews> = {
   id: "map",
   title: "Map",
   tabLabel: (views) =>
-    !views.map.on ? null : (views.map.local ?? (views.map.place === "cave" ? `Cave room ${views.map.room}` : "Overworld")),
+    !views.map.on ? null : (views.map.local ?? (views.map.place === "cave" ? caveName(views.map.room ?? -1) : "Overworld")),
   ownDrags: true,
-  draw(root, views, size: PanelSize) {
+  draw(root, views, size: PanelSize, tools) {
     let s = boxes.get(root);
     if (!s || !root.contains(s.box)) {
       const box = el("div", "sov map");
       const canvas = el("canvas");
       canvas.setAttribute(OWN_DRAG_ATTR, "");
       const bar = el("div", "bar");
-      const minus = el("button", "", "−");
-      const plus = el("button", "", "+");
+      const signs = guideButton("signs", "Show signs", "Hide signs");
+      const whole = el("button", "", "Whole map");
       const centre = el("button", "", "Centre");
-      for (const b of [minus, plus, centre]) b.type = "button";
+      for (const b of [whole, centre]) b.type = "button";
       const snap = snapToParty("sword-of-vermilion");
-      bar.append(minus, plus, centre, snap.el);
+      bar.append(signs, whole, centre, snap.el);
       box.append(el("div", "sub"), canvas, bar);
       root.replaceChildren(box);
-      const made: MapBox = { snap, box, canvas, view: views.map, zoom: null, key: "" };
+      const made: MapBox = { snap, box, canvas, signs, whole, view: views.map, size, zoom: null, room: 0, key: "" };
       s = made;
       boxes.set(root, made);
-      const plan = (): PlanOf | null => (made.view.on ? (z) => mapPlan(made.view, made.canvas.width, made.canvas.height, z) : null);
-      const zoomBy = attachZoom(canvas, {
+      const plan = (): PlanOf | null =>
+        made.view.on ? (z) => mapPlan(made.view, made.room || made.canvas.width, made.canvas.height, z) : null;
+      attachZoom(canvas, {
         plan,
         get: () => made.zoom,
         set: (z) => (made.zoom = z),
         render: () => render(made),
         snap: () => snap.on(),
       });
-      minus.addEventListener("click", () => zoomBy(false));
-      plus.addEventListener("click", () => zoomBy(true));
+      whole.addEventListener("click", () => {
+        made.zoom = made.zoom
+          ? null
+          : { cell: Math.max(OVERWORLD_CELL, mapPlan(made.view, made.room, made.canvas.height, null).cell * 2), centre: null };
+        render(made);
+      });
       centre.addEventListener("click", () => {
         made.zoom = made.zoom ? { cell: made.zoom.cell, centre: null } : null;
         render(made);
@@ -200,10 +316,15 @@ const mapPanel: PagePanel<SovViews> = {
     }
     const v = views.map;
     s.view = v;
+    s.size = size;
+    const guide = views.guide ?? QUIET;
+    (s.signs as ReturnType<typeof guideButton>).set(guide, tools?.act.bind(tools));
+    // Indoors nothing is marked.
+    s.signs.hidden = v.local === "Indoors" || v.local === "Upstairs";
     const key = v.local ?? (v.place === "cave" ? `cave ${v.room}` : "overworld");
     if (key !== s.key) {
       s.key = key;
-      s.zoom = v.local || v.place === "cave" ? null : { cell: OVERWORLD_CELL, centre: null };
+      s.zoom = near(v);
     }
     if (drewAlready(s.box, [v, s.zoom], size)) return;
     const sub = s.box.querySelector<HTMLElement>(".sub")!;
@@ -211,6 +332,74 @@ const mapPanel: PagePanel<SovViews> = {
     render(s);
   },
 };
+
+/** A page drawn on a canvas, with buttons under it. */
+interface Drawn {
+  id: string;
+  title: string;
+  buttons: () => ReturnType<typeof guideButton>[];
+  /** What it shows, or null before a game runs. */
+  of(views: SovViews): unknown;
+  /** False when it did not fit: it is drawn again in smaller letters, in a box smaller than a handheld's screen. */
+  paint(pen: Pen, views: SovViews): boolean;
+}
+function drawnPage({ id, title, buttons, of, paint }: Drawn): PagePanel<SovViews> {
+  return {
+    id,
+    title,
+    draw(root, views, size, tools) {
+      let box = root.querySelector<HTMLElement>(`.sov.page.${id}`);
+      if (!box) {
+        box = el("div", `sov page ${id}`);
+        const row = el("div", "bar");
+        const made = buttons();
+        row.append(...made);
+        box.append(el("canvas"), ...(made.length ? [row] : []));
+        root.replaceChildren(box);
+      }
+      const canvas = box.querySelector("canvas")!;
+      const guide = views.guide ?? QUIET;
+      const row = box.querySelector(".bar");
+      for (const b of row ? Array.from(row.children) : []) (b as ReturnType<typeof guideButton>).set(guide, tools?.act.bind(tools));
+      const shown = of(views);
+      if (drewAlready(box, [shown, guide], size)) return;
+      const pen = penFor(box, canvas, size);
+      if (!pen) return;
+      if (!shown) {
+        pen.para("Start a game to see this.");
+        return;
+      }
+      for (let p: Pen | null = pen; p && !paint(p, views); ) p = p.smaller();
+    },
+  };
+}
+const goalsPanel = drawnPage({
+  id: "goals",
+  title: "Goals",
+  buttons: () => [guideButton("how", "Show how", "Hide how")],
+  of: (v) => v.story,
+  paint: (pen, v) => drawGoals(pen, v.story!, (v.guide ?? QUIET).how),
+});
+const fightPanel = drawnPage({
+  id: "fight",
+  title: "Fight",
+  buttons: () => [],
+  of: (v) => v.fight,
+  paint: (pen, v) => drawFight(pen, v.fight!, v.party),
+});
+const townsPanel = drawnPage({
+  id: "towns",
+  title: "Towns",
+  buttons: () => [
+    guideButton("towns", "Name every town", "Only towns I know"),
+    guideButton("how", "Show the next goal", "Hide the next goal"),
+  ],
+  of: (v) => v.land,
+  paint: (pen, v) => {
+    drawLand(pen, v.land!, unpackLand(v.land!.squares), SQUARE_COLOUR, UNSEEN);
+    return true;
+  },
+});
 
 /** The party panel's rows: label, value, and "bad" when it needs care. Pure. */
 export function partyRows(p: PartyView): [string, string, string?][] {
@@ -322,14 +511,36 @@ const margin: PagePanel<SovViews> = {
   },
 };
 
+const TABS: Record<SovCompare["kind"], string> = {
+  buy: "Shop",
+  idle: "Shop",
+  sell: "Sell",
+  equip: "Equip",
+  use: "Item",
+  cast: "Magic",
+  ready: "Magic",
+  drop: "Drop",
+  found: "Found",
+  level: "Level",
+  rest: "Inn",
+  church: "Church",
+};
+/** What a tap on the comparison asks: a level gained is put away. */
+export const tapOf = (view: SovCompare): unknown => (view.kind === "level" ? { levelSeen: true } : null);
+const compare = look.wrap<SovViews>(comparePanel<SovCompare>({ tab: (view) => TABS[view.kind], tap: tapOf, band: "box", noDim: true }));
+
 export const pagePanels: PagePanels<SovViews> = {
   oneScreenTabs: {},
+  // At a counter, in the menus, at a thing found or a level gained: the comparison comes forward.
+  temporary: (views) => (views.compare ? compare : null),
+  // On one screen: a small box beside the highlighted line.
+  beside: compareHelper,
   margin,
   open: openCompanion,
   style: STYLE + look.css,
-  panels: [mapPanel, partyPanel].map((panel) => look.wrap(panel)),
+  panels: [mapPanel, partyPanel, goalsPanel, fightPanel, townsPanel].map((panel) => look.wrap(panel)),
   displaySettings: [look.display],
   dress: (panel) => look.wrap(panel),
-  follow: (views) => (views.travel.place === "Battle" ? "party" : views.travel.place && views.map.on ? "map" : null),
+  follow: (views) => (views.fight?.now ? "fight" : views.travel.place && views.map.on ? "map" : null),
   quick: { label: "Map", panel: "map", key: "n" },
 };

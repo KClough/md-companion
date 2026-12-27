@@ -94,7 +94,7 @@ function listHtml(st: State): string {
         const text = lines.map((l) => `<div>${highlight(l.text, st.rx)}</div>`).join("");
         return speaker === null
           ? `${place}<div class="jr-turn told">${text ? `<div>${text}</div>` : ""}</div>`
-          : `${place}<div class="jr-turn">${art(`p${speaker}`, 17)}<div><div class="gold t3">${esc(ctx.speaker(speaker))}</div>${text}</div></div>`;
+          : `${place}<div class="jr-turn">${art(`p${speaker}`, 17)}<div><div class="gold">${esc(ctx.speaker(speaker))}</div>${text}</div></div>`;
       })
       .join("")
   );

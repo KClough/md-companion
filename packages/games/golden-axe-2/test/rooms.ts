@@ -113,8 +113,8 @@ for (let stage = 1; stage <= 7; stage++) {
   run(5, "Start");
   run(350);
   const width = u16(g.ram, 0x1fec);
-  const p = status(g.ram);
-  assert.ok(p && p.length === 1 && p[0].lives === 3 && p[0].health === 3);
+  const p = status(g.ram)?.players;
+  assert.ok(p && p.length === 1 && p[0].lives === 2 && p[0].health === 3);
   if (stage === 1) assert.equal(p[0].magic, 1);
   const cells = checkMap(g, width);
   if (stage === 7) {

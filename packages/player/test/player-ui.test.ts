@@ -164,7 +164,7 @@ test("the controls table lists every console button with its keys and controller
   // Rewind mirrors fast forward: Backspace held, the left shoulder held.
   const rewind = table.player.find((row) => row.what === "Rewind")!;
   assert.deepEqual(rewind.keys, ["Backspace"]);
-  assert.equal(rewind.pad, "Left shoulder (hold)");
+  assert.equal(rewind.pad, "L1 (hold)");
 });
 
 test("the rewind key and button are the player's own: they never reach the game and clash with nothing", () => {

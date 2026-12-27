@@ -12,7 +12,7 @@ import {
 } from "../shared/artmap.ts";
 import { Explored, viewCells } from "../shared/explored.ts";
 import { u16 as w, u32 } from "../shared/bytes.ts";
-import { layout, block, marks, status, KINDS, type Kind, type Level, type Mark } from "./level.ts";
+import { layout, block, marks, revisionOf, status, KINDS, type Kind, type Level, type Mark } from "./level.ts";
 import { type GameStyleView, gameStyleFromEvent } from "../shared/gamestyle.ts";
 import { playing, differences } from "./wideview.ts";
 
@@ -23,11 +23,11 @@ export const watch = artMapWatch(
     areaSize: () => [256, 256],
     areaKey: (_rom, r) => String(w(r, 0x812)),
     inPlay: (m) => {
-      const l = layout(m.ram);
+      const l = layout(m.ram, revisionOf(m.rom));
       return !!l && playing(m, l);
     },
     prepare: (m) => {
-      const l = layout(m.ram);
+      const l = layout(m.ram, revisionOf(m.rom));
       return !!l && !differences(m, l, 0, 0);
     },
     // Entry seven pulses in levels 13 through 16 even while standing still.
@@ -81,7 +81,8 @@ export function seenMarks(points: Mark[], l: Level, seen: Explored, hidden: bool
   );
 }
 
-export async function observer(store: PanelStore): Promise<PageObserver<Views>> {
+export async function observer(store: PanelStore, rom: Uint8Array): Promise<PageObserver<Views>> {
+  const at = revisionOf(rom);
   let hidden = true,
     seen = new Explored(),
     off: Kind[] = [];
@@ -132,7 +133,7 @@ export async function observer(store: PanelStore): Promise<PageObserver<Views>> 
       }
       if (!now) return;
       ram = now;
-      const l = layout(now);
+      const l = layout(now, at);
       if (!l || String(l.level) !== scene) return;
       const view = screenRect(w(now, 0x81c), w(now, 0x820), picture);
       const rect = viewCells(view.x, view.y, l.width * 2, l.height * 2, view.width, view.height);
@@ -148,10 +149,10 @@ export async function observer(store: PanelStore): Promise<PageObserver<Views>> 
     },
     views() {
       save();
-      const l = ram && layout(ram);
-      const s = ram && l && scene === String(l.level) ? status(ram) : null;
+      const l = ram && layout(ram, at);
+      const s = ram && l && scene === String(l.level) ? status(ram, at) : null;
       const art = s && scene === built ? key : "";
-      const found = (l && s && marks(ram!)) || [];
+      const found = (l && s && marks(ram!, at)) || [];
       const seenNow = l ? seenMarks(found, l, seen, hidden) : [];
       // The Key counts only what the map may show, so the fog keeps its secrets.
       const counts = Object.fromEntries(KINDS.map((k) => [k, 0])) as Record<Kind, number>;

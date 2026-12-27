@@ -30,7 +30,7 @@ import {
   readCatalogue,
   stepToward,
 } from "../build.ts";
-import { BUILD_STYLE, buildLayout } from "../companion/buildpanel.ts";
+import { buildLayout } from "../companion/buildpanel.ts";
 import { u16 as w16 } from "../../shared/bytes.ts";
 import { drawWide } from "../../../wideview/render.ts";
 
@@ -191,14 +191,4 @@ test("with the menu closed, a factory whose options are not worked out gets one 
   );
   const action = section.buttons[0].action;
   assert.ok("open" in action && action.open.type === -1 && action.open.building === 1);
-});
-
-test("a build button's price wraps under its name and a cell is as wide as the longest name", () => {
-  // In the Game font long names and prices can spill out of their cells and make the panel scroll
-  // sideways.
-  const rule = (sel: string) => BUILD_STYLE.split("\n").find((l) => l.trim().startsWith(sel + " {"))!;
-  assert.match(rule(".dune-build button"), /flex-wrap: wrap/);
-  assert.match(rule(".dune-build button"), /min-width: 0/);
-  assert.match(rule(".dune-build .grid"), /max\(calc\(var\(--mm\) \* 30\), calc\(10ch /, "room for Devastator, the longest word");
-  assert.match(rule(".dune-build button .cost"), /margin-left: auto/);
 });

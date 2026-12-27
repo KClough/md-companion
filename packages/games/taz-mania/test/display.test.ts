@@ -57,7 +57,6 @@ test("the one-screen column stays clear at the capped width", { skip: !found || 
           touch: true,
           count: pagePanels.panels.length + 1,
           picture: { left, right: width - left, gamePx: zoom },
-          inset: 0,
         })!;
         for (const y0 of tabs.ys) {
           for (let y = Math.max(0, Math.floor((y0 - top) / zoom)); y < Math.min(224, Math.ceil((y0 + tabs.side - top) / zoom)); y++) {

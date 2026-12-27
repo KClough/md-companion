@@ -104,12 +104,39 @@ export class Z80 {
   /** Count of maskable interrupts accepted. */
   interrupts = 0;
 
+  /**
+   * For finding loops that only wait. The caller sets it. Memory writes, reads outside RAM, the ED page and exchanges
+   * with the alternate registers clear it. IN A,(n) and OUT (n),A do not: the Genesis has nothing on the Z80's ports.
+   */
+  plain = false;
+
   private nmiPending = false;
   private rHigh = 0;
   private readonly bus: Z80Bus;
+  private readonly ram: Uint8Array;
+  /** Addresses below this are in `ram`; the rest are on the bus. */
+  private readonly ramEnd: number;
 
-  constructor(bus: Z80Bus) {
+  /**
+   * `ram`, if given, is 8 KB that appears twice between address 0 and $3FFF. It is read and written directly, not
+   * through the bus, as it holds the program and takes most accesses.
+   */
+  constructor(bus: Z80Bus, ram: Uint8Array | null = null) {
     this.bus = bus;
+    this.ram = ram ?? new Uint8Array(0);
+    this.ramEnd = ram ? 0x4000 : 0;
+  }
+
+  private read(addr: number): number {
+    if (addr < this.ramEnd) return this.ram[addr & 0x1fff];
+    this.plain = false;
+    return this.bus.read(addr);
+  }
+
+  private write(addr: number, value: number): void {
+    this.plain = false;
+    if (addr < this.ramEnd) this.ram[addr & 0x1fff] = value;
+    else this.bus.write(addr, value);
   }
 
   /** Reset sets AF and SP as at power-on and leaves the other general registers alone. */
@@ -249,7 +276,7 @@ export class Z80 {
       this.cycles += 4;
       return 4;
     }
-    const op = this.bus.read(this.pc);
+    const op = this.read(this.pc);
     this.pc = (this.pc + 1) & 0xffff;
     this.exec(op);
     return this.cycles - before;
@@ -277,44 +304,44 @@ export class Z80 {
   }
 
   private fetch8(): number {
-    const v = this.bus.read(this.pc);
+    const v = this.read(this.pc);
     this.pc = (this.pc + 1) & 0xffff;
     return v;
   }
 
   private fetch16(): number {
-    const lo = this.bus.read(this.pc);
-    const hi = this.bus.read((this.pc + 1) & 0xffff);
+    const lo = this.read(this.pc);
+    const hi = this.read((this.pc + 1) & 0xffff);
     this.pc = (this.pc + 2) & 0xffff;
     return (hi << 8) | lo;
   }
 
   /** A displacement byte, sign extended. */
   private fetchD(): number {
-    const v = this.bus.read(this.pc);
+    const v = this.read(this.pc);
     this.pc = (this.pc + 1) & 0xffff;
     return (v << 24) >> 24;
   }
 
   private read16(a: number): number {
-    return this.bus.read(a) | (this.bus.read((a + 1) & 0xffff) << 8);
+    return this.read(a) | (this.read((a + 1) & 0xffff) << 8);
   }
 
   private write16(a: number, v: number): void {
-    this.bus.write(a, v & 0xff);
-    this.bus.write((a + 1) & 0xffff, v >> 8);
+    this.write(a, v & 0xff);
+    this.write((a + 1) & 0xffff, v >> 8);
   }
 
   private push16(v: number): void {
     this.sp = (this.sp - 1) & 0xffff;
-    this.bus.write(this.sp, v >> 8);
+    this.write(this.sp, v >> 8);
     this.sp = (this.sp - 1) & 0xffff;
-    this.bus.write(this.sp, v & 0xff);
+    this.write(this.sp, v & 0xff);
   }
 
   private pop16(): number {
-    const lo = this.bus.read(this.sp);
-    const hi = this.bus.read((this.sp + 1) & 0xffff);
+    const lo = this.read(this.sp);
+    const hi = this.read((this.sp + 1) & 0xffff);
     this.sp = (this.sp + 2) & 0xffff;
     return (hi << 8) | lo;
   }
@@ -335,7 +362,7 @@ export class Z80 {
       case 5:
         return this.l;
       case 6:
-        return this.bus.read((this.h << 8) | this.l);
+        return this.read((this.h << 8) | this.l);
       default:
         return this.a;
     }
@@ -362,7 +389,7 @@ export class Z80 {
         this.l = v;
         return;
       case 6:
-        this.bus.write((this.h << 8) | this.l, v);
+        this.write((this.h << 8) | this.l, v);
         return;
       default:
         this.a = v;
@@ -625,6 +652,7 @@ export class Z80 {
           this.cycles += 4; // NOP
         } else if (y === 1) {
           // EX AF,AF'
+          this.plain = false;
           let t = this.a;
           this.a = this.a2;
           this.a2 = t;
@@ -667,19 +695,19 @@ export class Z80 {
       case 2:
         switch (y) {
           case 0:
-            this.bus.write((this.b << 8) | this.c, this.a);
+            this.write((this.b << 8) | this.c, this.a);
             this.cycles += 7;
             return;
           case 1:
-            this.a = this.bus.read((this.b << 8) | this.c);
+            this.a = this.read((this.b << 8) | this.c);
             this.cycles += 7;
             return;
           case 2:
-            this.bus.write((this.d << 8) | this.e, this.a);
+            this.write((this.d << 8) | this.e, this.a);
             this.cycles += 7;
             return;
           case 3:
-            this.a = this.bus.read((this.d << 8) | this.e);
+            this.a = this.read((this.d << 8) | this.e);
             this.cycles += 7;
             return;
           case 4:
@@ -694,11 +722,11 @@ export class Z80 {
             return;
           }
           case 6:
-            this.bus.write(this.fetch16(), this.a);
+            this.write(this.fetch16(), this.a);
             this.cycles += 13;
             return;
           default:
-            this.a = this.bus.read(this.fetch16());
+            this.a = this.read(this.fetch16());
             this.cycles += 13;
             return;
         }
@@ -790,6 +818,7 @@ export class Z80 {
           this.cycles += 10;
         } else if (y === 3) {
           // EXX
+          this.plain = false;
           let t = this.b;
           this.b = this.b2;
           this.b2 = t;
@@ -933,6 +962,7 @@ export class Z80 {
   }
 
   private execED(): void {
+    this.plain = false;
     const op = this.fetch8();
     this.r++;
     const y = (op >> 3) & 7;
@@ -999,8 +1029,8 @@ export class Z80 {
               return;
             case 4: {
               const hl = (this.h << 8) | this.l; // RRD
-              const m = this.bus.read(hl);
-              this.bus.write(hl, ((this.a << 4) | (m >> 4)) & 0xff);
+              const m = this.read(hl);
+              this.write(hl, ((this.a << 4) | (m >> 4)) & 0xff);
               this.a = (this.a & 0xf0) | (m & 0x0f);
               this.f = (this.f & FC) | SZP[this.a];
               this.cycles += 18;
@@ -1008,8 +1038,8 @@ export class Z80 {
             }
             case 5: {
               const hl = (this.h << 8) | this.l; // RLD
-              const m = this.bus.read(hl);
-              this.bus.write(hl, ((m << 4) | (this.a & 0x0f)) & 0xff);
+              const m = this.read(hl);
+              this.write(hl, ((m << 4) | (this.a & 0x0f)) & 0xff);
               this.a = (this.a & 0xf0) | (m >> 4);
               this.f = (this.f & FC) | SZP[this.a];
               this.cycles += 18;
@@ -1035,9 +1065,9 @@ export class Z80 {
     let again = false;
     switch (kind) {
       case 0: {
-        const v = this.bus.read(hl); // LDI, LDD
+        const v = this.read(hl); // LDI, LDD
         const de = (this.d << 8) | this.e;
-        this.bus.write(de, v);
+        this.write(de, v);
         const de2 = (de + step) & 0xffff;
         this.d = de2 >> 8;
         this.e = de2 & 0xff;
@@ -1050,7 +1080,7 @@ export class Z80 {
         break;
       }
       case 1: {
-        const v = this.bus.read(hl); // CPI, CPD
+        const v = this.read(hl); // CPI, CPD
         const r = (this.a - v) & 0xff;
         const half = (this.a ^ v ^ r) & FH;
         const bc = (((this.b << 8) | this.c) - 1) & 0xffff;
@@ -1063,7 +1093,7 @@ export class Z80 {
       }
       case 2: {
         const v = this.bus.portIn((this.b << 8) | this.c) & 0xff; // INI, IND
-        this.bus.write(hl, v);
+        this.write(hl, v);
         this.b = (this.b - 1) & 0xff;
         const k = v + ((this.c + step) & 0xff);
         this.f = SZ[this.b] | (v & 0x80 ? FN : 0) | (k > 255 ? FH | FC : 0) | (SZP[(k & 7) ^ this.b] & FP);
@@ -1071,7 +1101,7 @@ export class Z80 {
         break;
       }
       default: {
-        const v = this.bus.read(hl); // OUTI, OUTD
+        const v = this.read(hl); // OUTI, OUTD
         this.b = (this.b - 1) & 0xff;
         this.bus.portOut((this.b << 8) | this.c, v);
         const k = v + ((hl + step) & 0xff);
@@ -1158,19 +1188,19 @@ export class Z80 {
         break;
       case 0x34: {
         const addr = (xy + this.fetchD()) & 0xffff;
-        this.bus.write(addr, this.inc8(this.bus.read(addr)));
+        this.write(addr, this.inc8(this.read(addr)));
         this.cycles += 23;
         break;
       }
       case 0x35: {
         const addr = (xy + this.fetchD()) & 0xffff;
-        this.bus.write(addr, this.dec8(this.bus.read(addr)));
+        this.write(addr, this.dec8(this.read(addr)));
         this.cycles += 23;
         break;
       }
       case 0x36: {
         const addr = (xy + this.fetchD()) & 0xffff;
-        this.bus.write(addr, this.fetch8());
+        this.write(addr, this.fetch8());
         this.cycles += 19;
         break;
       }
@@ -1207,8 +1237,8 @@ export class Z80 {
         if (page === 1 && op !== 0x76 && (z === 6 || y === 6)) {
           // LD r,(IX+d) and LD (IX+d),r: here H and L are the real ones.
           const addr = (xy + this.fetchD()) & 0xffff;
-          if (z === 6) this.setReg(y, this.bus.read(addr));
-          else this.bus.write(addr, this.getReg(z));
+          if (z === 6) this.setReg(y, this.read(addr));
+          else this.write(addr, this.getReg(z));
           this.cycles += 19;
         } else if (page === 1 && op !== 0x76 && ((z & 6) === 4 || (y & 6) === 4)) {
           // Undocumented: the two halves of the index register as 8-bit registers.
@@ -1218,7 +1248,7 @@ export class Z80 {
           else this.setReg(y, v);
           this.cycles += 8;
         } else if (page === 2 && z === 6) {
-          this.alu(y, this.bus.read((xy + this.fetchD()) & 0xffff));
+          this.alu(y, this.read((xy + this.fetchD()) & 0xffff));
           this.cycles += 19;
         } else if (page === 2 && (z & 6) === 4) {
           this.alu(y, z === 4 ? xy >> 8 : xy & 0xff);
@@ -1241,7 +1271,7 @@ export class Z80 {
     const op = this.fetch8();
     const y = (op >> 3) & 7;
     const z = op & 7;
-    const v = this.bus.read(addr);
+    const v = this.read(addr);
     let r: number;
     switch (op >> 6) {
       case 0:
@@ -1257,7 +1287,7 @@ export class Z80 {
       default:
         r = v | (1 << y);
     }
-    this.bus.write(addr, r);
+    this.write(addr, r);
     // Undocumented: every form but the (HL) one also leaves the result in a register.
     if (z !== 6) this.setReg(z, r);
     this.cycles += 23;

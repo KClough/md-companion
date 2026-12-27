@@ -332,8 +332,13 @@ test("on the page host the surface follows the game: Fight in a fight, then back
   s.pending = null;
   assert.equal(followScene(s, "walking", false, "party"), "map");
   assert.equal(followScene(s, "walking", false, "party"), "map", "asked for until it is drawn");
+  s.pending = null;
+  // A shop or a member's sheet: the before-and-after page, then what the player had.
+  assert.equal(followScene(s, "choosing", false, "party"), "compare");
+  s.pending = null;
+  assert.equal(followScene(s, "walking", false, "compare"), "party");
   assert.equal(followScene(s, "none", false, "party"), null, "a menu or the title asks for nothing");
-  assert.deepEqual(SCENE_PANEL, { none: null, walking: "map", town: "place", battle: "fight", rest: "party" });
+  assert.deepEqual(SCENE_PANEL, { none: null, walking: "map", town: "place", battle: "fight", rest: "party", choosing: "compare" });
   const views = (on: boolean, state: string) => ({ battle: { on, state } }) as unknown as PageViews;
   assert.equal(inFight(views(true, "fight")), true);
   assert.equal(inFight(views(true, "meeting")), true);

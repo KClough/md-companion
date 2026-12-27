@@ -8,6 +8,9 @@
 
 import { s32, u16 } from "../shared/bytes.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import type { LcCompare, MagicView } from "./compare.ts";
+import type { StoryView } from "./story.ts";
+import type { FloorMapView } from "./floormap.ts";
 
 /** Room floor height grid: 40x40 bytes (16x16-px cells). `byte & $F8` is height in pixels ($F0 wall, $00 pit). */
 export const FLOOR_GRID = 0x0000;
@@ -21,6 +24,7 @@ export const SOLID_LIST = 0xcc00;
 /** Hero object record (a5 = $FFD020, header $8060 when active). */
 export const HERO_BASE = 0xd020;
 export const HERO_FLAGS = 0xd026; // bit 11 ($0800) = grounded, 0 = airborne
+export const HERO_DOING = 0xd028; // word: 0 standing, 2 walking, 4 in the air, $14 in the water
 export const HERO_X = 0xd02a; // 16.16 fixed-point
 export const HERO_Y = 0xd02e; // 16.16 fixed-point
 export const HERO_Z = 0xd032; // 16.16 fixed-point
@@ -79,6 +83,7 @@ export interface RomNames {
 
 export interface JumpView {
   airborne: boolean;
+  swimming: boolean;
   x: number;
   y: number;
   z: number;
@@ -134,23 +139,41 @@ export interface StatusView {
   paused: boolean;
 }
 
+/** What a tap has opened, each kept until the next: how to reach a goal, a puzzle's answer, marks on the map, mixes not tried. */
+export interface Guide {
+  how: boolean;
+  answer: boolean;
+  marks: boolean;
+  spells: boolean;
+}
+export const QUIET: Guide = { how: false, answer: false, marks: false, spells: false };
+
 export interface LcViews {
   on: boolean;
   map?: number[];
+  floorMap?: FloorMapView | null;
   goal?: string;
   jump: JumpView | null;
   status: StatusView | null;
   /** The game's look for the Game theme, once the watcher has read it. */
   gameStyle?: GameStyleView | null;
+  /** The look of a shop's or trader's own window, while a deal is on. */
+  passingStyle?: GameStyleView | null;
+  /** What the choice now open changes (compare.ts); absent while there is none. */
+  compare?: LcCompare | null;
+  guide?: Guide;
+  /** The next goal and this room's puzzle (story.ts); null for a cartridge whose rooms are not read. */
+  story?: StoryView | null;
+  magic?: MagicView | null;
 }
 
 export const OFF: LcViews = { on: false, jump: null, status: null };
 
 /** Title-case uppercase ROM names cleanly ("BLUE POTION" -> "Blue Potion", "L. CRUSADER" -> "L. Crusader"). */
-function formatName(raw: string): string {
+export function formatName(raw: string): string {
   const trimmed = raw.trim().replace(/\s+/g, " ");
   if (!trimmed) return "";
-  return trimmed.toLowerCase().replace(/(^|[\s.-])([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+  return trimmed.toLowerCase().replace(/(^|[\s.-])(\p{Ll})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
 function isPrintableAscii(s: string): boolean {
@@ -251,18 +274,22 @@ export function terrainFloor(ram: Uint8Array, x: number, y: number, hx: number, 
 }
 
 /** The standable solid objects ($FFCC00, bit 7 of +$20 set; not the hero): place, half sizes and top. */
-function* solids(ram: Uint8Array): Generator<{ ox: number; oy: number; ohx: number; ohy: number; top: number }> {
+function* solids(ram: Uint8Array): Generator<{ ox: number; oy: number; oz: number; ohx: number; ohy: number; ohz: number; top: number }> {
   const count = u16(ram, SOLID_COUNT);
   if (count <= 0 || count >= 128) return;
   for (let i = 0; i < count; i++) {
     const ptr = u16(ram, SOLID_LIST + i * 4 + 2);
     if (ptr === HERO_BASE || ptr < 0xd000 || ptr > 0xe800) continue;
-    if ((ram[ptr + 0x20] & 0x80) === 0) continue;
+    // Things to pick up are touched, not stood on; a doorway's own space (bit 1 without 5) lets David in.
+    const how = ram[ptr + 0x20];
+    if ((how & 0x80) === 0 || (how & 0x22) === 2 || (u16(ram, ptr + 6) & 0x100) !== 0) continue;
     yield {
       ox: u16(ram, ptr + 0x0a),
       oy: u16(ram, ptr + 0x0e),
+      oz: u16(ram, ptr + 0x12),
       ohx: u16(ram, ptr + 0x22),
       ohy: u16(ram, ptr + 0x24),
+      ohz: u16(ram, ptr + 0x26),
       top: u16(ram, ptr + 0x12) + u16(ram, ptr + 0x26),
     };
   }
@@ -281,17 +308,48 @@ export function floorHeight(ram: Uint8Array, x: number, y: number, hx: number, h
   return best;
 }
 
+/**
+ * The cells of the room David is in: what he could reach if height did not matter. The grid also
+ * holds plain floor heights outside the room's walls, where nobody can go.
+ */
+function insideRoom(ram: Uint8Array): Uint8Array {
+  const inside = new Uint8Array(GRID_COLS * GRID_ROWS);
+  const start = (u16(ram, HERO_Y) >> 4) * GRID_COLS + (u16(ram, HERO_X) >> 4);
+  if (start >= inside.length) return inside;
+  inside[start] = 1;
+  const next = [start];
+  for (let at = next.pop(); at !== undefined; at = next.pop()) {
+    const x = at % GRID_COLS;
+    for (const to of [x > 0 ? at - 1 : -1, x < GRID_COLS - 1 ? at + 1 : -1, at - GRID_COLS, at + GRID_COLS]) {
+      if (to < 0 || to >= inside.length || inside[to] || (ram[FLOOR_GRID + to] & 0xf8) >= 0xf0) continue;
+      inside[to] = 1;
+      next.push(to);
+    }
+  }
+  return inside;
+}
+
 /** A window onto the terrain, with the same solid platforms at either scale. */
 function elevationGrid(ram: Uint8Array, left: number, topRow: number, size: number): number[] {
   const grid = new Array<number>(size * size);
+  const inside = insideRoom(ram);
   for (let row = 0; row < size; row++) {
     const y = topRow + row;
     for (let col = 0; col < size; col++) {
       const x = left + col;
-      grid[row * size + col] = x < 0 || x >= GRID_COLS || y < 0 || y >= GRID_ROWS ? 0xf0 : ram[FLOOR_GRID + y * GRID_COLS + x] & 0xf8;
+      grid[row * size + col] =
+        x < 0 || x >= GRID_COLS || y < 0 || y >= GRID_ROWS || !inside[y * GRID_COLS + x]
+          ? 0xf0
+          : ram[FLOOR_GRID + y * GRID_COLS + x] & 0xf8;
     }
   }
-  for (const { ox, oy, ohx, ohy, top } of solids(ram)) {
+  const x = u16(ram, HERO_X),
+    y = u16(ram, HERO_Y);
+  const under = floorHeight(ram, x, y, u16(ram, HERO_HALFX), u16(ram, HERO_HALFY), u16(ram, HERO_Z) - u16(ram, HERO_FOOT));
+  const highest = under + ((ram[STATUS_FLAGS] & 0x08) !== 0 ? HIGH_JUMP_REACH : NORMAL_JUMP_REACH);
+  const tall = 2 * u16(ram, HERO_FOOT);
+  // Lowest first, so that a stack counts from what it stands on.
+  for (const { ox, oy, oz, ohx, ohy, ohz, top } of [...solids(ram)].sort((a, b) => a.top - b.top)) {
     const x0 = Math.max(0, ((ox - ohx) >> 4) - left),
       x1 = Math.min(size - 1, ((ox + ohx) >> 4) - left);
     const y0 = Math.max(0, ((oy - ohy) >> 4) - topRow),
@@ -299,17 +357,16 @@ function elevationGrid(ram: Uint8Array, left: number, topRow: number, size: numb
     for (let y = y0; y <= y1; y++)
       for (let x = x0; x <= x1; x++) {
         const i = y * size + x;
+        // Out of reach with room for David beneath: what counts is the floor below it.
+        if (top > highest && oz - ohz >= grid[i] + tall) continue;
         if (grid[i] < 0xf0) grid[i] = Math.max(grid[i], top);
       }
   }
   // A platform can overlap the marker without supporting David. Use his actual
   // footprint and height at that cell, including when he stands below a ledge.
-  const x = u16(ram, HERO_X),
-    y = u16(ram, HERO_Y);
   const col = (x >> 4) - left,
     row = (y >> 4) - topRow;
-  if (col >= 0 && row >= 0 && col < size && row < size)
-    grid[row * size + col] = floorHeight(ram, x, y, u16(ram, HERO_HALFX), u16(ram, HERO_HALFY), u16(ram, HERO_Z) - u16(ram, HERO_FOOT));
+  if (col >= 0 && row >= 0 && col < size && row < size) grid[row * size + col] = under;
   return grid;
 }
 
@@ -338,7 +395,8 @@ export function inPlay(ram: Uint8Array): boolean {
 /** Read hero height, landing time, landing floor height, and local elevation around David. */
 export function readJump(ram: Uint8Array): JumpView {
   const flags = u16(ram, HERO_FLAGS);
-  const airborne = (flags & 0x0800) === 0;
+  const swimming = u16(ram, HERO_DOING) === 0x14;
+  const airborne = (flags & 0x0800) === 0 && !swimming;
   let x32 = s32(ram, HERO_X);
   let y32 = s32(ram, HERO_Y);
   let z32 = s32(ram, HERO_Z);
@@ -373,63 +431,63 @@ export function readJump(ram: Uint8Array): JumpView {
   let hitWall = false;
 
   if (airborne) {
-    let frames = 0;
+    // The game's own order: speed, floor under the next step, then every solid thing David overlaps.
+    const things = [...solids(ram)];
     let landed = false;
-    while (frames < MAX_PREDICT_FRAMES) {
-      frames++;
-      const nx32 = x32 + vx;
-      const ny32 = y32 + vy;
-      const nx = nx32 >> 16;
-      const ny = ny32 >> 16;
-      const curZi = z32 >> 16;
-      const tf = terrainFloor(ram, nx, ny, hx, hy);
-      if (tf + foot > curZi + 4) {
-        const tfX = terrainFloor(ram, nx, y32 >> 16, hx, hy);
-        const tfY = terrainFloor(ram, x32 >> 16, ny, hx, hy);
-        if (vx !== 0 && tfX + foot <= curZi + 4) {
-          x32 = nx32;
-          vy = 0;
-        } else if (vy !== 0 && tfY + foot <= curZi + 4) {
-          y32 = ny32;
-          vx = 0;
-        } else {
-          vx = 0;
-          vy = 0;
-          hitWall = true;
-        }
-      } else {
-        x32 = nx32;
-        y32 = ny32;
-      }
-
-      // Game subtracts gravity first, clamps at terminal speed, then adds vz to z.
-      vz -= grav;
-      if (vz < TERMINAL_VZ) vz = TERMINAL_VZ;
+    for (let frames = 1; frames <= MAX_PREDICT_FRAMES && !landed; frames++) {
+      vz = Math.max(vz - grav, TERMINAL_VZ);
       z32 += vz;
-
-      const px = x32 >> 16;
-      const py = y32 >> 16;
       const pz = z32 >> 16;
-      const fl = floorHeight(ram, px, py, hx, hy, pz - foot);
-      if (vz <= 0 && pz <= fl + foot) {
-        landingFrames = frames;
-        landingX = px;
-        landingY = py;
-        landingFloor = fl;
-        landed = true;
-        break;
+      const over = (x: number, y: number) => terrainFloor(ram, x >> 16, y >> 16, hx, hy) + foot - pz;
+      if (over(x32 + vx, y32 + vy) <= 4) {
+        x32 += vx;
+        y32 += vy;
+      } else if (vx !== 0 && over(x32 + vx, y32) <= 4) {
+        x32 += vx;
+        vy = 0;
+      } else if (vy !== 0 && over(x32, y32 + vy) <= 4) {
+        y32 += vy;
+        vx = 0;
+      } else {
+        vx = 0;
+        vy = 0;
+        hitWall = true;
       }
-    }
-    if (!landed) {
-      landingFrames = MAX_PREDICT_FRAMES;
-      landingX = x32 >> 16;
-      landingY = y32 >> 16;
-      landingFloor = floorHeight(ram, landingX, landingY, hx, hy);
+      let floor = terrainFloor(ram, x32 >> 16, y32 >> 16, hx, hy);
+      if (pz <= floor + foot)
+        landed = true; // on the way up too: a ledge just above his feet takes him
+      else {
+        const at = { x: x32 >> 16, y: y32 >> 16, z: pz };
+        for (const t of things) {
+          // How far each axis overlaps; the least one decides where David is put (US $004F78).
+          const ox = t.ohx + hx - Math.abs(at.x - t.ox),
+            oy = t.ohy + hy - Math.abs(at.y - t.oy),
+            oz = t.ohz + foot - Math.abs(at.z - t.oz);
+          if (ox < 0 || oy <= 0 || oz < 0) continue;
+          if (oz < ox && oz <= oy) {
+            if (at.z > t.oz) {
+              floor = t.top;
+              landed = true;
+              break;
+            }
+            z32 -= oz << 16;
+            if (vz > 0) vz = 0;
+          } else if (oy < ox) y32 += (at.y < t.oy ? -oy : oy) << 16;
+          else x32 += (at.x < t.ox ? -ox : ox) << 16;
+        }
+      }
+      if (landed || frames === MAX_PREDICT_FRAMES) {
+        landingFrames = frames;
+        landingX = x32 >> 16;
+        landingY = y32 >> 16;
+        landingFloor = floor;
+      }
     }
   }
 
   return {
     airborne,
+    swimming,
     x: curX,
     y: curY,
     z: curZ,
@@ -454,12 +512,10 @@ export function readJump(ram: Uint8Array): JumpView {
   };
 }
 
-/** Plain floor and room label from `$FFF016` (high byte = floor 0..6, low byte = room). */
+/** The floor in words, from `$FFF016` (high byte = floor 0..6, low byte = room). */
 export function roomLabel(roomWord: number): string {
   const floor = (roomWord >> 8) & 0xff;
-  const num = roomWord & 0xff;
-  const hex = num.toString(16).toUpperCase().padStart(2, "0");
-  return floor === 0 ? `Village $${hex}` : `Floor B${floor} $${hex}`;
+  return floor === 0 ? "Castle and town" : `Floor B${floor}`;
 }
 
 /** Read room, life, max life, gold, equipped gear, elements, active spell and carried items. */

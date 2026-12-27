@@ -1,9 +1,9 @@
-import { Genesis, buttonMask } from "../../machine/src/genesis.ts";
-import { versionRegister, type GameWatch, type WatchFeed } from "../../machine/src/game.ts";
-import { readGameStyle, steadyStyleWatch, type GameStyleFacts } from "../shared/gamestyle.ts";
+import type { Genesis } from "../../machine/src/genesis.ts";
+import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
+import { readGameStyle, type GameStyleFacts, type GameStyleView } from "../shared/gamestyle.ts";
 import { u16 } from "../shared/bytes.ts";
-import { region } from "./builds.ts";
-import { party } from "./animals.ts";
+import { ROM_SIZE } from "./builds.ts";
+import { watchBlocks } from "./journey.ts";
 
 export const CENTY_STYLE: GameStyleFacts = {
   fontTile: 0x40,
@@ -16,52 +16,82 @@ export const CENTY_STYLE: GameStyleFacts = {
   frameLine: 2,
   accents: { vine: [2, 12] },
 };
+// The menu's alphabet and the vine frame are in one packed block of the cartridge, which unpacks to the start
+// of video memory; the window's colours are palette 5 of the table at $FF000.
+const BLOCK_AT = 0xf3000;
+const BLOCK_SIZE = 0x2e00;
+const PALETTE_AT = 0xff000 + 4 * 32;
+
+/** The game's packing ($36424): LZSS with a 4 KiB window that starts out filled with set bytes. */
+export function unpack(rom: Uint8Array, at: number, size: number): Uint8Array {
+  const window = new Uint8Array(4096);
+  for (let i = 0; i < 256 * 13; i++) window[i] = i / 13;
+  for (let i = 0; i < 256; i++) {
+    window[0xd00 + i] = i;
+    window[0xe00 + i] = 255 - i;
+  }
+  window.fill(0x20, 0xf80, 0xfee);
+  const out = new Uint8Array(size);
+  let n = 0;
+  let to = 0xfee;
+  const put = (byte: number) => {
+    out[n++] = byte;
+    window[to] = byte;
+    to = (to + 1) & 0xfff;
+  };
+  while (n < size && at < rom.length) {
+    let flags = rom[at++]!;
+    for (let bit = 0; bit < 8 && n < size; bit++, flags >>= 1) {
+      if (flags & 1) {
+        put(rom[at++]!);
+        continue;
+      }
+      const low = rom[at++]!;
+      const high = rom[at++]!;
+      let from = low | ((high & 0xf0) << 4);
+      for (let count = (high & 15) + 3; count && n < size; count--, from = (from + 1) & 0xfff) put(window[from]!);
+    }
+  }
+  return out;
+}
+
+/** The menu window's look, straight from the cartridge; null when this one holds something else there. */
+export function readCentyStyle(rom: Uint8Array): GameStyleView | null {
+  if (rom.length < ROM_SIZE) return null;
+  // The unpacked size, the second of the block's two little-endian longs.
+  if (u16(rom, BLOCK_AT + 4) !== BLOCK_SIZE >> 8 || u16(rom, BLOCK_AT + 6)) return null;
+  const vram = new Uint8Array(0x10000);
+  vram.set(unpack(rom, BLOCK_AT + 8, BLOCK_SIZE));
+  const cram = new Uint16Array(64);
+  // The table's words hold green, red and blue from the top; colour memory wants blue, green, red.
+  for (let i = 1; i < 16; i++) {
+    const w = u16(rom, PALETTE_AT + 2 * i);
+    cram[32 + i] = (((w >> 8) & 7) << 1) | (((w >> 13) & 7) << 5) | (((w >> 3) & 7) << 9);
+  }
+  if (cram[46] !== 0x442 || cram[47] !== 0xeee) return null;
+  return readGameStyle(CENTY_STYLE, { vram, cram, reg: new Uint8Array(0) });
+}
 function windowOpen(vram: Uint8Array) {
   return u16(vram, 0x2a80) === 0xc0c2 && u16(vram, 0x2d00) === 0xc0d3;
 }
-export function menuStyle(vram: Uint8Array, cram: Uint16Array) {
-  return windowOpen(vram) && cram[47] === 0xeee && cram[46] === 0x442
-    ? readGameStyle(CENTY_STYLE, { vram, cram, reg: new Uint8Array(0) })
-    : null;
-}
 export function watch(machine: Genesis, feed: WatchFeed): GameWatch {
-  let hidden: Genesis | null = null,
-    remaining = 0,
-    previous = "";
-  const theme = steadyStyleWatch(machine, feed, menuStyle, {
-    resetOnRewind: true,
-    clearFallback() {
-      hidden = null;
-      remaining = 0;
-    },
-    fallback(misses, sample) {
-      if (!hidden) {
-        if (misses < 2 || remaining < 0 || !u16(machine.ram, 0xac00) || !party(machine.ram)) return;
-        hidden = new Genesis(machine.rom, { version: versionRegister(region(machine.rom)) });
-        hidden.restore(machine.snapshot());
-        hidden.setButtons(0, buttonMask("Start"));
-        remaining = 105;
-      }
-      hidden.runFrame();
-      hidden.setButtons(0, 0);
-      if ((windowOpen(hidden.vdp.vram) && sample(hidden)) || --remaining <= 0) {
-        hidden = null;
-        remaining = -1;
-      }
-    },
-  });
+  let previous = "";
+  const blocks = watchBlocks(machine, feed);
   return {
     reset() {
       previous = "";
-      theme.reset();
+      blocks.reset();
     },
     afterFrame() {
       if (feed.holding) return;
-      theme.afterFrame();
+      blocks.afterFrame();
       const r = machine.ram;
       const menu = !u16(r, 0xac00) && windowOpen(machine.vdp.vram);
+      // Behind a door the screen is black while the new area is set up: nothing is shown then (journey.ts).
+      const lit = machine.vdp.cram.some((colour) => colour !== 0);
       const key = [
         menu,
+        lit,
         u16(r, 0xfe72),
         u16(r, 0xfe74),
         menu ? u16(r, 0xb648) : -1,
@@ -70,7 +100,7 @@ export function watch(machine: Genesis, feed: WatchFeed): GameWatch {
       ].join();
       if (previous === key) return;
       previous = key;
-      feed.push("panel_refresh", { animals: menu ? "1" : "0" });
+      feed.push("panel_refresh", { animals: menu ? "1" : "0", lit: lit ? "1" : "0" });
     },
   };
 }

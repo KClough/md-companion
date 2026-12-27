@@ -10,7 +10,7 @@ import { cartridgeImage } from "../../romfile.ts";
 import { contrast } from "../../shared/gamestyle.ts";
 import { region, identify } from "../builds.ts";
 import { openCompanion, party, comboTable, empty } from "../animals.ts";
-import { menuStyle, watch } from "../gamestyle.ts";
+import { readCentyStyle, watch } from "../gamestyle.ts";
 import { press } from "./visit.ts";
 
 // Mock observer input only. No machine or game memory involved.
@@ -80,20 +80,38 @@ test("show only tried combinations still in this party and narrow by the slot be
   assert.equal(logic.observe(sample(7, 10)).choices.length, 2);
   event("panel_refresh");
   assert.equal(logic.observe(sample(7, 10, 8)).choices.length, 2);
-  assert.equal(logic.observe(sample(7, 10, 8, 0)).choices[0].action, "Throw fire and Run faster");
+  assert.equal(logic.observe(sample(7, 10, 8, 0)).choices[0].action, "Throw fire and run twice as fast");
 });
-test("the combo font must contain all capitals with no unexpected ink", () => {
-  const vram = new Uint8Array(65536),
-    cram = new Uint16Array(64);
-  const v = new DataView(vram.buffer);
-  v.setUint16(0x2a80, 0xc0c2);
-  v.setUint16(0x2d00, 0xc0d3);
-  cram[46] = 0x442;
-  cram[47] = 0xeee;
-  vram.fill(0xef, 0x41 * 32, 0x5b * 32);
-  assert.ok(menuStyle(vram, cram));
-  vram[0x42 * 32] = 0;
-  assert.equal(menuStyle(vram, cram), null);
+test("a swap shows each slot, and a pair not tried says nothing until the player asks", () => {
+  const rom = new Uint8Array(0x32700),
+    t = rom.subarray(0x32538);
+  for (const [i, j, n] of [
+    [1, 2, 1],
+    [2, 5, 4],
+    [10, 15, 13],
+    [2, 3, 2],
+  ])
+    t[i * 16 + j] = t[j * 16 + i] = n;
+  const kept: Record<string, unknown> = {};
+  const open = () => openCompanion({ rom, kept, keep: (name, value) => (kept[name] = value) });
+  const logic = open();
+  const menu = { kind: "panel_refresh", fields: { animals: "1" }, frame: 0, data: new Uint8Array(0) };
+  logic.event!(menu);
+  const swap = logic.observe(sample(7, 10, 8)).swap;
+  assert.deepEqual(
+    swap?.slots.map((s) => [s.out, s.pair.names.join(), s.pair.action]),
+    [
+      ["Moa", "Inferno,Flash", ""],
+      ["Flash", "Inferno,Moa", ""],
+    ],
+  );
+  logic.act!({ pairs: true });
+  const again = open();
+  again.event!(menu);
+  assert.deepEqual(
+    again.observe(sample(7, 10, 8)).swap?.slots.map((s) => s.pair.action),
+    ["Throw fire and run twice as fast", "Stronger fire throw"],
+  );
 });
 test("Moa gives no implied upgrade for a plain pairing", () => {
   const rom = new Uint8Array(0x32700),
@@ -106,7 +124,7 @@ test("Moa gives no implied upgrade for a plain pairing", () => {
   assert.equal(logic.observe(sample(7, 11)).current?.action, "Ride over hazards");
 });
 const dir = join(MAIN, "genesis-roms", "Crusader of Centy");
-test("cartridge table, slot cursor and living menu theme on every available town fixture", { skip: !existsSync(dir) }, () => {
+test("cartridge table, slot cursor and menu theme on every available town fixture", { skip: !existsSync(dir) }, () => {
   let n = 0;
   for (const file of readdirSync(dir).filter((f) => /\.(gen|md|bin|smd)$/i.test(f))) {
     const rom = cartridgeImage(new Uint8Array(readFileSync(join(dir, file))));
@@ -123,20 +141,14 @@ test("cartridge table, slot cursor and living menu theme on every available town
     const m = new Genesis(rom, { version: versionRegister(region(rom)) });
     m.restore(decodeState(new Uint8Array(readFileSync(path))) as MachineState);
     assert.deepEqual(party(m.ram)?.ids, []);
-    const events: string[] = [];
-    const watcher = watch(m, {
-      push(kind) {
-        events.push(kind);
-      },
-    });
+    const watcher = watch(m, { push() {} });
     for (let i = 0; i < 190; i++) {
       press(m, "");
       watcher.afterFrame();
     }
-    assert.ok(events.includes("game_style"), id.crc32);
     assert.ok(m.ram[0xac01]);
     press(m, "Start", 1, 100);
-    const style = menuStyle(m.vdp.vram, m.vdp.cram);
+    const style = readCentyStyle(rom);
     assert.ok(style, id.crc32);
     assert.ok(contrast(style.back, style.text) > 4.5);
     assert.equal(party(m.ram)?.cursor, 0);

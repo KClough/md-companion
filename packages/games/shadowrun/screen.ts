@@ -72,7 +72,8 @@ export function readDisplay(m: Genesis): Readout | null {
   }
   if (screen === "shop") {
     const counter = readCounter(m.ram);
-    if (!counter || counter.row < 0) return null;
+    // Only the gun shops draw the item in this place.
+    if (!counter || counter.row < 0 || m.ram[0xf0b7] !== 0xff) return null;
     const item = [counter.shop, counter.section, counter.row].join("/");
     return { screen, item, lines: [text(18, 7, 28), text(19, 7, 28)], image: picture(m, 0xc000, 13, 4, 8, 4, 1) };
   }

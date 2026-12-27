@@ -99,6 +99,13 @@ export interface VdpState {
   prevLineLastXNonZero?: boolean;
 }
 
+/** Eight 4-bit pixels in reverse order. */
+function mirrored(row: number): number {
+  row = (row >>> 16) | (row << 16);
+  row = ((row >>> 8) & 0x00ff00ff) | ((row & 0x00ff00ff) << 8);
+  return ((row >>> 4) & 0x0f0f0f0f) | ((row & 0x0f0f0f0f) << 4);
+}
+
 export class Vdp {
   readonly reg = new Uint8Array(32);
   readonly vram = new Uint8Array(0x10000);
@@ -151,6 +158,12 @@ export class Vdp {
 
   // 512-pixel persistent sprite line buffer for Phase 3/4 collision detection
   private readonly spriteLine = new Uint8Array(512);
+  /**
+   * The first half of `spriteLine` as words: a bit for each opaque pixel, eight pixels (four bits apart) to a word,
+   * the leftmost highest.
+   */
+  private readonly spriteMarks = new Int32Array(this.spriteLine.buffer, 0, 64);
+  private readonly satView = new DataView(this.sat.buffer);
   private prevLineLastXNonZero = false;
 
   constructor(host: VdpHost, pal = false) {
@@ -921,9 +934,9 @@ export class Vdp {
     const maxPerLine = h40 ? 20 : 16;
     const maxPixels = width; // 320 (40 tiles) in H40, 256 (32 tiles) in H32
     const table = h40 ? (this.reg[5] & 0x7e) << 9 : (this.reg[5] & 0x7f) << 9;
-    const sat = this.sat;
+    const sat = this.satView;
     const vram = this.vram;
-    const lineBuf = this.spriteLine; // left clear by the end of the last scan (or by restore)
+    const marks = this.spriteMarks; // left clear by the end of the last scan (or by restore)
 
     let onLine = 0;
     let pixelsLeft = maxPixels;
@@ -933,14 +946,12 @@ export class Vdp {
     let lastSpriteXNonZero = false;
 
     for (let n = 0; n < maxSprites; n++) {
-      const satAt = index * 8;
-      const sy = (((sat[satAt] << 8) | sat[satAt + 1]) & 0x1ff) - 128;
-      const size = sat[satAt + 2];
-      const link = sat[satAt + 3] & 0x7f;
-      const cellsH = ((size >> 2) & 3) + 1;
-      const cellsV = (size & 3) + 1;
+      const head = sat.getInt32(index * 8); // Y, size and link in one word
+      const line = y + 128 - ((head >> 16) & 0x1ff);
+      const cellsV = ((head >> 8) & 3) + 1;
+      const link = head & 0x7f;
 
-      if (y >= sy && y < sy + cellsV * 8) {
+      if (line >= 0 && line < cellsV * 8) {
         if (onLine >= maxPerLine) {
           this.status |= STAT_SOVR;
           break;
@@ -964,6 +975,7 @@ export class Vdp {
           lastSpriteXNonZero = false;
         }
 
+        const cellsH = ((head >> 10) & 3) + 1;
         const spriteWidth = cellsH * 8;
         if (spriteWidth > pixelsLeft) {
           this.status |= STAT_SOVR;
@@ -972,25 +984,31 @@ export class Vdp {
         const drawWidth = Math.min(spriteWidth, pixelsLeft);
         pixelsLeft -= drawWidth;
 
-        if (!masked && drawWidth > 0) {
-          let row = y - sy;
-          if ((attr & 0x1000) !== 0) row = cellsV * 8 - 1 - row;
-          const tile = attr & 0x7ff;
+        // Once a collision is noted, the rest of the line cannot change the flag.
+        if (!masked && (this.status & STAT_SCOL) === 0) {
+          const row = (attr & 0x1000) !== 0 ? cellsV * 8 - 1 - line : line;
           const hFlip = (attr & 0x0800) !== 0;
 
-          for (let k = 0; k < drawWidth; k++) {
-            const col = hFlip ? spriteWidth - 1 - k : k;
-            const t = (tile + (col >> 3) * cellsV + (row >> 3)) & 0x7ff;
-            const byte = vram[((t << 5) + ((row & 7) << 2) + ((col & 7) >> 1)) & 0xffff];
-            const c = (col & 1) !== 0 ? byte & 0x0f : byte >> 4;
-            if (c !== 0) {
-              const bx = (rawX + k) & 0x1ff;
-              if (lineBuf[bx] !== 0) {
-                this.status |= STAT_SCOL;
-              } else {
-                lineBuf[bx] = 1;
-              }
+          // A cell at a time: `drawWidth` is always whole cells.
+          for (let c = 0; c * 8 < drawWidth; c++) {
+            const t = ((attr & 0x7ff) + (hFlip ? cellsH - 1 - c : c) * cellsV + (row >> 3)) & 0x7ff;
+            const at = (t << 5) + ((row & 7) << 2);
+            const bits = (vram[at] << 24) | (vram[at + 1] << 16) | (vram[at + 2] << 8) | vram[at + 3];
+            if (bits === 0) continue;
+            let solid = (bits | (bits >>> 1) | (bits >>> 2) | (bits >>> 3)) & 0x11111111;
+            if (hFlip) solid = mirrored(solid);
+            const x = rawX + c * 8;
+            const shift = (x & 7) << 2;
+            const here = (x >> 3) & 63;
+            const next = (here + 1) & 63;
+            const inHere = solid >> shift;
+            const inNext = (solid << 4) << (28 - shift); // 0 when the cell starts at a multiple of eight
+            if (((marks[here] & inHere) | (marks[next] & inNext)) !== 0) {
+              this.status |= STAT_SCOL;
+              break;
             }
+            marks[here] |= inHere;
+            marks[next] |= inNext;
           }
         }
 
@@ -1006,7 +1024,7 @@ export class Vdp {
     // Trailing unused tile slots behave as dummy X = 0 sprites (Kabuto Phase 3).
     this.prevLineLastXNonZero = pixelsLeft === 0 && lastSpriteXNonZero;
 
-    // Clear the full line buffer so collision marks never carry over to a later scanline.
-    lineBuf.fill(0);
+    // Clear the marks so that they never carry over to a later scanline.
+    if (onLine > 0) marks.fill(0);
   }
 }

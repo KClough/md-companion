@@ -2,7 +2,7 @@ import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { wideRenderer, type MapSource } from "../../wideview/render.ts";
 import { u16 as w } from "../shared/bytes.ts";
-import { layout, tile, type Level } from "./level.ts";
+import { layout, revisionOf, tile, type Level, type Revision } from "./level.ts";
 import { showSize } from "../shared/widesize.ts";
 import { beyond } from "./sprites.ts";
 
@@ -65,9 +65,11 @@ export class AlienView implements MapSource, WideViewRules {
   readonly extraEntry = new Int16Array(4 * 128);
   extraCount = 0;
   private m: Genesis;
+  private at: Revision;
   private level: Level | null = null;
   constructor(m: Genesis) {
     this.m = m;
+    this.at = revisionOf(m.rom);
   }
   tile(layer: number, x: number, y: number) {
     if (!this.level) return 0;
@@ -89,7 +91,7 @@ export class AlienView implements MapSource, WideViewRules {
   beforeFrame() {
     const renderer = wideRenderer(this.m);
     if (!renderer) return false;
-    const l = layout(this.m.ram);
+    const l = layout(this.m.ram, this.at);
     const wide = !this.forceConsole && (this.viewWidth > 320 || this.viewHeight > 224);
     this.level = wide && l && playing(this.m, l) ? l : null;
     renderer.map = this;

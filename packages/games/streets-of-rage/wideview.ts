@@ -14,6 +14,7 @@
 // top five (reg 18 = $05) while a boss is on, for the boss's health bar and its label.
 
 import { streetObjects } from "../streets-of-rage/objects.ts";
+import { FIGURES_1, Figures, figureEntries } from "./figures.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { s16 } from "../shared/bytes.ts";
@@ -27,9 +28,10 @@ const SCREEN_HEIGHT = 224;
 export const HUD_LINES = 32;
 /** The same during a boss fight (VDP reg 18 = $05). */
 export const BOSS_HUD_LINES = 40;
-/** Where the HUD parts for the corners: after the police calls, or after the boss's label (columns 17 to 22). */
-export const HUD_SPLIT = 144;
-export const BOSS_HUD_SPLIT = 184;
+/** Where the HUD parts for the corners: after the time and the boss's label (columns 17 to 22), before "Press 2UP start". */
+export const HUD_SPLIT = 184;
+/** A column of the HUD with nothing on it but the frame's two lines and the ground between them. */
+export const HUD_PLAIN = 4;
 /** The picture grows at a dark frame, or after this many frames in play in a row. */
 const GROW_AFTER = 45;
 /** Cells of plane A on the picture (below the HUD) that may differ from the map. */
@@ -159,6 +161,31 @@ export function mapShown(machine: Genesis): boolean {
   return inPlay(machine) && planeMismatches(machine, 0, MISMATCH_LIMIT) <= MISMATCH_LIMIT;
 }
 
+/** With the HUD's two parts in the corners: its frame and ground go on from one to the other, so it is one bar. */
+function wholeBar(machine: Genesis, map: StreetsOfRageWideView): void {
+  const r = wideRenderer(machine);
+  if (!r) return;
+  const draw = r.renderLine.bind(r);
+  let lines = 0;
+  r.renderLine = (y) => {
+    if (r.unseen) {
+      draw(y);
+      return;
+    }
+    draw(y);
+    // The game changes the strip's height between two pictures: go by the first line, as the renderer does.
+    if (y === 0) lines = r.map === map && r.mapDrawn && map.panelsAtEdges && r.left > 0 && r.right > 0 ? map.topPanel : 0;
+    if (y !== r.pictureHeight - 1) return;
+    const { pixels, outWidth, outHeight, seenWidth, seenHeight } = r;
+    const side = Math.min(Math.max(0, Math.ceil((outWidth - seenWidth) / 2)), outWidth - SCREEN_WIDTH);
+    const top = Math.max(0, Math.ceil((outHeight - seenHeight) / 2));
+    for (let line = top; line < Math.min(top + lines, outHeight); line++) {
+      const row = line * outWidth;
+      pixels.fill(pixels[row + side + HUD_PLAIN], row + side + HUD_SPLIT, row + outWidth - side - SCREEN_WIDTH + HUD_SPLIT);
+    }
+  };
+}
+
 export class StreetsOfRageWideView implements WideViewRules, MapSource {
   viewWidth = SCREEN_WIDTH;
   viewHeight = SCREEN_HEIGHT;
@@ -168,14 +195,13 @@ export class StreetsOfRageWideView implements WideViewRules, MapSource {
   get topPanel() {
     return this.machine.vdp.reg[18] === 0x05 ? BOSS_HUD_LINES : HUD_LINES;
   }
-  get topPanelSplit() {
-    return this.machine.vdp.reg[18] === 0x05 ? BOSS_HUD_SPLIT : HUD_SPLIT;
-  }
+  readonly topPanelSplit = HUD_SPLIT;
   get topPanelInMiddle() {
     return !this.panelsAtEdges;
   }
   forceConsole = false;
   scene = "console";
+  readonly skipsUnseen = true;
   readonly originX = new Int32Array(2);
   readonly originY = new Int32Array(2);
   readonly scrollX = new Int32Array(2);
@@ -187,16 +213,21 @@ export class StreetsOfRageWideView implements WideViewRules, MapSource {
   parkedY = -1;
   readonly spriteSet = new Uint8Array(80);
   readonly spriteEntry = new Int16Array(80 * 4);
+  extraCount = 0;
+  readonly extraEntry = figureEntries();
   private on = false;
   private waited = 0;
   private maxCol = 0;
   private maxRow = 0;
   private planeBFromMap = false;
   private readonly machine: Genesis;
+  private readonly figures: Figures;
 
   constructor(machine: Genesis) {
     this.machine = machine;
+    this.figures = new Figures(machine, FIGURES_1);
     streetObjects(machine, this, hScroll);
+    wholeBar(machine, this);
   }
 
   private streetOffset = 0;
@@ -208,6 +239,7 @@ export class StreetsOfRageWideView implements WideViewRules, MapSource {
   ready(_renderer: WideRenderer): boolean {
     if (!this.on || isDark(this.machine) || !mapShown(this.machine)) return false;
     this.hideParked();
+    this.extraCount = this.figures.place(this);
     return true;
   }
 
@@ -241,6 +273,7 @@ export class StreetsOfRageWideView implements WideViewRules, MapSource {
     const renderer = wideRenderer(this.machine);
     if (!renderer) return false;
     const want = !this.forceConsole && (this.viewWidth > SCREEN_WIDTH || this.viewHeight > SCREEN_HEIGHT);
+    this.figures.begin(want);
     const good = want && mapShown(this.machine);
     if (!good) {
       this.on = false;

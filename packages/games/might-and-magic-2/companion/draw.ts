@@ -43,6 +43,14 @@ export function drawBattle(host: HTMLElement, v: BattleView): void {
       hp.textContent = `  hit points now: ${c.hp.join(", ")}`;
       card.append(hp);
     }
+    if (c.odds?.length) {
+      const odds = div("odds");
+      for (const o of c.odds) {
+        const tone = o.tone > 0 ? " better" : o.tone < 0 ? " worse" : "";
+        odds.append(div("", o.name), div("", o.what), div("chance" + tone, o.chance));
+      }
+      card.append(odds);
+    }
     cardLines(card, c);
     host.append(card);
   }
@@ -362,37 +370,31 @@ export function drawRecap(host: HTMLElement, v: RecapView, close: () => void): v
   host.append(button);
 }
 
-/** The spell book: for each caster, the spells known (cost, gems, whether usable here) and, with "Where sold", where the others are. */
+/** The spell book by class and level: what each spell does, its cost, who can cast it now, and with "Where sold" where a missing one is learnt. */
 export function drawSpells(host: HTMLElement, v: SpellBookView): void {
   host.replaceChildren();
-  if (!v.on || v.casters.length === 0) {
+  if (!v.on || v.parts.length === 0) {
     host.append(div("dim", v.why));
     return;
   }
-  for (const c of v.casters) {
+  for (const p of v.parts) {
     const head = document.createElement("h2");
-    head.textContent = `${c.name} (${c.job}, level ${c.level})`;
-    host.append(
-      head,
-      div(
-        "dim",
-        `SP ${c.sp}/${c.spMax}, gems ${c.gems}. ` +
-          (c.highest ? `Casts spells up to level ${c.highest}.` : `Casts no spell before level ${c.first}.`),
-      ),
-    );
-    if (c.known.length === 0) host.append(div("line dim", "Knows no spell."));
-    for (const l of c.known) {
-      const row = div("line" + (l.usable && l.afford ? " ok" : l.usable ? "" : " unseen"));
-      row.textContent =
-        `${l.level}-${l.number} ${l.name}: ${l.cost} SP` +
-        (l.gems ? `, ${l.gems} gems` : "") +
-        `. ${l.usable ? (l.afford ? "Usable here" : "Usable here, but not enough SP or gems") : "Not here: " + l.note}` +
-        (l.usable ? ` (${l.note}).` : ".");
-      host.append(row);
-    }
-    if (c.unknown.length) {
-      host.append(div("dim", "Not known yet:"));
-      for (const u of c.unknown) host.append(div("line unseen", `${u.level}-${u.number} ${u.name}: ${u.sold}.`));
+    head.textContent = p.title;
+    host.append(head, ...p.casters.map((c) => div("caster", c)));
+    for (const l of p.levels) {
+      host.append(div("level", `Level ${l.level}${l.needs ? `: ${l.needs}` : ""}`));
+      for (const s of l.spells) {
+        const row = div("line spell");
+        const name = document.createElement("b");
+        name.textContent = s.name;
+        row.append(name, div("cost", s.cost), div("does", s.does + (s.when ? ` (${s.when})` : "")));
+        const ready = s.who.filter((w) => w.ok).map((w) => w.name);
+        if (ready.length) row.append(div("who ok", `Can cast it now: ${ready.join(", ")}`));
+        for (const w of s.who) if (!w.ok) row.append(div("who", `${w.name}: ${w.why}`));
+        if (!s.who.length) row.append(div("who", s.missing ? `Not known: ${s.missing}` : "Not known"));
+        else if (s.missing) row.append(div("who", `Others: ${s.missing}`));
+        host.append(row);
+      }
     }
   }
 }
@@ -471,7 +473,7 @@ export function drawTown(host: HTMLElement, v: TownView, open: Set<string>, walk
       open.add(box.open ? list.title : "-" + list.title);
     });
     const summary = document.createElement("summary");
-    summary.textContent = list.title + (list.title === "Today's specials" ? " (with a bonus that changes by the day)" : "");
+    summary.textContent = list.title + (list.title === "Today's specials" ? " (the bonus changes by the day)" : "");
     box.append(summary);
     for (const it of list.items) {
       const row = div("line");

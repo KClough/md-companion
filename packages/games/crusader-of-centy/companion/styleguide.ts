@@ -23,13 +23,13 @@ export const STYLE_GUIDE: StyleGuideData = {
     ...tap("Start", 160),
   ],
   roles: {
-    body: { scale: "body", where: "Animal names and effects", sample: [["RUN FASTER"]] },
-    small: { scale: "body", where: "Empty state", sample: [["NO PARTNER EQUIPPED"]] },
+    body: { scale: "body", where: "Animal names and effects", sample: [["RUN TWICE AS FAST"]] },
+    small: { scale: "body", where: "Pairs not used so far", sample: [["NOT TRIED YET"]] },
     heading: { scale: "head", where: "Comparison headings", sample: [["TRIED TOGETHER", "vine"]] },
-    figures: { scale: "body", where: "No figures", sample: [["EQUIPPED"]] },
+    figures: { scale: "body", where: "What is found on the Next page", sample: [["APPLES OF LIFE: 3 OF 15"]] },
     tab: { scale: "body", where: "Panel title", sample: [["PARTNERS"]] },
-    button: { scale: "body", where: "Shared saves", sample: [["SAVE"]] },
-    map: { scale: "body", where: "No map", sample: [["PARTNERS"]] },
+    button: { scale: "body", where: "Under the pages, and the shared saves", sample: [["SHOW SECRETS"]] },
+    map: { scale: "body", where: "Name of the area under the map", sample: [["SOLEIL TOWN"]] },
   },
   meanings: { text: "White from the combo label", back: "The label background", vine: "Highlight from the vines around the window" },
 };

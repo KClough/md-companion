@@ -356,7 +356,9 @@ export function labelPlan(
   return out;
 }
 
-let decoded: { stamp: string; bytes: Uint8ClampedArray } | null = null;
+let decoded: { text: string; bytes: Uint8ClampedArray } | null = null;
+/** The cells as last drawn, one canvas pixel for each sample, and what they were drawn from. */
+let small: { canvas: HTMLCanvasElement; bytes: Uint8ClampedArray; key: string } | null = null;
 
 /**
  * The area map on `canvas` for a room `width` by `height` CSS pixels, with the party (the player
@@ -383,20 +385,30 @@ export function drawAreaMap(
   }
   const ratio = Math.max(1, Number(globalThis.devicePixelRatio) || 1);
   markMin *= ratio;
-  if (!decoded || decoded.stamp !== v.stamp || decoded.bytes.length !== v.picture.length * 2)
-    decoded = { stamp: v.stamp, bytes: pictureBytes(v.picture, v.width * v.samples, v.height * v.samples) };
+  if (!decoded || decoded.text !== v.picture || decoded.bytes.length !== v.picture.length * 2)
+    decoded = { text: v.picture, bytes: pictureBytes(v.picture, v.width * v.samples, v.height * v.samples) };
   const seen = seenCells(v.seen, v.width * v.height);
   const plan = mapPlan(v, seen, Math.floor(width * ratio), Math.floor(height * ratio), zoom);
-  const small = document.createElement("canvas");
-  small.width = plan.w * plan.samples;
-  small.height = plan.h * plan.samples;
-  small.getContext("2d")!.putImageData(new ImageData(mapPixels(v, seen, decoded.bytes, plan), small.width, small.height), 0, 0);
-  canvas.width = small.width * plan.scale;
-  canvas.height = small.height * plan.scale;
+  // Most messages only move a character, so the cells are coloured again only when they have changed.
+  const key = [v.width, v.height, plan.x0, plan.y0, plan.w, plan.h, plan.samples, v.seen].join("|");
+  if (small?.key !== key || small.bytes !== decoded.bytes) {
+    const cells = small?.canvas ?? document.createElement("canvas");
+    cells.width = plan.w * plan.samples;
+    cells.height = plan.h * plan.samples;
+    cells.getContext("2d")!.putImageData(new ImageData(mapPixels(v, seen, decoded.bytes, plan), cells.width, cells.height), 0, 0);
+    small = { canvas: cells, bytes: decoded.bytes, key };
+  }
+  // Assigning a canvas's size resets it, even to the same size. The cells cover the whole canvas, so the last drawing
+  // needs no clearing.
+  const across = small.canvas.width * plan.scale;
+  const down = small.canvas.height * plan.scale;
+  if (canvas.width !== across) canvas.width = across;
+  if (canvas.height !== down) canvas.height = down;
+  ctx.lineJoin = "miter"; // drawing the names left it "round"
   canvas.style.width = `${canvas.width / ratio}px`;
   canvas.style.height = `${canvas.height / ratio}px`;
   ctx.imageSmoothingEnabled = false;
-  ctx.drawImage(small, 0, 0, canvas.width, canvas.height);
+  ctx.drawImage(small.canvas, 0, 0, canvas.width, canvas.height);
   // Area pixels to canvas pixels.
   const k = (plan.samples * plan.scale) / 8;
   const px = (x: number) => (x - plan.x0 * 8) * k;

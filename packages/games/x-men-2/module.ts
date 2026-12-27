@@ -1,5 +1,5 @@
 // X-Men 2: Clone Wars (Sega Genesis, 1995): the catalogue line with Tweaks, a wide view, and
-// Status and Map panels. Pure.
+// Status, Map, Heroes and Moves panels. Pure.
 //
 // Power-on drops straight into the first stage, Siberia, with an X-Man the game picks; the title
 // comes after it. The status panel (companion/pagepanels.ts, registered in ../index.ts) reads work

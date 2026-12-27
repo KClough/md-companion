@@ -24,7 +24,7 @@
 import { mountPlayer } from "../player/player.ts";
 import type { Transport } from "../player/player.ts";
 import { quitAction } from "../player/menu.ts";
-import { controllerFirst, touchOffered } from "../player/touch.ts";
+import { controllerFirst } from "../player/touch.ts";
 import { debugAddress } from "../player/autosave.ts";
 import { PLAYED_KEY, countPlayTime, formatPlayed, parsePlayed } from "./timeplayed.ts";
 import { ALL_GAMES, GAMES } from "../games/index.ts";
@@ -32,11 +32,13 @@ import {
   copyLabel,
   inChooserOrder,
   knownFor,
+  listLevel,
   pageFor,
   removeGame,
   romKeyFor,
   seedDefaults,
   storagePrefix,
+  storedGame,
   storedGames,
   tagFor,
 } from "./library.ts";
@@ -58,7 +60,7 @@ import type { PageLayout } from "../player/types.ts";
 import { pageLayout } from "./pagelayout.ts";
 import type { LayoutStore } from "./pagelayout.ts";
 import { isHandheld } from "../player/windows.ts";
-import { PanelSurface, cycle, screenMm } from "./panelpage.ts";
+import { PanelSurface, QUIET_MS, cycle, screenMm } from "./panelpage.ts";
 import type { PanelLetters } from "./panelpage.ts";
 import { mountPanelPage } from "./panelfeed.ts";
 import { mountOverLayer, layerSettings } from "./overlayer.ts";
@@ -74,35 +76,47 @@ import {
   secondDisplay,
   secondScreenSettings,
   refreshRateSettings,
+  screenSleepSettings,
+  tellPlaying,
   singleTriggerDevice,
 } from "./android.ts";
 import { copyOnce, desktopApi, folderRoms } from "./desktop.ts";
 import { androidRoms } from "./androidroms.ts";
 import { picker } from "./picker.ts";
-import { aboutPage, savesPage } from "./infopages.ts";
+import { aboutPage, importSetting, importStoppedText, savesPage } from "./infopages.ts";
+import { recoverImport } from "./safeimport.ts";
 import { fetchLaunch, launchErrorMessage, launchToken, prepareLaunch, withLaunchedRom } from "./launch.ts";
+import { shownCopy } from "../games/shown.ts";
+import { checkGames, moveChoices, pagePause } from "./gamecheck.ts";
+import { pageFoot } from "./foot.ts";
+import type { ListEntry } from "./gamelist.ts";
+import { LIST_STYLE, mountGameList } from "./listpage.ts";
 import { ask, dialogOf, esc, nav, setNavAgain } from "./nav.ts";
 import type { NavMore } from "./nav.ts";
+import { STEPS, beginStart, lastStart, litPicture, lookAt, startThrew, tellProblem, writeStart } from "./startcheck.ts";
+import { tallTable } from "./tallpages.ts";
+import { NOT_WHOLE, wholeGame } from "./wholegame.ts";
 
 const STYLE = `
   :root { color-scheme: dark; }
   html, body { height: 100%; margin: 0; background: #000; overflow: hidden; }
   body { display: flex; flex-direction: column; }
   #game { flex: 1; min-height: 0; display: flex; }
-  .psc-page { margin: auto; min-width: min(22em, 90vw); max-width: 90vw; color: #ddd; font: 18px/1.4 system-ui, sans-serif; overflow: auto; max-height: 100vh; box-sizing: border-box; padding: 1em 0; }
-  .psc-page h1 { font-size: 1.1em; font-weight: 600; color: #aaa; margin: 0 0 .8em; }
+  .psc-page { margin: auto; min-width: min(22em, 90vw); max-width: min(44em, 94vw); color: #e6e9f0; font: 18px/1.35 system-ui, "Segoe UI", Roboto, sans-serif; overflow: auto; max-height: 100vh; box-sizing: border-box; padding: .5em 0; }
+  .psc-page h1 { font-size: 1.1em; font-weight: 600; color: #fff; margin: 0 0 .3em; }
   .psc-page ul { list-style: none; margin: 0; padding: 0; }
-  .psc-item { display: flex; flex-direction: column; width: 100%; box-sizing: border-box; padding: .7em 1em; margin: .3em 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; text-decoration: none; border: 2px solid #333; background: #111; cursor: pointer; }
-  .psc-item.sel, .psc-item:hover, .psc-item:focus { border-color: #6af; background: #182030; outline: none; }
-  .psc-item .t { font-size: 1.15em; color: #fff; }
-  .psc-item .n { font-size: .8em; color: #999; }
-  .psc-item .g { font-size: .6em; color: #9cf; border: 1px solid #357; border-radius: 4px; padding: 0 .4em; margin-left: .4em; vertical-align: middle; white-space: nowrap; }
+  .psc-item { display: flex; flex-direction: column; width: 100%; box-sizing: border-box; padding: .35em .8em; margin: .2em 0; border-radius: 8px; color: inherit; font: inherit; text-align: left; text-decoration: none; border: 2px solid #2a3040; background: #1b1f2a; cursor: pointer; }
+  .psc-item.sel, .psc-item:hover { border-color: #6c8be0; background: #263252; }
+  .psc-item:focus { outline: none; }
+  .psc-item .t { color: #fff; }
+  .psc-page .t { font-weight: 600; }
+  .psc-item .n { color: #d5d9e2; }
   .psc-page li.line { margin: .4em 0; }
-  .psc-page li.line .psc-item { padding: .4em 1em; }
-  .psc-page p { color: #888; font-size: .8em; margin-top: 1.2em; }
-  .psc-page .psc-about p { color: #ddd; font-size: .95em; margin: .45em 0; }
-  .psc-page .bad { color: #e99; }
-  .psc-page .good { color: #9e9; }
+  /* One line whatever the file is called, so the row under it stays where it is, above the foot. */
+  .psc-page li[data-id="progress"] { width: 0; min-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .psc-page p { margin: .3em 0 .5em; }
+  .psc-page .bad { color: #ee9c9c; }
+  .psc-page .good { color: #9be39b; }
   .psc-page [hidden] { display: none !important; }
   body.psc-companion { flex-direction: row; }
   body.psc-companion #game { min-width: 0; }
@@ -114,27 +128,6 @@ const STYLE = `
   body.psc-companion.psc-left #psc-companion { order: -1; }
   /* A long press opens the game's menu, not the system's text selection or link menu. */
   .psc-page .psc-item { -webkit-touch-callout: none; user-select: none; }
-  /* The game's menu, the confirmation and an archive's list: native dialogs, fully on screen at 833x469. */
-  .psc-dialog { box-sizing: border-box; max-width: min(36em, calc(100vw - 1em)); max-height: calc(100vh - 1em); padding: .8em 1em; border: 2px solid #357; border-radius: 8px; background: #111; color: #ddd; font: 16px/1.35 system-ui, sans-serif; }
-  .psc-dialog::backdrop { background: rgba(0, 0, 0, .7); }
-  .psc-dialog form { display: flex; flex-direction: column; max-height: calc(100vh - 3em); }
-  .psc-dialog h2 { font-size: 1em; font-weight: 600; color: #fff; margin: 0 0 .5em; }
-  .psc-dialog p { font-size: .85em; color: #bbb; margin: 0 0 .5em; }
-  .psc-dialog ul { list-style: none; margin: 0; padding: 0; }
-  .psc-dialog .psc-scroll { overflow: auto; min-height: 0; flex: 1; }
-  .psc-dialog .psc-item { display: block; width: 100%; box-sizing: border-box; padding: .35em .7em; margin: .2em 0; border-radius: 6px; color: inherit; font: inherit; text-align: left; border: 2px solid #333; background: #181818; cursor: pointer; -webkit-touch-callout: none; user-select: none; }
-  .psc-dialog .psc-item.sel, .psc-dialog .psc-item:hover, .psc-dialog .psc-item:focus { border-color: #6af; background: #182030; outline: none; }
-  .psc-dialog .psc-check .t { color: #fff; }
-  .psc-dialog .psc-check .n { font-size: .8em; color: #9cf; }
-  .psc-dialog .psc-buttons { display: flex; gap: .5em; margin-top: .4em; }
-  .psc-dialog .psc-buttons .psc-item { flex: 1; text-align: center; }
-  /* The ROM folder's list: wide enough for long file names, its rows scroll between the box and the buttons. */
-  .psc-dialog:has(.psc-folder) { width: min(52em, calc(100vw - 1em)); max-width: none; }
-  .psc-dialog .psc-folder { height: calc(100vh - 3em); }
-  .psc-dialog .psc-folder input[type="search"] { cursor: text; }
-  .psc-dialog .psc-folder .g { font-size: .7em; color: #9cf; border: 1px solid #357; border-radius: 4px; padding: 0 .4em; white-space: nowrap; }
-  .psc-dialog .psc-folder .n { font-size: .8em; color: #999; }
-  .psc-dialog .psc-folder li.line { font-size: .85em; color: #bbb; margin: .4em 0; }
 `;
 
 /** What the ROM picker says when the page's storage could not be opened. */
@@ -184,65 +177,80 @@ interface ListPlace {
   folder: boolean;
 }
 
+/** The games as the list shows them. */
+function listEntries(games: StoredGame[]): ListEntry[] {
+  const played = parsePlayed(remember(PLAYED_KEY));
+  return games.map((g) => ({
+    id: g.id,
+    ...shownCopy({ title: g.title, note: g.copies?.[0]?.note ?? g.note, plain: g.plain, file: g.copies?.[0]?.file }),
+    tag: tagFor(g),
+    level: listLevel(g),
+    time: formatPlayed(played[g.id]),
+    ...((g.copies?.length ?? 0) > 1
+      ? { copies: g.copies!.map((c, i) => ({ label: copyLabel(c), href: `/?play=${encodeURIComponent(g.id)}&copy=${i}` })) }
+      : {}),
+  }));
+}
+
 function chooser(host: HTMLElement, games: StoredGame[], place: ListPlace): void {
   document.title = "Choose a game";
-  const quit = quitAction();
-  const played = parsePlayed(remember(PLAYED_KEY));
-  host.innerHTML = `<main class="psc-page"><h1>Choose a game</h1>
-<p>${listHelp()}</p><ul>${games
-    .map((g) => {
-      const tag = tagFor(g);
-      const note = g.copies?.[0]?.note ?? g.note;
-      const time = formatPlayed(played[g.id]);
-      return `<li><a class="psc-item" href="/?play=${esc(g.id)}" data-id="${esc(g.id)}"><span class="t">${esc(g.title)}${tag ? ` <span class="g">${esc(tag)}</span>` : ""}</span>${time ? `<span class="n">Played ${time}</span>` : ""}${note ? `<span class="n">${esc(note)}</span>` : ""}</a></li>`;
-    })
-    .join(
-      "",
-    )}<li><a class="psc-item" href="/?pick=1"><span class="t">Add games</span><span class="n">Pick ROMs to add, or another copy of a game.</span></a></li>
-<li><a class="psc-item" href="/?saves=1"><span class="t">Export or import saves</span><span class="n">Every game's saves in one file, for a backup or another device.</span></a></li>
-<li><a class="psc-item" href="/?about=1"><span class="t">About</span><span class="n">App name, version and licence.</span></a></li>${quit ? `<li><button class="psc-item" data-id="quit"><span class="t">Quit app</span></button></li>` : ""}</ul></main>`;
-  const quitBtn = host.querySelector<HTMLElement>('[data-id="quit"]');
-  if (quitBtn && quit) quitBtn.addEventListener("click", () => quit());
-  const items = [...host.querySelectorAll<HTMLElement>(".psc-item")];
-  const gameOf = (el: HTMLElement) => games.find((g) => g.id === el.dataset.id);
-  for (const el of items) {
-    const game = gameOf(el);
-    if (!game) continue;
-    if ((game.copies?.length ?? 0) > 1) {
-      el.addEventListener("click", (e) => {
-        e.preventDefault();
-        copyChoice(host, games, game, place);
-      });
-    }
-    // Right click, and a long press on a touch screen (both fire "contextmenu"), open the game's menu.
-    el.addEventListener("contextmenu", (e) => {
-      e.preventDefault();
-      void gameMenu(host, game, place);
-    });
-  }
-  const more: NavMore = {
-    menu: (el) => {
-      const game = gameOf(el);
-      if (game) void gameMenu(host, game, place);
-    },
+  const to = (address: string) => async () => {
+    await check.stop();
+    location.href = address;
   };
-  const last = remember(LAST_KEY);
-  const start = Math.max(
-    0,
-    games.findIndex((g) => g.id === last),
-  );
-  nav(items, start, more);
-  setNavAgain(() =>
-    nav(
-      items,
-      Math.max(
-        0,
-        items.findIndex((el) => el.classList.contains("sel")),
-      ),
-      more,
-    ),
-  );
+  /** Games that became known ones while the list was open. */
+  const renamed = new Map<string, string>();
+  const list = mountGameList(host, {
+    entries: listEntries(games),
+    last: remember(LAST_KEY),
+    dropWord: () => "Remove",
+    leaving: async (id) => {
+      await check.stop();
+      return renamed.get(id) ?? id;
+    },
+    drop: async (entry, asked) => {
+      // Nothing is written behind the list while a game is taken out of it.
+      await check.pause();
+      const now = { ...entry, id: renamed.get(entry.id) ?? entry.id };
+      const left = await removeFromList(now, place, asked).finally(check.resume);
+      if (!left) return;
+      games = left;
+      if (left.length) list.update(listEntries(left));
+      else await to("/?pick=1")();
+    },
+    menu: () => [
+      { label: "Add games", run: to("/?pick=1") },
+      { label: "Export or import saves", run: to("/?saves=1") },
+      "sort",
+      { label: "About", run: to("/?about=1") },
+    ],
+    add: to("/?pick=1"),
+  });
+  // After an update of the app each game is looked at again behind the open list (gamecheck.ts).
+  let due: ReturnType<typeof setTimeout> | null = null;
+  const check = checkGames(place.store, {
+    all: new URLSearchParams(location.search).get("check") === "files",
+    read: games,
+    pause: pagePause(),
+    choices: (from, now) => {
+      moveChoices(from, now, localStorage);
+      renamed.set(from, now);
+    },
+    told: (game, id, done, total) => {
+      const was = games.find((g) => g.id === id);
+      games = games.map((g) => (g === was ? game : g));
+      if (total && done) list.say(done < total ? `Checking your games: ${count(done)} of ${count(total)}` : "");
+      const [a, b] = [was?.copies?.[0], game.copies?.[0]];
+      if (due || (a?.note === b?.note && a?.version === b?.version && a?.extras === b?.extras && id === game.id)) return;
+      due = setTimeout(() => {
+        due = null;
+        list.refresh(listEntries(games));
+      }, 400);
+    },
+  });
+  void check.finished.then(() => list.say(""));
 }
+const count = (n: number) => n.toLocaleString("en");
 
 /** Shown when a file launched from an external frontend cannot be played: short message and Back, never the game list. */
 function launchError(host: HTMLElement, name: string, reason: string): void {
@@ -254,6 +262,7 @@ function launchError(host: HTMLElement, name: string, reason: string): void {
     else history.back();
   };
   host.innerHTML = `<main class="psc-page"><h1>${esc(title)}</h1><p class="bad">${esc(body)}</p><ul><li><button class="psc-item" data-id="back"><span class="t">Back</span><span class="n">Return to the previous app.</span></button></li></ul></main>`;
+  pageFoot();
   const btn = host.querySelector<HTMLElement>('[data-id="back"]')!;
   btn.addEventListener("click", back);
   const items = [btn];
@@ -262,20 +271,12 @@ function launchError(host: HTMLElement, name: string, reason: string): void {
   setNavAgain(() => nav(items, 0, more));
 }
 
-/** The line above the list of games, naming the input this device has. */
-function listHelp(): string {
-  if (controllerFirst()) return "A to play, X to remove a game. In a game, Select + Start opens the menu; Change game comes back here.";
-  if (!touchOffered())
-    return "Enter or A to play; Delete, X or right-click to remove a game. In a game, Esc (Select + Start on a controller) opens the menu; Change game comes back here.";
-  return "Tap a game to play, or long-press it to remove it. In a game, the menu's Change game comes back here.";
-}
-
-/** The small menu on a game of the list, then the plain confirmation (a native <dialog> each). */
-async function gameMenu(host: HTMLElement, game: StoredGame, place: ListPlace): Promise<void> {
+/** Asks about taking a game out of the list, then what goes with it. The games left, or null when it stays. */
+async function removeFromList(game: ListEntry, place: ListPlace, asked: typeof ask): Promise<StoredGame[] | null> {
   const menu = dialogOf(`<form method="dialog"><h2>${esc(game.title)}</h2><ul>
 <li><button class="psc-item" value="remove"><span class="t">Remove from list</span></button></li>
 <li><button class="psc-item" value=""><span class="t">Cancel</span></button></li></ul></form>`);
-  if ((await ask(menu)) !== "remove") return;
+  if ((await asked(menu)) !== "remove") return null;
   const file = place.folder ? "Your ROM file stays in its folder." : "Your own ROM file is not touched; only the app's copy goes.";
   const confirm = dialogOf(`<form method="dialog"><h2>Remove ${esc(game.title)} from the list?</h2>
 <p>${esc(file)} Saves and save states are kept unless you tick the box, so adding it again carries on.</p>
@@ -284,33 +285,19 @@ async function gameMenu(host: HTMLElement, game: StoredGame, place: ListPlace): 
 <li><button class="psc-item" value=""><span class="t">Cancel</span></button></li></ul></form>`);
   const saves = confirm.querySelector<HTMLInputElement>('[data-id="saves"]')!;
   // Start on Cancel: nothing is removed by pressing A twice.
-  if ((await ask(confirm, 2)) !== "remove") return;
+  if ((await asked(confirm, 2)) !== "remove") return null;
   try {
     await removeGame(place.store, game.id, { saves: saves.checked });
   } catch {
-    await ask(
+    await asked(
       dialogOf(
         '<form method="dialog"><p>Removal was interrupted. Check storage and try again.</p><button class="psc-item">OK</button></form>',
       ),
       0,
     );
-    return;
+    return null;
   }
-  const games = inChooserOrder(await storedGames(place.store));
-  if (!games.length) {
-    location.href = "/?pick=1";
-    return;
-  }
-  chooser(host, games, place);
-}
-
-function copyChoice(host: HTMLElement, games: StoredGame[], game: StoredGame, place: ListPlace): void {
-  host.innerHTML = `<main class="psc-page"><h1>${esc(game.title)}: which copy?</h1><ul>${(game.copies ?? [])
-    .map((c, i) => `<li><a class="psc-item" href="/?play=${esc(game.id)}&amp;copy=${i}"><span>${esc(copyLabel(c))}</span></a></li>`)
-    .join("")}<li><button class="psc-item" data-id="back"><span>Back to the games</span></button></li></ul></main>`;
-  const items = [...host.querySelectorAll<HTMLElement>(".psc-item")];
-  host.querySelector('[data-id="back"]')!.addEventListener("click", () => chooser(host, games, place));
-  nav(items, 0, { back: () => chooser(host, games, place) });
+  return inChooserOrder(await storedGames(place.store));
 }
 
 /**
@@ -360,6 +347,8 @@ interface GamePage {
   deliver(message: PanelMessage): void;
   /** True once a panel page on another screen or window has said hello on the channel. */
   heardPanels(): boolean;
+  /** True while such a page reports, once a second, that it shows the panels (`watch`). */
+  panelsWatched(): boolean;
 }
 
 function openGamePage(): GamePage {
@@ -368,22 +357,28 @@ function openGamePage(): GamePage {
   const deliver = (m: PanelMessage) => {
     for (const fn of listeners) fn(m);
   };
+  const session = newSession();
   let heard = false;
+  let watchedAt = -Infinity;
+  const panelsWatched = () => performance.now() - watchedAt < QUIET_MS;
   const channel: PanelChannel | null = openPanelChannel((m) => {
     if (m.kind === "hello") heard = true;
+    if (m.kind === "hello" || (m.kind === "watch" && m.session === session)) watchedAt = performance.now();
     deliver(m);
   });
   const post = (m: PanelMessage) => {
-    channel?.post(m);
+    // Posting copies the whole views, so they are posted only while a panel page shows them.
+    if (m.kind !== "views" || panelsWatched()) channel?.post(m);
     for (const fn of owners) fn(m);
   };
   return {
-    session: newSession(),
+    session,
     post,
     listen: (fn) => void listeners.push(fn),
     own: (fn) => void owners.push(fn),
     deliver,
     heardPanels: () => heard,
+    panelsWatched,
   };
 }
 
@@ -415,6 +410,11 @@ function startRemote(game: StoredGame, store: KeyStore, page: GamePage, panels: 
 
 /** The game whose panels draw a views message: any game with page panels. */
 const panelsOf = (gameId: string): PagePanels | undefined => ALL_GAMES.find((g) => g.game.id === gameId)?.pagePanels;
+/** Loads what drawing that game's panels needs (wholegame.ts). */
+const whole = async (gameId: string): Promise<void> => {
+  const known = ALL_GAMES.find((g) => g.game.id === gameId);
+  if (known) await wholeGame(known);
+};
 /**
  * True for a game whose module names Tweaks (house rules): its panels include the Tweaks from the
  * start. A Tweak only the player's menu adds (a picture aid, Gauntlet IV's "Exit pointer") brings
@@ -450,6 +450,8 @@ async function startPageHost(
   layout: PageLayout;
   /** The shape of screen the page started on (its layout and letters are kept per shape). */
   shape: ScreenShape;
+  /** Registers something else on this page that shows the views while `fn` returns true (the over layer). */
+  shownBy: (fn: () => boolean) => void;
 }> {
   document.body.classList.add("psc-companion", "sf-gameonly");
   const column = document.createElement("aside");
@@ -613,7 +615,10 @@ async function startPageHost(
     layoutZoom(layoutNow?.zoom ?? 0);
   };
   arrange();
-  new MutationObserver(arrange).observe(document.body, { attributes: true, attributeFilter: ["data-companion"] });
+  new MutationObserver(() => {
+    if (watched()) host?.catchUp();
+    arrange();
+  }).observe(document.body, { attributes: true, attributeFilter: ["data-companion"] });
   addEventListener("resize", arrange);
   // A window moved to a screen of another scaling keeps its CSS size, so the ratio is watched too.
   const watchRatio = () =>
@@ -622,16 +627,26 @@ async function startPageHost(
       .addEventListener("change", () => (arrange(), resizeAll(), watchRatio()), { once: true });
   watchRatio();
   const rom = panels.observe || panels.open ? ((await store.get(romKey))?.bytes ?? new Uint8Array(0)) : new Uint8Array(0);
-  // Every message carries this game page's session, and an act for another game page is not this one's.
+  // What shows the views: a panel page, the column, the over layer, and the box beside a list while it is open.
+  // Anything else (the quick view, the dashboard, that box while it waits for its list) asks for the newest views
+  // when it needs them.
+  let layerShows = () => false;
+  const watched = () =>
+    page.panelsWatched() ||
+    !document.body.classList.contains("sf-gameonly") ||
+    layerShows() ||
+    !!document.querySelector(".psc-beside:not([hidden])");
+  // Every message carries this game page's session. An act or a watch meant for another game page is ignored.
   const ready = await PageHost.open(
     { id: known.game.id, title: known.game.title },
     panels,
     (m) => page.post({ ...m, session: page.session } as PanelMessage),
     { rom, store: kept, now: () => Date.now() },
+    { watched },
   );
   host = ready;
   page.listen((m) => {
-    if (m.kind === "act" && m.session !== undefined && m.session !== page.session) return;
+    if ((m.kind === "act" || m.kind === "watch") && m.session !== undefined && m.session !== page.session) return;
     ready.receive(m);
   });
   let latest: unknown = null;
@@ -640,7 +655,6 @@ async function startPageHost(
     lastViews = m;
     for (const p of places) p.surface.update(m);
   });
-  setInterval(() => ready.beat(), 1000);
   addEventListener("pagehide", () => ready.bye());
   // What the host has cost so far.
   if (debug) debug.pageHost = ready;
@@ -654,7 +668,13 @@ async function startPageHost(
     fast: observer.fast ? () => observer.fast!() : undefined,
     // The one way a panel may write the game's memory: called between frames (Dune uses it).
     between: observer.between ? (machine) => observer.between!(machine) : undefined,
-    views: () => latest,
+    views: () => {
+      if (!watched()) ready.catchUp();
+      return latest;
+    },
+    shownBy: (fn) => {
+      layerShows = fn;
+    },
     step: (delta) => void stepped?.step(delta),
     layoutZoom: (fn) => {
       layoutZoom = fn;
@@ -717,14 +737,14 @@ function keepFolderInStep(disk: KeyStore, folder: SavesFolder, gameId: string): 
 
 async function start(): Promise<void> {
   const style = document.createElement("style");
-  style.textContent = STYLE;
+  style.textContent = STYLE + LIST_STYLE;
   document.head.appendChild(style);
   const host = document.getElementById("game") as HTMLElement;
   // The panel page needs no ROM and no storage. "panels=1" is the address the player's
   // Display > Second screen > Panels: "In its own window" opens.
   const asked = new URLSearchParams(location.search);
   if (asked.get("panel") === "1" || asked.get("panels") === "1")
-    return mountPanelPage(host, panelsOf, { storeFor: panelPageStore(), picture: slotPicture(), hasTweaks });
+    return mountPanelPage(host, panelsOf, { storeFor: panelPageStore(), picture: slotPicture(), hasTweaks, whole });
   // Ask that the saves are never cleared to make room (a browser may otherwise; an app's WebView keeps them anyway).
   void navigator.storage?.persist?.().catch(() => false);
   const api = desktopApi();
@@ -737,6 +757,14 @@ async function start(): Promise<void> {
     unkept = true;
     console.warn("no IndexedDB: nothing will be kept after this page closes");
   }
+  // The Android app's saves folder, when the player turned it on.
+  let folder = api || unkept ? null : savesFolderOn();
+  // An import that stopped is put back or finished first of all: until then the saves may be a mixture.
+  const stopped = await recoverImport(disk, importSetting, folder);
+  if (stopped) {
+    if (stopped.failed) folder = null; // no mixture goes to other devices
+    await ask(dialogOf(`<form method="dialog"><p>${esc(importStoppedText(stopped))}</p><button class="psc-item">OK</button></form>`), 0);
+  }
   if (api && !(await copyOnce(openStore, disk))) {
     await ask(
       dialogOf(
@@ -745,9 +773,8 @@ async function start(): Promise<void> {
       0,
     );
   }
-  // The Android app's saves folder, when the player turned it on: put in step before anything reads a save.
-  let folder = api || unkept ? null : savesFolderOn();
   const ownDisk = disk;
+  // Put in step before anything reads a save.
   if (folder) {
     try {
       await syncFolder(disk, folder, localPlayed());
@@ -799,43 +826,66 @@ async function start(): Promise<void> {
     romKey = prepared.romKey;
     playStore = withLaunchedRom(store, romKey, prepared.rom);
   } else {
-    let games: StoredGame[];
-    try {
-      // After an app update each added game is looked at again from its own file: said, as it can take a while.
-      games = await storedGames(store, undefined, (done, total) => {
-        if (romFolder && total > 3)
-          host.innerHTML = `<main class="psc-page"><h1>Checking your games after the update</h1><p>${done + 1} of ${total}</p></main>`;
-      });
-    } catch {
-      return launchError(host, "", "Could not read the game list. Check folder access and reopen the app.");
+    const query = new URLSearchParams(location.search);
+    const copy = Number(query.get("copy") ?? 0) || 0;
+    // A game that never showed its picture last time is not started again by itself: the list opens and says so.
+    const problem = debug || unkept ? null : lastStart(location.search);
+    const play = unkept || problem ? null : query.get("play");
+    const found = play ? await storedGame(store, play, copy) : null;
+    if (found) ({ game, romKey } = found);
+    else {
+      let games: StoredGame[];
+      try {
+        games = await storedGames(store);
+      } catch {
+        return launchError(host, "", "Could not read the game list. Check folder access and reopen the app.");
+      }
+      // Nothing survives the next page without storage, the chosen ROM files included: no game can be reached.
+      if (unkept) return picker(host, store, NOT_KEPT, false, roms, romFolder);
+      const asksForList = new URLSearchParams(location.search).get("choose") === "1";
+      const page = pageFor(problem && games.length ? "?choose=1" : location.search, games);
+      if (problem && (page.kind === "chooser" || page.kind === "pick")) {
+        writeStart(localStorage, null);
+        if (page.kind === "chooser") chooser(host, page.games, { store, folder: !!romFolder });
+        else picker(host, store, "", false, roms, romFolder);
+        // The address of the game is let go, so that loading the page again stays on the list.
+        if (!asksForList) history.replaceState(null, "", "/?choose=1");
+        await tellProblem(problem, "", "OK");
+        return;
+      }
+      if (page.kind === "chooser") return chooser(host, page.games, { store, folder: !!romFolder });
+      if (page.kind === "pick") {
+        // Games added before whose files are not in today's ROM folder are not listed: say so once, where games are added.
+        const away = romFolder ? (await store.keys("game/")).length - games.length : 0;
+        const missing =
+          away > 0
+            ? roms?.folders?.().roms === ""
+              ? `${away} game${away === 1 ? "" : "s"} you added now ${away === 1 ? "loads" : "load"} from your ROM folder: choose the folder, then add ${away === 1 ? "it" : "them"} again. Saves are kept.`
+              : `${away} game${away === 1 ? " isn't" : "s aren't"} listed: ${away === 1 ? "its file is" : "their files are"} not in this ROM folder. Add ${away === 1 ? "it" : "them"} again to play; saves are kept.`
+            : "";
+        return picker(host, store, missing, games.length > 0, roms, romFolder);
+      }
+      if (page.kind === "saves" || page.kind === "about") pageFoot();
+      if (page.kind === "saves") return savesPage(host, api ? store : ownDisk, games.length > 0, folder);
+      if (page.kind === "about") return aboutPage(host, games.length > 0);
+      if (!page.game) {
+        const id = new URLSearchParams(location.search).get("play") ?? "";
+        const name = ALL_GAMES.find((g) => g.game.id === id)?.game.title ?? "That game";
+        return picker(host, store, `${name} is not on this device yet: choose its ROM file.`, games.length > 0, roms, romFolder);
+      }
+      game = page.game;
+      romKey = romKeyFor(game, copy);
     }
-    // Nothing survives the next page without storage, the chosen ROM files included: no game can be reached.
-    if (unkept) return picker(host, store, NOT_KEPT, false, roms, romFolder);
-    const page = pageFor(location.search, games);
-    if (page.kind === "chooser") return chooser(host, page.games, { store, folder: !!romFolder });
-    if (page.kind === "pick") {
-      // Games added before whose files are not in today's ROM folder are not listed: say so once, where games are added.
-      const away = romFolder ? (await store.keys("game/")).length - games.length : 0;
-      const missing =
-        away > 0
-          ? roms?.folders?.().roms === ""
-            ? `${away} game${away === 1 ? "" : "s"} you added now ${away === 1 ? "loads" : "load"} from your ROM folder: choose the folder, then add ${away === 1 ? "it" : "them"} again. Saves are kept.`
-            : `${away} game${away === 1 ? " isn't" : "s aren't"} listed: ${away === 1 ? "its file is" : "their files are"} not in this ROM folder. Add ${away === 1 ? "it" : "them"} again to play; saves are kept.`
-          : "";
-      return picker(host, store, missing, games.length > 0, roms, romFolder);
-    }
-    if (page.kind === "saves") return savesPage(host, api ? store : ownDisk, games.length > 0, folder);
-    if (page.kind === "about") return aboutPage(host, games.length > 0);
-    if (!page.game) {
-      const id = new URLSearchParams(location.search).get("play") ?? "";
-      const name = ALL_GAMES.find((g) => g.game.id === id)?.game.title ?? "That game";
-      return picker(host, store, `${name} is not on this device yet: choose its ROM file.`, games.length > 0, roms, romFolder);
-    }
-    game = page.game;
-    const copy = Number(new URLSearchParams(location.search).get("copy") ?? 0) || 0;
-    romKey = romKeyFor(game, copy);
   }
   const known = knownFor(game);
+  // Loads the game's own script before anything uses it.
+  try {
+    await wholeGame(known);
+  } catch {
+    return launchError(host, game.title, NOT_WHOLE);
+  }
+  const copyKept = game.copies?.find((c) => c.rom === romKey) ?? game.copies?.[0];
+  const starting = debug ? null : beginStart({ game: game.id, title: game.title, copy: (copyKept?.sum ?? "").slice(0, 8) }, launched);
   const panels = game.plain ? undefined : known.pagePanels;
   const gamePage = openGamePage();
   const { store: watched, remote } = startRemote(game, playStore, gamePage, !!panels);
@@ -849,6 +899,7 @@ async function start(): Promise<void> {
   const kept = tellingStore({ ...companion, set: (key, bytes) => (readOnly ? Promise.resolve() : companion.set(key, bytes)) }, () =>
     saveFailed(),
   );
+  starting?.step(STEPS.panels);
   const pageHost = panels ? await startPageHost(known, panels, playStore, kept, romKey, gamePage) : undefined;
   const transport = standInForServer(watched, game.id, romKey, pageHost?.feed);
   document.title = game.title;
@@ -894,6 +945,17 @@ async function start(): Promise<void> {
   let beside: { setChoice(choice: string): void } | null = null;
   // The shop helper's choice is kept per shape of screen, for every game (Display > Layout).
   const besideKey = pageHost ? `${BESIDE_SETTING}.${pageHost.shape}` : BESIDE_SETTING;
+  // One tall table over two screens, for a game that has it: offered only where there are two. Panel left and right step
+  // through its views while a second screen shows the panels.
+  const tall = known.game.tallTable
+    ? tallTable(
+        game.id,
+        gamePage.session,
+        twoDisplays === true,
+        () => (app ? twoDisplays === true : gamePage.heardPanels()),
+        () => player.boundTo("panelPrev"),
+      )
+    : null;
   const extraSettings = [
     // The dashboard beside the picture (margin.ts); only for a game that has one.
     ...(panels?.margin && pageHost
@@ -932,21 +994,37 @@ async function start(): Promise<void> {
           },
         ]
       : []),
-    ...(app ? refreshRateSettings(app) : []),
+    ...(app ? [...refreshRateSettings(app), ...screenSleepSettings(app)] : []),
     ...(app ? secondScreenSettings(app) : []),
     ...(panels?.displaySettings?.map((s) => ({ ...s, page: "second" as const })) ?? []),
+    ...(tall?.settings ?? []),
     ...layerSettings(panels, squaresFirst, squaresNote, panelKeys, () => overLayer),
   ];
+  starting?.step(STEPS.player);
   const player = mountPlayer(host, known.game, {
     storagePrefix: storagePrefix(game.id),
     canChangeGame: !launched,
     withoutSaving: () => {
       readOnly = true;
     },
+    playing: app ? (on) => tellPlaying(app, on) : undefined,
     layout: pageHost?.layout,
+    tall: tall?.place,
     extraSettings: extraSettings.length ? extraSettings : undefined,
     transport,
+    companion: pageHost?.feed,
   });
+  if (starting)
+    lookAt(() => {
+      const machine = player.machine?.() ?? null;
+      return {
+        frame: machine ? machine.frame : null,
+        lit: !!machine?.renderer && litPicture(machine.renderer.pixels),
+        menu: !!host.querySelector(".sfp-overlay:not([hidden])") || !!document.querySelector("dialog[open]") || !!player.paused?.(),
+        // The player's own words when it could not go on (session.ts, notice).
+        refused: !machine || machine.cpu.halted ? (host.querySelector('[data-id="notice"]:not([hidden])')?.textContent ?? "") : "",
+      };
+    });
   saveFailed = () => player.saveFailed();
   if (warnOnStart) saveFailed();
   remote.attach(player);
@@ -957,7 +1035,11 @@ async function start(): Promise<void> {
   if (pad) player.setAutoPad((machine, held) => pad(machine.ram, held));
   if (pad && pageHost?.fast) player.setAutoFast(pageHost.fast);
   // Panel left / right buttons: this page's own column steps itself; the panel page and the over layer hear it on the channel.
-  player.setPanelStep((delta) => {
+  player.setPanelStep((delta, alone) => {
+    if (tall && !overLayer?.isOpen() && panelsElsewhere(app, gamePage.heardPanels())) {
+      if (alone) tall.step(delta);
+      return;
+    }
     if (overLayer?.openOnStep()) return;
     pageHost?.step(delta);
     gamePage.post({ kind: "step", delta: delta > 0 ? 1 : -1, session: gamePage.session });
@@ -1013,6 +1095,7 @@ async function start(): Promise<void> {
     secondScreen: shownElsewhere,
     singleScreenTriggers,
   });
+  pageHost?.shownBy(() => !!overLayer?.isOpen());
   if (debug) debug.overLayer = overLayer;
   if (panels?.beside && pageHost) {
     const playerRoot = (host.querySelector(".sfp") as HTMLElement | null) ?? host;
@@ -1032,4 +1115,4 @@ async function start(): Promise<void> {
   }
 }
 
-void start();
+start().catch(startThrew);

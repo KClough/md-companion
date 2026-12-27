@@ -9,6 +9,7 @@
 
 import { s16, u16 } from "../shared/bytes.ts";
 import { abilityWords, damage, ELEMENTS, healing, isDamage, isHealing, onFoes, type Amount } from "./abilities.ts";
+import { outcomesOf, reach, type Outcome } from "./camp.ts";
 import { partyOf, RECORD, RECORD_BYTES } from "./bot/read.ts";
 import { letter, memberName } from "./panels.ts";
 import { itemAt, itemName, skillAt, skillName, techAt, techName, titled, type Ability } from "./romdata.ts";
@@ -25,6 +26,8 @@ const ITEM_LIST = 0x4152;
 const TOP_CURSOR = 0x41a0;
 const ROW_CURSOR = 0x41a2;
 const FOE_CURSOR = 0x41ac;
+/** Whom a cure is aimed at: a place on the game's picture, counted from the left. */
+const ALLY_CURSOR = 0x41b8;
 const TECH_CURSOR = 0x41ae;
 const SKILL_CURSOR = 0x41ba;
 const ITEM_CURSOR = 0x41c4;
@@ -91,6 +94,8 @@ export interface BattleView {
   party: FighterView[];
   /** The command under the cursor: whose, what, what it does, and the elements it strikes with. */
   choice?: { who: string; title: string; text: string; cost?: string; enough: boolean; strikes?: string[] };
+  /** The command under the cursor, when it cures or strengthens: what each member has now and after it. */
+  after?: Outcome[];
   combos: ComboLine[];
   /** For winning: experience for each member standing, and meseta. */
   reward: { exp: number; meseta: number };
@@ -133,11 +138,10 @@ function figure(ram: Uint8Array, base: number, attribute: number): number {
 /** How an element hurts a fighter: 0 not at all, 1 less, 2 as usual, 3 more, 4 much more (two bytes an element: its own, and the battle's). */
 const weakness = (ram: Uint8Array, base: number, element: number): number => ram[base + ELEMENTS_AT + (element - 1) * 2 + 1]!;
 
-/** What an ability (or, with none, a plain attack) does to the enemy whose record is at `foe`. */
-export function hits(rom: Uint8Array, ram: Uint8Array, member: number, foe: number, a: Ability | null, source: number): FoeView["hit"] {
+/** What an ability of this strength (or, with none, a plain attack) does to the enemy whose record is at `foe`. */
+export function hits(rom: Uint8Array, ram: Uint8Array, member: number, foe: number, a: Ability | null, attack: number): FoeView["hit"] {
   const elements = strikesWith(rom, ram, member, a);
   const weak = Math.max(...elements.map((e) => weakness(ram, foe, e)));
-  const attack = figure(ram, member, a ? source : 5);
   return { ...damage(attack, a?.power ?? 0, weak, figure(ram, foe, a ? a.against : 6)), immune: weak === 0 };
 }
 
@@ -148,7 +152,8 @@ interface Picked {
   enough: boolean;
   /** The ability itself, null for a plain attack, undefined for neither. */
   ability?: Ability | null;
-  source: number;
+  /** The figure it strikes or heals by: the user's own, or an item's. */
+  strength: number;
 }
 
 /** What the cursor is on for party slot `slot`, read from whichever list is open. */
@@ -165,13 +170,20 @@ function picked(rom: Uint8Array, ram: Uint8Array, slot: number, base: number, gu
       cost: `${a.cost} TP`,
       enough: u16(ram, base + 0x12) >= a.cost,
       ability: a,
-      source: 2,
+      strength: figure(ram, base, 2),
     };
   };
   const skill = (id: number, uses: number): Picked | null => {
     if (!id || id > 54) return null;
     const a = skillAt(rom, id);
-    return { title: skillName(rom, id), text: abilityWords(a), cost: `${uses} left`, enough: uses > 0, ability: a, source: a.cost };
+    return {
+      title: skillName(rom, id),
+      text: abilityWords(a),
+      cost: `${uses} left`,
+      enough: uses > 0,
+      ability: a,
+      strength: figure(ram, base, a.cost),
+    };
   };
   const item = (id: number): Picked | null => {
     if (!id || id > 160) return null;
@@ -182,21 +194,24 @@ function picked(rom: Uint8Array, ram: Uint8Array, slot: number, base: number, gu
         title: itemName(rom, id),
         text: gear ? "Nothing happens if it is used" : itemWords(it, id, false, guide),
         enough: true,
-        source: 0,
+        strength: 0,
       };
-    return { title: itemName(rom, id), text: gear ? abilityWords(it.use) : itemWords(it, id, false, guide), enough: true, source: 0 };
+    // The two the guild's jobs ask for are cures in name only.
+    const known = id !== 145 && id !== 147;
+    const text = gear ? abilityWords(it.use) : itemWords(it, id, false, guide);
+    return { title: itemName(rom, id), text, enough: true, ...(known ? { ability: it.use } : {}), strength: it.use.cost };
   };
-  const attack: Picked = { title: "Attack", text: "", enough: true, ability: null, source: 5 };
+  const attack: Picked = { title: "Attack", text: "", enough: true, ability: null, strength: figure(ram, base, 5) };
   if (list === LIST.row) {
     const row = at(ROW_CURSOR);
     if (row === 0) return attack;
     return (
       [
         null,
-        { title: "Techniques", text: "They cost TP.", enough: true, source: 0 },
-        { title: "Skills", text: "Each has a set number of uses. An inn fills them up.", enough: true, source: 0 },
-        { title: "Items", text: "Use something from the bag, or a worn piece that has a power.", enough: true, source: 0 },
-        { title: "Defend", text: "Takes less damage this round.", enough: true, source: 0 },
+        { title: "Techniques", text: "They cost TP.", enough: true, strength: 0 },
+        { title: "Skills", text: "Each has a set number of uses. An inn fills them up.", enough: true, strength: 0 },
+        { title: "Items", text: "Use something from the bag, or a worn piece that has a power.", enough: true, strength: 0 },
+        { title: "Defend", text: "Takes less damage this round.", enough: true, strength: 0 },
       ][row] ?? null
     );
   }
@@ -247,10 +262,8 @@ export function battleOf(
 
   const me = choosing ? RECORD + ids[asked]! * RECORD_BYTES : 0;
   const pick = choosing ? picked(rom, ram, asked, me, guide) : null;
-  // Forecasts only where they were checked against the running game: plain attacks and techniques
-  // (damage and healing). Skills and items get their words but no number.
-  const checked = pick && (pick.ability === null || pick.source === 2);
-  const hurts = checked && (pick.ability === null || (pick.ability && isDamage(pick.ability) && onFoes(pick.ability)));
+  // The sums are the cartridge's own, the same for techniques, skills and items: only the figure they go by differs.
+  const hurts = pick && (pick.ability === null || (pick.ability && isDamage(pick.ability) && onFoes(pick.ability)));
   const blocks = (a: Ability | null | undefined) => a && onFoes(a) && !isDamage(a);
 
   const foes: (FoeView & { x: number })[] = [];
@@ -283,7 +296,7 @@ export function battleOf(
       conditions: conditions(ram[s + STATUS_AT]!),
       ...turnOf(PARTY_SLOTS + n),
       ...(aimed ? { aimed } : {}),
-      ...(tried ? { hit: hits(rom, ram, me, s, pick!.ability ?? null, pick!.source) } : hurts ? { untried: true } : {}),
+      ...(tried ? { hit: hits(rom, ram, me, s, pick!.ability ?? null, pick!.strength) } : hurts ? { untried: true } : {}),
       ...(immune ? { hit: { low: 0, middle: 0, high: 0, immune: true } } : {}),
     });
   }
@@ -330,8 +343,8 @@ export function battleOf(
   let choice: BattleView["choice"];
   if (pick) {
     let text = pick.text;
-    const heal = checked && pick.ability && isHealing(pick.ability) && pick.ability.power;
-    if (heal) text = text.replace("Heals", `Heals about ${healing(figure(ram, me, 2), pick.ability!.power).middle} HP`);
+    if (pick.ability && pick.cost && isHealing(pick.ability) && pick.ability.power)
+      text = text.replace("Heals", `Heals about ${healing(pick.strength, pick.ability.power).middle} HP`);
     if (pick.ability === null) {
       const worn = ram[me + WORN_AT] ? itemAt(rom, ram[me + WORN_AT]!) : null;
       text = worn && (worn.kind === 2 || worn.kind === 4) ? "Weapon damage, all enemies" : "Weapon damage, one enemy";
@@ -346,6 +359,14 @@ export function battleOf(
     };
   } else if (!fighting && list === LIST.top && u16(ram, TOP_CURSOR) === 2) {
     choice = { who: "", title: "Run", text: "Try to get away. It can fail, and the enemies then act first.", enough: true };
+  }
+  let after: Outcome[] = [];
+  if (pick?.ability && !onFoes(pick.ability)) {
+    after = outcomesOf(ram, reach(pick.ability, ids[asked]!, ids), pick.ability, pick.strength, false);
+    if (list === LIST.ally) {
+      const aimed = ids[ON_SCREEN.filter((slot) => slot < ids.length)[u16(ram, ALLY_CURSOR)] ?? -1];
+      after = after.map((o) => (o.id === aimed ? { ...o, aimed: true as const } : o));
+    }
   }
   // The fighter acting now ($4142: 1 to 5 the party's places, 6 to 9 the enemies').
   let acting: BattleView["acting"];
@@ -364,6 +385,7 @@ export function battleOf(
     ...(acting ? { acting } : {}),
     party,
     ...(choice ? { choice } : {}),
+    ...(after.length ? { after } : {}),
     combos: combosOf(rom, ram),
     reward: {
       exp: each,

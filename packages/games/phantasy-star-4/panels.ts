@@ -24,11 +24,13 @@
 // Enemy names end in $FF. Current and maximum HP are at +$0E and +$10.
 
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import { isJapanese, kanaName, usualName } from "./japanese.ts";
 import {
   facing,
   hpMaxOf,
   hpOf,
   inBattle,
+  inGame,
   leaderX,
   leaderY,
   levelOf,
@@ -41,10 +43,11 @@ import {
   tpOf,
 } from "./bot/read.ts";
 import { Explored, viewCells } from "../shared/explored.ts";
+import type { MapCells } from "../shared/explored.ts";
 import type { PS4More } from "./screen.ts";
 import { decodeRuns, encodeRuns, Keeper } from "../shared/keptmap.ts";
 import type { KeptRecord } from "../shared/keptmap.ts";
-import { isMapMode, MapCopy, MODE_MAP, MODE_MAP_LOADING, ROUTINE_BATTLE_STARTING, ROUTINE_PLACE_NAME } from "./map.ts";
+import { isMapMode, MapCopy, MODE_MAP, MODE_MAP_LOADING, ROUTINE_BATTLE_STARTING, ROUTINE_PLACE_NAME, sameBytes } from "./map.ts";
 import { u16 as word } from "../shared/bytes.ts";
 import { goalReader } from "./goals.ts";
 import { shopPlace, shopView, type ShopView } from "./shop.ts";
@@ -104,15 +107,17 @@ const ENEMY_STATS = 0x4200;
 const ENEMY_STATS_END = 0x4400;
 const ENEMY_NAME_BYTES = 14;
 
-/** The enemies of the battle under way, in the game's order. Pure; call only in battle. */
-export function enemiesView(ram: Uint8Array): EnemyView[] {
+/** The enemies of the battle under way, in the game's order. Pure; call only in battle. `japanese`: the ROM is a Japanese copy. */
+export function enemiesView(ram: Uint8Array, japanese = false): EnemyView[] {
   const out: EnemyView[] = [];
   for (let n = 0; n < ENEMY_SLOTS; n++) {
     const fighter = ENEMY_FIGHTERS + n * FIGHTER_BYTES;
     const stats = word(ram, fighter + FIGHTER_STATS_AT);
     if (word(ram, fighter) === 0 || stats < ENEMY_STATS || stats >= ENEMY_STATS_END) continue;
-    let name = "";
-    for (let i = 0; i < ENEMY_NAME_BYTES && ram[stats + i] !== 0xff && ram[stats + i] !== NAME_END; i++) name += letter(ram[stats + i]);
+    let length = 0;
+    while (length < ENEMY_NAME_BYTES && ram[stats + length] !== 0xff && ram[stats + length] !== NAME_END) length++;
+    const codes = ram.subarray(stats, stats + length);
+    const name = japanese ? kanaName(codes) : Array.from(codes, letter).join("");
     // The game keeps hit points signed: a killing blow larger than what was left goes below zero, shown as 0.
     out.push({
       name: name.trim() || `Enemy ${out.length + 1}`,
@@ -144,6 +149,11 @@ export interface AreaView {
   height: number;
   /** One character per cell, row by row: 0 unseen, 1 open, 2 blocked, 3 a way in or out (stairs, an entrance), 4 seen but whether it can be walked is not known, 5 seen and open but out of the party's reach (the black outside a building: the game marks it as it marks floor). */
   cells: string;
+  /**
+   * Changes whenever `cells` does. When it is present, `cells` is empty unless the cells are new or were asked for
+   * (shared/sentonce.ts).
+   */
+  cellsKey?: number;
   /** The cell the leader's feet are on. */
   party: { x: number; y: number; facing: number } | null;
   /** True on the open field, where a cell is a 16 x 16 block; false on a town or dungeon floor (8 x 8). */
@@ -171,16 +181,14 @@ export function letter(b: number): string {
   return " ";
 }
 
-export function memberName(ram: Uint8Array, id: number): string {
+/** A member's name as this copy of the game writes it; `japanese`: the ROM is a Japanese copy (japanese.ts). */
+export function memberName(ram: Uint8Array, id: number, japanese = false): string {
   const base = RECORD + id * RECORD_BYTES;
-  let name = "";
-  for (let i = 0; i < 7; i++) {
-    const b = ram[base + i];
-    if (b === NAME_END) break;
-    name += letter(b);
-  }
-  const trimmed = name.trim();
-  return trimmed || String(id);
+  let length = 0;
+  while (length < 7 && ram[base + length] !== NAME_END) length++;
+  const codes = ram.subarray(base, base + length);
+  if (japanese) return kanaName(codes) || usualName(id);
+  return Array.from(codes, letter).join("").trim() || String(id);
 }
 
 /** Experience still needed for the next level of member `id`: null at the top level, undefined when unknown. */
@@ -223,18 +231,23 @@ export function nextLevelReader(rom: Uint8Array | null | undefined): NextLevel |
   };
 }
 
-/** The party, in party order, from one work-RAM snapshot; `next` (from nextLevelReader) adds the experience still needed. */
-export function partyView(ram: Uint8Array, next: NextLevel | null = null): MemberView[] {
+/**
+ * The party, in party order, from one work-RAM snapshot; `next` (from nextLevelReader) adds the
+ * experience still needed. `japanese`: the ROM is a Japanese copy, whose party is empty until the game
+ * has filled the records (for some seconds after power-on they and the list of members are all zeros).
+ */
+export function partyView(ram: Uint8Array, next: NextLevel | null = null, japanese = false): MemberView[] {
   const ids = partyOf(ram);
   const hp = hpOf(ram);
   const hpMax = hpMaxOf(ram);
   const tp = tpOf(ram);
   const level = levelOf(ram);
+  if (japanese && level.includes(0)) return [];
   return ids.map((id, i) => {
     const base = RECORD + id * RECORD_BYTES;
     const status = ram[base + STATUS_AT];
     return {
-      name: memberName(ram, id),
+      name: memberName(ram, id, japanese),
       level: level[i],
       hp: hp[i],
       hpMax: hpMax[i],
@@ -351,6 +364,26 @@ export function blockMask(copy: MapCopy, layer: number, bx: number, by: number):
 export const isClosed = (mask: number): boolean => mask >= 8 && mask <= 12;
 export const isWay = (mask: number): boolean => mask === 1;
 
+interface Floor {
+  map: number;
+  /** The size in blocks. */
+  bw: number;
+  bh: number;
+  /** The layer with the collision flags: its number, size and layout, and the chunks. */
+  cl: number;
+  columns: number;
+  rows: number;
+  layout: Uint8Array;
+  chunks: Uint8Array;
+  closed: Uint8Array;
+  way: Uint8Array;
+  reach: Uint8Array | null;
+  /** The explored squares, and their version, that `cells` was made from. */
+  grid: MapCells | undefined;
+  version: number;
+  cells: string | null;
+}
+
 /** One open field's blocks: 0 not seen, 1 open, 2 closed, 3 a way in. */
 const DIGITS = ["0", "1", "2", "3"];
 
@@ -415,6 +448,8 @@ export class AreaBook {
   private fieldBand: Uint8Array | null = null;
   /** The last field view's text, kept while nothing changed (the string is 64 K characters). */
   private fieldText = { map: -1, version: -1, cells: "" };
+  /** The town or dungeon floor last read, with what it was made from. */
+  private floor: Floor | null = null;
 
   observe(ram: Uint8Array): AreaView {
     this.copy.take(ram);
@@ -431,32 +466,9 @@ export class AreaBook {
     if (seen && this.explored.mark(map, width, height, seen)) this.edits++;
     if (seen) this.mask?.mark(map, width, height, seen);
     const grid = (this.mask ?? this.explored).grid(map);
-    // Blocks: closed by the game's test, then open ones the party can walk to from its own block.
-    const bw = layer.columns << 1;
-    const bh = layer.rows << 1;
-    const cl = collisionLayer(ram);
-    const closed = new Uint8Array(bw * bh);
-    const way = new Uint8Array(bw * bh);
-    for (let by = 0; by < bh; by++)
-      for (let bx = 0; bx < bw; bx++) {
-        const mask = blockMask(this.copy, cl, bx, by);
-        closed[by * bw + bx] = isClosed(mask) ? 1 : 0;
-        way[by * bw + bx] = isWay(mask) ? 1 : 0;
-      }
     const px = leaderX(ram);
     const py = leaderY(ram) + FEET;
-    const reach = reachable(closed, bw, bh, Math.floor(px / BLOCK), Math.floor(py / BLOCK));
-    const cells = new Array<string>(width * height);
-    for (let y = 0; y < height; y++) {
-      for (let x = 0; x < width; x++) {
-        const i = y * width + x;
-        const b = (y >> 1) * bw + (x >> 1);
-        if (!grid || !grid.cells[i]) cells[i] = "0";
-        else if (closed[b]) cells[i] = "2";
-        else if (reach && !reach[b]) cells[i] = "5";
-        else cells[i] = way[b] ? "3" : "1";
-      }
-    }
+    const cells = this.floorCells(map, collisionLayer(ram), Math.floor(px / BLOCK), Math.floor(py / BLOCK), grid);
     const cx = Math.floor(px / 8);
     const cy = Math.floor(py / 8);
     const party = cx >= 0 && cy >= 0 && cx < width && cy < height ? { x: cx, y: cy, facing: facing(ram) } : null;
@@ -472,7 +484,7 @@ export class AreaBook {
       map,
       width,
       height,
-      cells: cells.join(""),
+      cells,
       party,
       field: false,
       cellPixels: 8,
@@ -481,6 +493,83 @@ export class AreaBook {
       ...(chestCount ? { chestCount } : {}),
     };
     return this.last;
+  }
+
+  /**
+   * A floor's `AreaView.cells` with the party on block (sx, sy). Each part is rebuilt only when what it is made from
+   * has changed.
+   */
+  private floorCells(map: number, cl: number, sx: number, sy: number, grid: MapCells | undefined): string {
+    const { chunks, layers } = this.copy;
+    const bw = layers[0].columns << 1;
+    const bh = layers[0].rows << 1;
+    const { columns, rows, layout } = layers[cl];
+    const version = (this.mask ?? this.explored).version;
+    let f = this.floor;
+    // Blocks: closed by the game's test, then open ones the party can walk to from its own block.
+    if (
+      !f ||
+      f.map !== map ||
+      f.bw !== bw ||
+      f.bh !== bh ||
+      f.cl !== cl ||
+      f.columns !== columns ||
+      f.rows !== rows ||
+      !sameBytes(f.layout, layout, layout.length) ||
+      !sameBytes(f.chunks, chunks, chunks.length)
+    ) {
+      const closed = new Uint8Array(bw * bh);
+      const way = new Uint8Array(bw * bh);
+      for (let by = 0; by < bh; by++)
+        for (let bx = 0; bx < bw; bx++) {
+          const mask = blockMask(this.copy, cl, bx, by);
+          closed[by * bw + bx] = isClosed(mask) ? 1 : 0;
+          way[by * bw + bx] = isWay(mask) ? 1 : 0;
+        }
+      const reach = reachable(closed, bw, bh, sx, sy);
+      f = {
+        map,
+        bw,
+        bh,
+        cl,
+        columns,
+        rows,
+        layout: layout.slice(),
+        chunks: chunks.slice(),
+        closed,
+        way,
+        reach,
+        grid,
+        version,
+        cells: null,
+      };
+      this.floor = f;
+    } else {
+      // The reachable part is the same from every block inside it.
+      const open = sx >= 0 && sy >= 0 && sx < bw && sy < bh && !f.closed[sy * bw + sx];
+      if (open ? !f.reach?.[sy * bw + sx] : f.reach) {
+        f.reach = open ? reachable(f.closed, bw, bh, sx, sy) : null;
+        f.cells = null;
+      }
+    }
+    if (f.cells !== null && f.grid === grid && f.version === version) return f.cells;
+    const { closed, way, reach } = f;
+    const width = bw << 1;
+    const height = bh << 1;
+    const cells = new Array<string>(width * height);
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        const i = y * width + x;
+        const b = (y >> 1) * bw + (x >> 1);
+        if (!grid?.cells[i]) cells[i] = "0";
+        else if (closed[b]) cells[i] = "2";
+        else if (reach && !reach[b]) cells[i] = "5";
+        else cells[i] = way[b] ? "3" : "1";
+      }
+    }
+    f.grid = grid;
+    f.version = version;
+    return (f.cells = cells.join(""));
   }
 
   /** The open field: blocks recorded while on screen, the party's block, and places entered. */
@@ -746,6 +835,7 @@ export function panelViews(
   const book = new AreaBook();
   const next = nextLevelReader(rom);
   const goal = goalReader(rom);
+  const japanese = isJapanese(rom);
   if (record) book.restore(record.kept);
   const keeper = record
     ? new Keeper(
@@ -756,13 +846,13 @@ export function panelViews(
     : null;
   const observe = (ram: Uint8Array): PanelViews => {
     const scene = sceneOf(ram);
-    const views: PanelViews = { party: partyView(ram, next), area: book.observe(ram), scene };
+    const views: PanelViews = { party: inGame(ram) ? partyView(ram, next, japanese) : [], area: book.observe(ram), scene };
     const shop = shopView(ram, rom);
     if (shop) views.shop = shop;
     const place = shop ? shopPlace(ram, rom) : null;
     if (place) views.shopPlace = place;
     // While the battle is only starting (map mode, routine 20) the enemy records still hold the last battle's.
-    if (scene === "battle") views.enemies = modeOf(ram) === MODE_MAP ? [] : enemiesView(ram);
+    if (scene === "battle") views.enemies = modeOf(ram) === MODE_MAP ? [] : enemiesView(ram, japanese);
     // Shown in a menu too (the Start menu), not in battle.
     if (scene !== "battle" && goal) views.goal = goal(ram);
     const mode = modeOf(ram);

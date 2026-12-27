@@ -7,6 +7,7 @@
 // others are in savepages.ts, settingpages.ts, controlpages.ts and infopages.ts, and what they
 // share in pagekit.ts.
 
+import { autoToContinue } from "./autosave.ts";
 import { OFF_ON, VOLUME } from "./choices.ts";
 import { quitAction, savedWhen, saveStatesPageItems } from "./menu.ts";
 import type { MenuItem, MenuPage } from "./menu.ts";
@@ -94,8 +95,8 @@ function gamePage(v: PageView): MenuPage {
   const { choice, underGame, slotThumb, undoRows } = pageHelpers(v);
   const items: MenuItem[] = [{ id: "resume", label: "Resume", kind: "action", hint: "Back to the game." }];
   // On the title screen, with an autosave there, the obvious thing to do is to carry on.
-  if (atTitle() && autos.length) {
-    const last = autos[0];
+  const last = autoToContinue(autos);
+  if (atTitle() && last) {
     items.push({
       id: "continue",
       label: "Continue from autosave",

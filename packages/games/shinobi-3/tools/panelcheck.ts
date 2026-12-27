@@ -19,7 +19,7 @@ const rom = readFileSync(findGames().find((g) => g.known.game.id === game.id)!.p
 const messages = ["forest", "watery-cave", "samurai", "round-four-demo"].map((name) => {
   const m = new Genesis(rom, { sound: true });
   m.restore(decodeState(readFileSync(join(states, name + ".state"))) as ReturnType<typeof m.snapshot>);
-  const logic = open();
+  const logic = open({ rom, kept: {}, keep() {}, store: null });
   const watch = game.watch!(m, {
     push(kind, fields, data) {
       logic.event!({ kind, fields, frame: m.frame, data: Uint8Array.from(data ?? []) });
@@ -74,7 +74,7 @@ try {
     { windowsHide: true, timeout: 90000, maxBuffer: 4000000 },
   );
   const rows = JSON.parse(stdout.match(/RESULT(\[.*\])END/)?.[1] ?? "[]");
-  assert.equal(rows.length, 32);
+  assert.equal(rows.length, 64);
   for (const row of rows) {
     if (row.width === 1280) assert.deepEqual(row.overflow, [], JSON.stringify(row));
     if (row.setting === "game") assert.equal(row.scale, "4,5", JSON.stringify(row));

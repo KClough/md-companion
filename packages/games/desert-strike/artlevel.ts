@@ -82,6 +82,23 @@ export function buildLevelArt(
   clock: () => number = () => Date.now(),
 ): LevelArt | null {
   const started = clock();
+  const steps = levelArtSteps(rom, facts, campaign, ram, structures);
+  let step = steps.next();
+  while (!step.done) step = steps.next();
+  return step.value && { ...step.value, ms: clock() - started };
+}
+
+/**
+ * The same in small steps, for a caller that must not hold the game up: it yields about every millisecond, and the
+ * last step returns the picture. Work RAM is read only before the first `yield`.
+ */
+export function* levelArtSteps(
+  rom: Uint8Array,
+  facts: StrikeFacts,
+  campaign: number,
+  ram: Uint8Array,
+  structures: Structure[],
+): Generator<undefined, Omit<LevelArt, "ms"> | null> {
   if (!facts.sets || campaign < 0 || campaign >= facts.campaigns) return null;
   const header = long(rom, facts.levelList + campaign * 4);
   if (header < 0x200 || header + 0x66 > rom.length) return null;
@@ -167,21 +184,38 @@ export function buildLevelArt(
       }
     }
   };
-  for (const [p, x0, y0] of places.list) piece(p, x0, y0, true);
-  for (const s of structures) if (s.present) piece(s.piece, s.cellX, s.cellY, false, s.attribute);
+  for (const [p, x0, y0] of places.list) {
+    piece(p, x0, y0, true);
+    yield;
+  }
+  for (const s of structures) {
+    if (!s.present) continue;
+    piece(s.piece, s.cellX, s.cellY, false, s.attribute);
+    yield;
+  }
 
   const cellsX = pw >> 3;
   const cellsY = ph >> 3;
   const grid = new Uint16Array(cellsX * cellsY);
   let tiles = new Uint8Array(256 * 64);
   let tileCount = 0;
-  const seen = new Map<string, number>();
+  // The tiles kept, by a hash of their pixels. Tiles with the same hash are compared pixel by pixel.
+  const bySum = new Map<number, number[]>();
   const one = new Uint8Array(64);
+  const isOne = (index: number) => {
+    for (let i = 0; i < 64; i++) if (tiles[index * 64 + i] !== one[i]) return false;
+    return true;
+  };
   for (let cy = 0; cy < cellsY; cy++) {
+    if (cy % 4 === 0) yield;
     for (let cx = 0; cx < cellsX; cx++) {
-      for (let y = 0; y < 8; y++) one.set(px.subarray((cy * 8 + y) * pw + cx * 8, (cy * 8 + y) * pw + cx * 8 + 8), y * 8);
-      const key = String.fromCharCode(...one);
-      let index = seen.get(key);
+      let sum = 0;
+      for (let y = 0; y < 8; y++) {
+        const from = (cy * 8 + y) * pw + cx * 8;
+        for (let x = 0; x < 8; x++) sum = (Math.imul(sum, 31) + (one[y * 8 + x] = px[from + x])) | 0;
+      }
+      const alike = bySum.get(sum);
+      let index = alike?.find(isOne);
       if (index === undefined) {
         if (tileCount >= 0xffff) return null;
         index = tileCount++;
@@ -191,11 +225,13 @@ export function buildLevelArt(
           tiles = grown;
         }
         tiles.set(one, index * 64);
-        seen.set(key, index);
+        if (alike) alike.push(index);
+        else bySum.set(sum, [index]);
       }
       grid[cy * cellsX + cx] = index;
     }
   }
+  yield;
   const key = artKey(campaign, structures);
   const picture: ArtMapPicture = {
     key,
@@ -210,5 +246,5 @@ export function buildLevelArt(
     shadowHighlight: false,
   };
   const bytes = encodeArtMap(picture);
-  return { key, width: pw, height: ph, scale: 8 / ART_CELL, bytes, ms: clock() - started };
+  return { key, width: pw, height: ph, scale: 8 / ART_CELL, bytes };
 }

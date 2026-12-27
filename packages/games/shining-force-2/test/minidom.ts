@@ -32,9 +32,13 @@ export class Text {
   }
 }
 
+const calls: Record<string, (...a: number[]) => unknown> = {
+  measureText: () => ({ width: 0 }),
+  createImageData: (width, height) => ({ data: new Uint8ClampedArray(4 * width * height), width, height }),
+};
 /** A canvas context whose every call does nothing and returns nothing useful. */
 const noContext = new Proxy({} as Record<string, unknown>, {
-  get: (t, k) => (k in t ? t[k as string] : k === "measureText" ? () => ({ width: 0 }) : () => undefined),
+  get: (t, k) => (k in t ? t[k as string] : (calls[k as string] ?? (() => undefined))),
   set: () => true,
 });
 
@@ -43,9 +47,19 @@ export class El {
   parent: El | null = null;
   nodes: (El | Text)[] = [];
   attrs = new Map<string, string>();
-  style: Record<string, string> & { setProperty(k: string, v: string): void } = Object.assign(Object.create(null), {
+  style: Record<string, string> & {
+    setProperty(k: string, v: string): void;
+    getPropertyValue(k: string): string;
+    removeProperty(k: string): void;
+  } = Object.assign(Object.create(null), {
     setProperty(this: Record<string, string>, k: string, v: string) {
       this[k] = v;
+    },
+    getPropertyValue(this: Record<string, string>, k: string) {
+      return this[k] ?? "";
+    },
+    removeProperty(this: Record<string, string>, k: string) {
+      delete this[k];
     },
   });
   value = "";
@@ -233,6 +247,8 @@ export class El {
 
 /** One compound selector (`button.rc[data-g="x"]`, `#id`, `*`) against one element. */
 function matchOne(e: El, s: string): boolean {
+  const not = /^(.*):not\(([^()]+)\)$/.exec(s);
+  if (not) return (!not[1] || matchOne(e, not[1])) && !matchOne(e, not[2]);
   const m = /^([a-zA-Z*][\w-]*)?((?:[.#][\w-]+|\[[^\]]+\])*)$/.exec(s);
   if (!m) throw new Error(`selector not handled: ${s}`);
   if (m[1] && m[1] !== "*" && e.tagName !== m[1].toUpperCase()) return false;
@@ -243,7 +259,7 @@ function matchOne(e: El, s: string): boolean {
       if (e.id !== part.slice(1)) return false;
     } else {
       const [k, v] = part.slice(1, -1).split("=");
-      if (!e.attrs.has(k)) return false;
+      if (!(k === "hidden" ? e.hidden || e.attrs.has(k) : e.attrs.has(k))) return false;
       if (v !== undefined && e.attrs.get(k) !== v.replace(/^["']|["']$/g, "")) return false;
     }
   }

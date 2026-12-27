@@ -75,10 +75,9 @@ test("the views carry the scene only while the game is delivering", async () => 
   assert.equal(page.views().scene, null, "no deliveries for 10 s: nothing to follow");
 });
 
-test("the five panels' tab names fit beside Saves: six letters at most", () => {
+test("the seven panels' names: the first five as they were", () => {
   const titles = pagePanels.panels.map((p) => p.title);
-  assert.deepEqual(titles, ["Map", "Battle", "Force", "Items", "Log"]);
-  assert.ok(titles.every((t) => t.length <= 6));
+  assert.deepEqual(titles, ["Map", "Battle", "Force", "Promotion", "Items", "Goals", "Log"]);
 });
 
 const recap = {

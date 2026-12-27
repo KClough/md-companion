@@ -16,7 +16,7 @@ import { buttons, opening } from "../opening.ts";
 import { SHORT_OPENING } from "../houserules.ts";
 import { status, enemyMeter } from "../status.ts";
 import { pagePanels, rows } from "../companion/pagepanels.ts";
-import { titleFont, windowStyle } from "../gamestyle.ts";
+import { METER, titleFont, windowStyle } from "../gamestyle.ts";
 import { GAME_STYLE_EVENT } from "../../shared/gamestyle.ts";
 import { wideView, placeStatus, playCamera, cameraRange } from "../wideview.ts";
 import { patchFits, patchesOverlap } from "../../../machine/src/patch.ts";
@@ -149,10 +149,12 @@ test("buttons reach every stage with no patches, the live window, two kinds of f
     const rules = wideView(m);
     const rt = m.renderer!;
     rules.viewWidth = 640;
-    const panel = pagePanels.open!({ rom, kept: {}, keep() {} });
+    let enemy = 0;
+    let styled = false;
     const watcher = game.watch!(m, {
       push(kind, fields) {
-        panel.event!({ frame: m.frame, kind, fields, data: new Uint8Array() });
+        if (kind === METER) enemy = Number(fields.enemy);
+        if (kind === GAME_STYLE_EVENT) styled = true;
       },
     });
     function frame(mask: number) {
@@ -169,8 +171,8 @@ test("buttons reach every stage with no patches, the live window, two kinds of f
       }
     }
     assert.deepEqual(m.patchIds(), []);
-    const s = panel.observe(m.ram);
-    assert.ok(s.on && s.gameStyle);
+    const s = status(m.ram, enemy);
+    assert.ok(s.on && styled);
     assert.deepEqual(
       [s.character, s.stage, s.area, s.health, s.jewels, s.enemy],
       [n === 1 ? "John Morris" : "Eric Lecarde", n, 1, 80, 0, 0],
@@ -391,7 +393,6 @@ test("the two squares clear the moved window at 16:9 and 16:10", { skip, timeout
           touch: true,
           count: pagePanels.panels.length + 1,
           picture: { left, right: width - left, gamePx: scale },
-          inset: 0,
           ...pagePanels.oneScreenTabs,
         });
         assert.ok(tabs);
@@ -538,7 +539,8 @@ test("a position loaded before the title showed still gets the Game theme", { sk
   m.restore(before.snapshot());
   const kinds: string[] = [];
   const watcher = game.watch!(m, { push: (kind) => kinds.push(kind) });
-  for (let f = 0; f < 30; f++) {
+  // The hidden console runs four frames for each live one, and shows the letters by its 100th.
+  for (let f = 0; f < 60; f++) {
     m.runFrame();
     watcher.afterFrame();
   }

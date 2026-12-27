@@ -9,10 +9,13 @@ import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { u16 } from "../../shared/bytes.ts";
+import { pixelAspect, placePicture } from "../../../player/filters.ts";
+import { tabLayout } from "../../../standalone/overlayer.ts";
 import { RAM, readPlayState } from "../level.ts";
 import { game } from "../module.ts";
-import { unpackPieceTiles } from "../sprites.ts";
-import { overlapMismatches, type ToeJamWideView } from "../wideview.ts";
+import { pagePanels } from "../pagepanels.ts";
+import { unpackPieceTiles, unpackRuns } from "../sprites.ts";
+import { BASE_TILE_TABLE, mapCellEntry, overlapMismatches, type ToeJamWideView } from "../wideview.ts";
 
 const romFile = findGames().find((g) => g.known.game.id === game.id && g.identity.support === "supported")?.path;
 
@@ -70,6 +73,36 @@ test("unpackPieceTiles decodes 4-column RLE and raw 4bpp streams", () => {
   assert.deepEqual(rawOut, raw);
 });
 
+test("unpackRuns decodes the plain run-length stream", () => {
+  // Three bytes as they are, 5 blanks, 20 of $AB, 4 of $FF.
+  const stream = new Uint8Array([0x03, 1, 2, 3, 0xbb, 0xec, 0xab, 0x44]);
+  const out = new Uint8Array(32);
+  assert.equal(unpackRuns(stream, 0, 1, out, 0), true);
+  assert.deepEqual([...out], [1, 2, 3, ...Array(5).fill(0), ...Array(20).fill(0xab), ...Array(4).fill(0xff)]);
+  assert.equal(unpackRuns(stream.subarray(0, 5), 0, 1, out, 0), false, "a stream cut short");
+});
+
+test("past the map's border lies the sea on Levels 1 and 26, and nothing on the others", () => {
+  const rom = new Uint8Array(0x100000);
+  rom[BASE_TILE_TABLE + 0x5200 + 1] = 7; // the sea tile's first cell
+  const ram = new Uint8Array(0x10000);
+  for (const [level, entry] of [
+    [1, 0x8007],
+    [2, 0x8000],
+    [25, 0x8000],
+    [26, 0x8007],
+  ]) {
+    ram[RAM.p1MapLevel] = level;
+    for (const [x, y] of [
+      [0, 8],
+      [20 * 16, 8],
+      [16, 0],
+      [16, 27 * 8],
+    ])
+      assert.equal(mapCellEntry(rom, ram, x, y), entry, `level ${level}`);
+  }
+});
+
 test("live ROM: wide view matches Plane A overlap, fills all four margins, draws far objects, falls back on menus/elevator, and preserves RAM", {
   skip: !romFile ? "no ToeJam & Earl (US REV00) ROM" : false,
 }, () => {
@@ -109,6 +142,10 @@ test("live ROM: wide view matches Plane A overlap, fills all four margins, draws
   assert.ok(nonBlackPixels(px, 512, 416, 32, 512, 256) > 500, "right margin drawn");
   assert.ok(nonBlackPixels(px, 512, 96, 0, 416, 32) > 500, "top margin drawn");
   assert.ok(nonBlackPixels(px, 512, 96, 256, 416, 288) > 500, "bottom margin drawn");
+  // The status bar's halves stand on the picture's edge, without the empty lines the console has under them.
+  assert.ok(nonBlackPixels(px, 512, 0, 287, 168, 288) > 160, "the bar's left half reaches the last line");
+  assert.ok(nonBlackPixels(px, 512, 360, 287, 512, 288) > 140, "the bar's right half reaches the last line");
+  assert.ok(nonBlackPixels(px, 512, 0, 256, 168, 257) > 160, "the bar's first line is there too");
 
   const level1Start = m.snapshot();
 
@@ -220,4 +257,36 @@ test("live ROM: two players on one shared screen get the wide view; split screen
   for (let i = 0; i < 12 && m.ram[RAM.splitScreen]; i++) press(m, BTN_RIGHT, 60, 5, wv);
   press(m, 0, 0, 60, wv);
   shared();
+});
+
+test("on one screen the panel squares keep right of the level numbers of a two-player split", () => {
+  // The split fills the console's own picture; its level numbers reach game pixel 306 (two digits).
+  const screens = [
+    { name: "a handheld of 1080 rows", width: 854, height: 480, dpr: 2.25, touch: true },
+    { name: "a phone on its side", width: 844, height: 390, dpr: 3, touch: true },
+    { name: "1280 x 720", width: 1280, height: 720, dpr: 1, touch: true },
+    { name: "1280 x 800", width: 1280, height: 800, dpr: 1, touch: true },
+    { name: "1920 x 1080", width: 1920, height: 1080, dpr: 1, touch: false },
+    { name: "1920 x 1200", width: 1920, height: 1200, dpr: 1, touch: false },
+  ];
+  for (const s of screens)
+    for (const shape of ["tv", "square"]) {
+      const p = placePicture({
+        stageWidth: s.width,
+        stageHeight: s.height,
+        srcWidth: 320,
+        srcHeight: 224,
+        dpr: s.dpr,
+        scaling: "fit",
+        chosenZoom: 0,
+        pixelAspect: pixelAspect(shape, 320),
+      });
+      const left = (s.width - p.cssWidth) / 2;
+      const gamePx = p.cssWidth / 320;
+      const { clear, side, top } = pagePanels.oneScreenTabs!;
+      const picture = { left, right: left + p.cssWidth, gamePx };
+      const t = tabLayout({ ...s, count: pagePanels.panels.length + 1, picture, clear, side, top })!;
+      assert.ok((t.x - left) / gamePx >= 306, `${s.name}, ${shape}: the squares start at game pixel ${(t.x - left) / gamePx}`);
+      assert.ok(t.x + t.side <= s.width, `${s.name}, ${shape}: the squares stay on the screen`);
+    }
 });

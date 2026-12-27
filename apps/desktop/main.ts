@@ -20,11 +20,14 @@ import {
   type BrowserWindowConstructorOptions,
   type WebContents,
 } from "electron";
-import { CHROMIUM_FOLDER, FOLDER_KEYS, portableDir } from "./cfg.ts";
+import { CFG_NAME, CHROMIUM_FOLDER, FOLDER_KEYS, portableDir } from "./cfg.ts";
 import type { FolderKey } from "./cfg.ts";
-import { FileStore, readRomFile, listRomFiles, safeBytes, safeKey, STORE_BYTES_MAX } from "./files.ts";
+import { storeFor, readRomFile, listRomFiles, safeBytes, safeKey, STORE_BYTES_MAX } from "./files.ts";
 import { LaunchStaging, pickLaunchArg, serveLaunch } from "./launch.ts";
-import { IncompleteFolderCopy, NOT_WRITABLE, PageStore, tryOpenPortable } from "./portable.ts";
+import { copyOlder, declineOlder, DECK_FOLDER, finishBringing, isWaiting, olderToOffer } from "./older.ts";
+import { askView, copyingView, doneView, failedView, OLDER_PAGE, showView, stuckView, type OlderView } from "./olderpage.ts";
+import { IncompleteFolderCopy, isEmpty, NOT_WRITABLE, PageStore, tryOpenPortable } from "./portable.ts";
+import type { Portable } from "./portable.ts";
 import {
   APP_ORIGIN,
   APP_TITLE,
@@ -35,8 +38,10 @@ import {
   deckWindowAsked,
   fileInside,
   onSteamDeck,
+  onWayland,
   handheldPage,
   onSomeScreen,
+  PANEL_SIZE,
   panelPlace,
   panelWindowAllowed,
   staysInApp,
@@ -86,35 +91,42 @@ if (deck) app.commandLine.appendSwitch("force-device-scale-factor", "1");
 const handheld = deck || onSteamDeck(process.env);
 // The portable folder: mdcompanion.cfg and the folders it names (ROMs, Saves, Settings). It is the
 // folder the program was started from; `npm run desktop` names a development one (--portable-dir=),
-// and DESKTOP_USER_DATA a scratch one for a check. Nothing is read from anywhere else on the computer.
+// and DESKTOP_USER_DATA a scratch one for a check. Nothing is read from anywhere else on the computer,
+// but for an older folder beside a new one (older.ts).
 const override = process.env.DESKTOP_USER_DATA || null;
 const devDir = process.argv.find((arg) => arg.startsWith("--portable-dir="))?.slice("--portable-dir=".length) || null;
-const started = portableDir(process.env, process.execPath);
-const base = override ?? devDir ?? (deck ? join(started, "Deck test") : started);
-const opened = tryOpenPortable(base, romFolderArg());
-if (!opened) {
+const started = portableDir(process.execPath);
+const base = override ?? devDir ?? (deck ? join(started, DECK_FOLDER) : started);
+const firstStart = !existsSync(join(base, CFG_NAME));
+function open(): Portable {
+  const opened = tryOpenPortable(base, romFolderArg());
+  if (opened) return opened;
   // Shown as a box on Windows before the program is ready (on Linux it goes to the terminal), then nothing else starts.
   dialog.showErrorBox(APP_TITLE, NOT_WRITABLE);
   process.exit(1);
 }
-let portable = opened;
+let portable = open();
 const notes = [...portable.notes];
 // Chromium's own working files go in one plainly named folder in Settings, with no disk caches.
 app.setPath("userData", join(portable.dirs.settings, CHROMIUM_FOLDER));
 app.commandLine.appendSwitch("disable-http-cache");
 app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
-const pageStore = new PageStore(portable, () =>
-  dialog.showErrorBox(
-    APP_TITLE,
-    "Could not read or save settings or play time. Check settings.json, records.json, free space and folder access.",
-  ),
-);
+const readPageStore = () =>
+  new PageStore(portable, () =>
+    dialog.showErrorBox(
+      APP_TITLE,
+      "Could not read or save settings or play time. Check settings.json, records.json, free space and folder access.",
+    ),
+  );
+let pageStore = readPageStore();
 // One copy per profile: a second would write its older saves over the first one's.
 if (!app.requestSingleInstanceLock()) app.exit(0);
 const launch = new LaunchStaging();
 const initialArg = pickLaunchArg(process.argv, { defaultApp: Boolean(process.defaultApp), cwd: process.cwd() });
 let pendingLaunch = initialArg !== null ? launch.stageFile(initialArg) : null;
 let mainWin: BrowserWindow | null = null;
+// False while an older folder's saves are offered or moved in: nothing may be written over them then.
+let settled = true;
 app.on("second-instance", (_event, argv, workingDirectory) => {
   const arg = pickLaunchArg(argv, { defaultApp: Boolean(process.defaultApp), cwd: workingDirectory });
   const staged = arg !== null ? launch.stageFile(arg) : null;
@@ -122,7 +134,7 @@ app.on("second-instance", (_event, argv, workingDirectory) => {
     if (staged) pendingLaunch = staged;
     return;
   }
-  if (staged) void mainWin.loadURL(launch.url(staged.id));
+  if (staged) void saveNow(mainWin).then(() => mainWin?.loadURL(launch.url(staged.id)));
   if (mainWin.isMinimized()) mainWin.restore();
   mainWin.focus();
 });
@@ -286,6 +298,8 @@ function romFolderArg(): string | null {
 function placeForPanels(): BrowserWindowConstructorOptions {
   const game = BrowserWindow.getAllWindows()[0];
   if (!game) return {};
+  // An ordinary window there: the player drags it to the other screen, and F11 fills that screen.
+  if (onWayland(process.platform, process.env.XDG_SESSION_TYPE, app.commandLine.getSwitchValue("ozone-platform"))) return { ...PANEL_SIZE };
   const displays = screen
     .getAllDisplays()
     .map((d) => ({ id: d.id, x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height }));
@@ -293,6 +307,18 @@ function placeForPanels(): BrowserWindowConstructorOptions {
   const b = game.getBounds();
   return panelPlace(displays, on.id, { x: b.x, y: b.y, width: b.width, height: b.height });
 }
+
+/** The page writes what it still holds (a save of the last two seconds, the Exit state): asked before it goes, two seconds at most. */
+async function saveNow(win: BrowserWindow): Promise<void> {
+  const page = win.webContents;
+  if (page.isLoadingMainFrame() || !staysInApp(page.getURL())) return;
+  const done = page.executeJavaScript("window.megadriveSaveNow?.()").catch(() => undefined);
+  await Promise.race([done, new Promise((go) => setTimeout(go, 2000))]);
+}
+
+// True from the change to a Saves folder with saves of its own until the page has loaded again:
+// nothing the old page still writes may go over them.
+let outdated = false;
 
 function allowed(event: IpcMainEvent | IpcMainInvokeEvent): boolean {
   const source = event.sender;
@@ -317,7 +343,6 @@ function handleDesktop(channel: string, run: (event: IpcMainInvokeEvent, ...args
 }
 
 function wireBridge(): void {
-  let saves = new FileStore(portable.dirs.saves);
   const current = () => portable.dirs.roms;
   const folders = () => ({ ...portable.dirs, cfg: portable.cfgFile });
   onDesktop("desktop:folders", (event) => {
@@ -336,10 +361,28 @@ function wireBridge(): void {
     const dir = picked.filePaths[0];
     if (picked.canceled || !dir || !allowed(_event)) return null;
     try {
+      if (k === "saves" && relative(portable.dirs.saves, dir) === "") return null;
+      const others = k === "saves" && !isEmpty(dir);
+      if (others) {
+        const answer = await dialog.showMessageBox({
+          type: "question",
+          title: APP_TITLE,
+          message: "This folder already holds files. Use the saves in it?",
+          detail: "Nothing is copied, and the folder used until now keeps its saves. A game being played closes, so save in it first.",
+          buttons: ["Use this folder", "Cancel"],
+          defaultId: 1,
+          cancelId: 1,
+        });
+        if (answer.response !== 0 || !allowed(_event)) return null;
+      }
+      if (k === "saves" && mainWin) await saveNow(mainWin);
       const change = pageStore.changeFolder(k, dir);
       if (!change) return null;
       portable = change.portable;
-      saves = new FileStore(portable.dirs.saves);
+      if (others) {
+        outdated = true;
+        void mainWin?.loadURL(`${APP_ORIGIN}/`);
+      }
       return { folders: folders(), copied: change.copied };
     } catch (error) {
       dialog.showErrorBox(
@@ -352,12 +395,13 @@ function wireBridge(): void {
     }
   });
   onDesktop("desktop:page-storage", (event) => {
+    if (event.sender === mainWin?.webContents) outdated = false;
     // Only the first window copies the browser's storage in; a later one must not bring old values back.
     event.returnValue = { values: { ...portable.cfg.defaults, ...pageStore.all() }, fresh: pageStore.fresh };
     pageStore.fresh = false;
   });
   onDesktop("desktop:page-storage-set", (event, key: unknown, value: unknown) => {
-    if (typeof key !== "string" || key.length > 200 || (value !== null && typeof value !== "string")) return;
+    if (outdated || typeof key !== "string" || key.length > 200 || (value !== null && typeof value !== "string")) return;
     if (typeof value === "string" && value.length > STORE_BYTES_MAX) return;
     pageStore.set(key, value);
     for (const other of webContents.getAllWebContents())
@@ -380,7 +424,7 @@ function wireBridge(): void {
   // One file played once, as a frontend launch: nothing is added to the list and its path is not kept.
   handleDesktop("desktop:open-file", async (event) => {
     const picked = await dialog.showOpenDialog({
-      properties: ["openFile"],
+      properties: ["openFile", "dontAddToRecent"],
       title: APP_TITLE,
       filters: [{ name: "Game files", extensions: ["md", "gen", "bin", "smd", "sgd", "68k", "zip", "7z"] }],
     });
@@ -396,14 +440,18 @@ function wireBridge(): void {
   });
   handleDesktop("desktop:store-get", (_event, key: unknown) => {
     const safe = safeKey(key);
-    return safe ? saves.get(safe) : null;
+    return safe ? storeFor(safe, portable.dirs).get(safe) : null;
   });
   handleDesktop("desktop:store-set", (_event, key: unknown, bytes: unknown, savedAt: unknown) => {
     const safe = safeKey(key);
     const body = safeBytes(bytes, STORE_BYTES_MAX);
-    if (!safe || !body) return false;
+    if (outdated || !safe || !body) return false;
     try {
-      saves.set(safe, body, typeof savedAt === "number" && Number.isFinite(savedAt) && savedAt > 0 ? savedAt : undefined);
+      storeFor(safe, portable.dirs).set(
+        safe,
+        body,
+        typeof savedAt === "number" && Number.isFinite(savedAt) && savedAt > 0 ? savedAt : undefined,
+      );
       return true;
     } catch {
       return false;
@@ -411,13 +459,13 @@ function wireBridge(): void {
   });
   handleDesktop("desktop:store-delete", (_event, key: unknown) => {
     const safe = safeKey(key);
-    if (!safe) return false;
-    saves.delete(safe);
+    if (outdated || !safe) return false;
+    storeFor(safe, portable.dirs).delete(safe);
     return true;
   });
   handleDesktop("desktop:store-keys", (_event, prefix: unknown) => {
     if (typeof prefix !== "string" || prefix.includes("..") || prefix.includes("\\")) return [];
-    return saves.keys(prefix);
+    return storeFor(prefix, portable.dirs).keys(prefix);
   });
   onDesktop("desktop:version", (event) => {
     event.returnValue = app.getVersion();
@@ -431,9 +479,68 @@ function wireBridge(): void {
   });
 }
 
+/**
+ * An older MD Companion folder beside a new one: its saves are offered before anything else starts.
+ * The window has no bridge, and its answer comes back as a button's number. Closed without an answer,
+ * the program ends and asks again at the next start. Returns the window, closed once the game window is there.
+ */
+async function bringOlderSaves(): Promise<BrowserWindow | null> {
+  // The development window, a scratch folder and the Deck test window start as they are.
+  if (override || devDir || deck) return null;
+  const older = isWaiting(base) ? null : olderToOffer(portable, firstStart);
+  if (!older && !isWaiting(base)) return null;
+  settled = false;
+  const win = new BrowserWindow(
+    windowOptions({ ...DECK_SIZE, useContentSize: true, show: false, webPreferences: { ...webPreferences(), preload: undefined } }),
+  );
+  win.once("ready-to-show", () => win.show());
+  await win.loadURL(OLDER_PAGE);
+  // A window closed here never answers: the program is on its way out.
+  const show = (view: OlderView): Promise<number> =>
+    win.isDestroyed() ? new Promise(() => {}) : win.webContents.executeJavaScript(showView(view)).catch(() => new Promise(() => {}));
+  let done: OlderView | null = null;
+  if (older) {
+    let view = askView(older);
+    for (;;) {
+      if ((await show(view)) === 1) {
+        portable = declineOlder(portable);
+        notes.push("To bring older saves over later, unpack this version over the older folder.");
+        settled = true;
+        return win;
+      }
+      try {
+        void show(copyingView(0, 0));
+        done = doneView(older, await copyOlder(portable, older, (at, all) => void show(copyingView(at, all))));
+        break;
+      } catch (error) {
+        view = failedView(error);
+      }
+    }
+  }
+  // From here the copy counts. Until all of it is in place nothing else starts, now or at the next start.
+  for (;;) {
+    try {
+      finishBringing(base);
+      break;
+    } catch {
+      await show(stuckView());
+    }
+  }
+  portable = open();
+  pageStore = readPageStore();
+  settled = true;
+  if (done) await show(done);
+  // A Settings folder of the player's own holds the lock that keeps a second copy out: start again under it.
+  if (relative(join(portable.dirs.settings, CHROMIUM_FOLDER), app.getPath("userData")) !== "") {
+    app.relaunch();
+    app.exit(0);
+  }
+  return win;
+}
+
 app.on("web-contents-created", (_event, contents) => lock(contents));
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   // Disabling spelling alone still lets Chromium fetch a dictionary on first launch.
   session.defaultSession.setSpellCheckerLanguages([]);
   wireBridge();
@@ -448,9 +555,20 @@ app.whenReady().then(() => {
   session.defaultSession.setPermissionRequestHandler((contents, permission, callback, details) => {
     callback(owned.has(contents) && allowFullscreen(permission, deck, details.isMainFrame, details.requestingUrl));
   });
+  // A saves file or a test report: the page hears how its save dialog ended, as in the Android app.
+  session.defaultSession.on("will-download", (_event, item, contents) => {
+    const name = item.getFilename();
+    const answer = name.endsWith(".txt") ? "megadriveReportSaved" : name.endsWith(".json") ? "megadriveBackupSaved" : null;
+    if (!answer) return;
+    item.once("done", (_done, state) => {
+      const said = state === "completed" ? "ok" : state === "cancelled" ? "cancel" : "fail";
+      if (!contents.isDestroyed()) void contents.executeJavaScript(`window.${answer}?.("${said}")`).catch(() => undefined);
+    });
+  });
   protocol.handle("app", (request) => serve(request).catch(() => notFound()));
   if (!existsSync(join(wwwRoot, "index.html"))) console.error("The page build is missing.");
 
+  const asked = await bringOlderSaves();
   // The test window has a fixed size and remembers no place (the normal window's stays as it was).
   const saved = deck ? null : readBounds();
   const win = new BrowserWindow(
@@ -467,8 +585,18 @@ app.whenReady().then(() => {
   );
   mainWin = win;
   owned.add(win.webContents);
+  asked?.destroy();
   win.on("closed", () => {
     if (mainWin === win) mainWin = null;
+  });
+  let written = false;
+  win.on("close", (event) => {
+    if (written) return;
+    event.preventDefault();
+    void saveNow(win).then(() => {
+      written = true;
+      if (!win.isDestroyed()) win.close();
+    });
   });
   let timer: ReturnType<typeof setTimeout> | undefined;
   const later = () => {
@@ -493,4 +621,6 @@ app.whenReady().then(() => {
 });
 
 app.on("window-all-closed", () => app.quit());
-app.on("will-quit", () => pageStore.flush());
+app.on("will-quit", () => {
+  if (settled) pageStore.flush();
+});

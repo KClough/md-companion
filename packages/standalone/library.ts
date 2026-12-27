@@ -7,12 +7,18 @@ import { ALL_GAMES, GAMES } from "../games/index.ts";
 import type { KnownGame } from "../games/index.ts";
 import { cartridgeImage } from "../games/romfile.ts";
 import { classify, featureTag, plainKnown } from "../games/copies.ts";
+import { isMegaDriveRom } from "../games/identify.ts";
+import { classifyFacts, factsOf } from "../games/facts.ts";
+import type { CopyFacts } from "../games/facts.ts";
+import { levelOf } from "../games/levels.ts";
+import { crc32, knownSums, sha1Hex } from "../machine/src/hash.ts";
+import type { Level } from "../games/levels.ts";
 import { byTitle } from "../player/chooser.ts";
 import { aboutInfo } from "../player/menu.ts";
-import { ArchiveError, archiveKind, baseName, romsFromArchive } from "../archive/index.ts";
-import { bestPerTitle, chooseRom, takenLine, titlePart } from "../archive/choose.ts";
+import { ArchiveError, archiveKind, baseName, filesOfSize, romsFromArchive } from "../archive/index.ts";
+import { bestPerTitle, chooseRom, takenLine } from "../archive/choose.ts";
 import type { Judged } from "../archive/choose.ts";
-import type { KeyStore } from "./routes.ts";
+import type { Entry, KeyStore } from "./routes.ts";
 
 /** One kept copy of a game. */
 export interface StoredCopy {
@@ -30,6 +36,10 @@ export interface StoredCopy {
   sum: string;
   /** The name of the file it was picked from. */
   file: string;
+  /** The app version whose rules the version, note, extras and rank here are; absent in an older record. */
+  by?: string;
+  /** What a later version recognises it by without its file; absent in an older record. */
+  facts?: CopyFacts;
 }
 
 export interface StoredGame {
@@ -52,9 +62,19 @@ export type Picked = { ok: true; game: StoredGame; copy: StoredCopy } | { ok: fa
  * any Mega Drive ROM is taken, a copy a game here recognises with that game's features, any other
  * with the plain player; recognised by contents, never by name. `name` is the file's name.
  */
-export function identifyPicked(file: Uint8Array, name = ""): Picked {
+export function identifyPicked(file: Uint8Array, name = "", by = aboutInfo().version): Picked {
   // An interleaved SMD file is looked at as the plain image inside it (that image is what is kept).
   const rom = cartridgeImage(file);
+  // Many games ask for the same sums: worked out once, and forgotten again, as a ROM that is played can change.
+  if (!knownSums.has(rom) && isMegaDriveRom(rom)) knownSums.set(rom, { sha1: sha1Hex(rom), crc32: crc32(rom) });
+  try {
+    return identified(rom, name, by);
+  } finally {
+    knownSums.delete(rom);
+  }
+}
+
+function identified(rom: Uint8Array, name: string, by: string): Picked {
   const c = classify(rom);
   if (!c.ok) return { ok: false, reason: c.reason };
   const k = c.copy;
@@ -66,6 +86,8 @@ export function identifyPicked(file: Uint8Array, name = ""): Picked {
     rank: k.rank,
     sum: k.identity.sha1 || k.id,
     file: name,
+    by,
+    facts: factsOf(rom, k),
   };
   const title = k.plain && name && !readableTitle(k.title) ? titleFromFile(name) || k.title : k.title;
   return { ok: true, game: { id: k.id, title, note: k.note, ...(k.plain ? { plain: true } : {}), copies: [copy] }, copy };
@@ -94,10 +116,15 @@ export function tagFor(game: StoredGame): string {
   return known && !game.plain ? featureTag(known, game.copies?.[0]?.extras !== false, false) : "";
 }
 
+/** The game's level for the list; none for a copy that gets none of the game's extras. */
+export function listLevel(game: StoredGame): Level | null {
+  return game.plain || game.copies?.[0]?.extras === false ? null : levelOf(game.id);
+}
+
 /** The games in the order the server finds them (the project's order in ALL_GAMES, then plain copies), of those stored. */
 export function inProjectOrder(games: StoredGame[]): StoredGame[] {
-  const order = ALL_GAMES.map((g) => g.game.id);
-  const at = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length);
+  const order = new Map(ALL_GAMES.map((g, i) => [g.game.id, i]));
+  const at = (id: string) => order.get(id) ?? order.size;
   return games
     .map((g, i) => ({ g, i }))
     .sort((a, b) => at(a.g.id) - at(b.g.id) || a.i - b.i)
@@ -111,44 +138,6 @@ export function inChooserOrder(games: StoredGame[]): StoredGame[] {
     (g) => g.title,
     (g) => g.id,
   );
-}
-
-/** A name as players write it, down to its letters and digits: "Addams Family, The" and "The Addams Family" are one. */
-function plainName(name: string): string {
-  return name
-    .toLowerCase()
-    .replace(/&/g, " and ")
-    .replace(/,\s*the\b/, "")
-    .replace(/^the\s+/, "")
-    .replace(/[^a-z0-9]+/g, "");
-}
-
-/**
- * Names collections give two of the games here that their own titles do not hold: Phantasy Star IV
- * under its subtitle (spelt both ways), and Beyond Oasis under its European name.
- */
-const ALSO_NAMED = ["Phantasy Star: The End of the Millennium", "Phantasy Star: The End of the Millenium", "The Story of Thor"];
-
-let extrasNames: { full: Set<string>; main: Set<string> } | null = null;
-
-/**
- * True when a file's name matches a game this app has its own features for. A hint for a list of
- * file names, read from the name alone: what a file is, is decided from its contents when it is added.
- * "Title - Subtitle" matches "Title: Subtitle" or a game called just "Title"; a different subtitle of
- * a series does not match.
- */
-export function likelyExtras(file: string): boolean {
-  if (!extrasNames) {
-    extrasNames = { full: new Set(ALSO_NAMED.map(plainName)), main: new Set() };
-    for (const { game } of GAMES)
-      for (const title of [game.title, ...game.title.split(" / ")]) {
-        extrasNames.full.add(plainName(title));
-        extrasNames.main.add(plainName(title.split(":")[0]));
-      }
-  }
-  const title = titlePart(file);
-  const whole = plainName(title);
-  return extrasNames.full.has(whole) || extrasNames.main.has(whole) || extrasNames.full.has(plainName(title.split(" - ")[0]));
 }
 
 /**
@@ -197,45 +186,110 @@ function copiesOf(game: StoredGame): StoredCopy[] {
 
 const encode = (game: StoredGame) => new TextEncoder().encode(JSON.stringify(game));
 
-/**
- * Each kept copy is looked at again from its ROM, so the list's note, version, extras and rank follow
- * today's identification rules, not the ones in force when the file was picked. A copy whose ROM
- * cannot be read or is no longer taken keeps its record. The record is written back only if it changed.
- * The ROMs are large, so storedGames does this once per app version (see REFRESHED).
- */
-async function refreshed(store: KeyStore, key: string, game: StoredGame): Promise<StoredGame> {
-  const copies: StoredCopy[] = [];
-  for (const c of game.copies ?? []) {
-    const bytes = (await store.get(c.rom))?.bytes;
-    const again = bytes ? identifyPicked(bytes) : null;
-    const { version, note, extras, rank } = again?.ok ? again.copy : c;
-    copies.push({ ...c, version, note, extras, rank });
-  }
-  const next = { ...game, note: copies[0]?.note ?? game.note, copies };
-  if (JSON.stringify(next) !== JSON.stringify(game)) await store.set(key, encode(next));
-  return next;
+/** What an app version says of a copy by its rules: all of a record that a later version may change (gamecheck.ts). */
+export type Said = Pick<StoredCopy, "version" | "note" | "extras" | "rank"> & {
+  facts?: CopyFacts;
+  /** The game it is, when it is one the app knows. */
+  is?: { id: string; title: string };
+};
+
+/** A ROM as its store has it, not opened yet: a file of the ROM folder (perhaps an archive), or an image the app keeps. */
+export interface RawRom {
+  /** The file's name; "" for an image the app keeps. */
+  name: string;
+  bytes: Uint8Array;
+  /** Which image of the file it is. */
+  want?: { crc: number; size: number };
 }
 
-/** The key of the app version the kept copies were last looked at under. */
-const REFRESHED = "meta/refreshed";
+/** What today's rules say of a copy, from what was kept of it; null when its file is needed. */
+export function lookAgain(facts: CopyFacts): Said | null {
+  const again = classifyFacts(facts);
+  if (!again?.ok) return null;
+  const { version, note, extras, rank, plain, id, title } = again.copy;
+  return { version, note, extras, rank, facts, ...(plain ? {} : { is: { id, title } }) };
+}
 
 /**
- * The games whose ROM is kept. A record from before copies were kept (its title the header's, its
- * note the long text) is looked at again once from its ROM and written back in today's form; every
- * copy kept is refreshed from today's rules too, once after each app update (refreshed).
+ * The same from the file itself; null when the image is not in it or is no longer taken. `pause` is
+ * waited for between the parts of the work (gamecheck.ts), none of which keeps the page long.
  */
-export async function storedGames(
-  store: KeyStore,
-  appVersion = aboutInfo().version,
-  /** Told as each game is looked at again after an app update, which reads its ROM: (games done, games in all). */
-  checking?: (done: number, total: number) => void,
-): Promise<StoredGame[]> {
+export async function recognise(raw: RawRom, by: string, pause: () => Promise<void> = async () => {}): Promise<Said | null> {
+  // An interleaved SMD file is 512 bytes longer than its image.
+  const { want } = raw;
+  const files = want ? await filesOfSize(raw.bytes, raw.name, [want.size, want.size + 512], pause, want.crc) : [raw.bytes];
+  for (const file of files) {
+    const image = cartridgeImage(file);
+    await pause();
+    const crc = crc32(image);
+    if (want && (image.length !== want.size || crc !== want.crc)) continue;
+    // The browser's own SHA-1 does not keep the page; where there is none, identifyPicked works it out.
+    const sum = await globalThis.crypto?.subtle?.digest("SHA-1", image as Uint8Array<ArrayBuffer>).catch(() => null);
+    await pause();
+    if (sum && isMegaDriveRom(image)) knownSums.set(image, { sha1: [...new Uint8Array(sum)].map((b) => hex2(b)).join(""), crc32: crc });
+    const again = identifyPicked(image, "", by);
+    if (!again.ok) return null;
+    const { game, copy } = again;
+    const { version, note, extras, rank, facts } = copy;
+    return { version, note, extras, rank, facts, ...(game.plain ? {} : { is: { id: game.id, title: game.title } }) };
+  }
+  return null;
+}
+const hex2 = (b: number) => b.toString(16).padStart(2, "0").toUpperCase();
+
+/**
+ * A game kept as nobody's (the plain player's) that a later version knows becomes that game: its
+ * record, its saves and what the companion wrote go to the game's own name, and `choices` does the
+ * same for what the page remembers. Its ROM stays where it is. Nothing is deleted: the saves also
+ * stay under the old name, and the old record moves to `replaced/`, last of all, so that a move cut
+ * short is done again. Returns false, with everything as it was, when the game is in the list
+ * already, or has other saves of its own that these would replace.
+ */
+export async function becomeKnown(store: KeyStore, old: StoredGame, now: StoredGame, choices: () => void): Promise<boolean> {
+  const key = `game/${now.id}`;
+  const there = await store.get(key);
+  if (there) {
+    const [copy] = copiesOf(JSON.parse(new TextDecoder().decode(there.bytes)) as StoredGame);
+    if (copy.rom !== now.copies?.[0].rom) return false;
+  } else {
+    const moves: [string, Entry][] = [];
+    for (const kind of ["save", "companion"]) {
+      const from = `${kind}/${old.id}/`;
+      for (const k of await store.keys(from)) {
+        const e = await store.get(k);
+        if (e) moves.push([`${kind}/${now.id}/${k.slice(from.length)}`, e]);
+      }
+    }
+    if (moves.length) {
+      const mine = new Map(moves);
+      for (const kind of ["save", "companion"])
+        for (const k of await store.keys(`${kind}/${now.id}/`)) {
+          const [a, b] = [mine.get(k)?.bytes, (await store.get(k))?.bytes];
+          if (!a || !b || a.length !== b.length || a.some((v, i) => v !== b[i])) return false;
+        }
+    }
+    for (const [k, e] of moves) await store.set(k, e.bytes, e.savedAt);
+    choices();
+    await store.set(key, encode(now));
+  }
+  await replacePlain(store, [old]);
+  return true;
+}
+
+/**
+ * The games whose ROM is kept, as their records have them: no ROM is opened to list them, after an
+ * update of the app either (gamecheck.ts brings the records up to date behind the list). Only a
+ * record from before copies were kept (its title the header's, its note the long text) is looked at
+ * once from its ROM and written back in today's form.
+ */
+export async function storedGames(store: KeyStore): Promise<StoredGame[]> {
   const out: StoredGame[] = [];
-  const due = new TextDecoder().decode((await store.get(REFRESHED))?.bytes ?? new Uint8Array()) !== appVersion;
   const keys = await store.keys("game/");
+  // Asked for together: one after the other, a thousand small records took the store a thousand turns.
+  const infos = keys.map((key) => store.get(key));
+  for (const info of infos) info.catch(() => {}); // a failure is met where its record is awaited
   for (const [n, key] of keys.entries()) {
-    if (due && keys.length) checking?.(n, keys.length);
-    const info = await store.get(key);
+    const info = await infos[n];
     if (!info) continue;
     let game: StoredGame;
     try {
@@ -243,8 +297,8 @@ export async function storedGames(
     } catch {
       continue; // a record that cannot be read: the game is picked again
     }
-    // A store that reads ROMs on demand says whether the file is there; no ROM is opened to list the games.
-    if (store.has && game.copies && !due) {
+    // The store says whether the ROM is there; no ROM is opened to list the games.
+    if (store.has && game.copies) {
       if (await store.has(copiesOf(game)[0].rom)) out.push(game);
       continue;
     }
@@ -256,13 +310,27 @@ export async function storedGames(
         game = { ...again.game, id: game.id, copies: [{ ...again.copy, rom: `rom/${game.id}` }] };
         await store.set(key, encode(game));
       }
-    } else if (due) {
-      game = await refreshed(store, key, game);
     }
     out.push(game);
   }
-  if (due) await store.set(REFRESHED, new TextEncoder().encode(appVersion));
   return out;
+}
+
+/**
+ * One game's record with its ROM's key, when both the record and the ROM are there. The game's page starts from these
+ * alone, without reading any other record or listing the ROM folder. Null when the whole list is needed: to say what
+ * is wrong, or for a record from before copies were kept.
+ */
+export async function storedGame(store: KeyStore, id: string, copy: number): Promise<{ game: StoredGame; romKey: string } | null> {
+  try {
+    const info = await store.get(`game/${id}`);
+    const game = info && (JSON.parse(new TextDecoder().decode(info.bytes)) as StoredGame);
+    if (!game || game.id !== id || !game.copies?.length) return null;
+    const romKey = romKeyFor(game, copy);
+    return (await store.get(romKey)) ? { game, romKey } : null;
+  } catch {
+    return null;
+  }
 }
 
 /** A different copy of a game already kept, picked now: what the player may still choose. */
@@ -573,10 +641,16 @@ export async function unpackPicked(f: {
 export async function removeGame(store: KeyStore, id: string, opts: { saves?: boolean } = {}): Promise<number> {
   const key = `game/${id}`;
   const keys = new Set<string>([`rom/${id}`, ...(await store.keys(`rom/${id}/`))]);
+  // A game that was nobody's once has its ROM under its old name (becomeKnown).
+  try {
+    for (const c of copiesOf(JSON.parse(new TextDecoder().decode((await store.get(key))?.bytes)) as StoredGame)) keys.add(c.rom);
+  } catch {
+    // no record, or a damaged one
+  }
   if (opts.saves) for (const k of await store.keys(`save/${id}/`)) keys.add(k);
   keys.add(key);
   // A ROM folder's store gives no bytes for a ROM whose file is gone, yet still lists the key (desktop.ts).
-  const listed = new Set(await store.keys(`rom/${id}`));
+  const listed = new Set(await store.keys("rom/"));
   let n = 0;
   for (const k of keys) {
     if (!listed.has(k) && !(await store.get(k))) continue;

@@ -139,8 +139,8 @@ export function sameLayout(facts: CartridgeFacts, rom: Uint8Array): boolean {
   return true;
 }
 
-const EXTRAS = "It plays, with the wide view and tweaks; a tweak that does not fit this copy stays off.";
-const NO_EXTRAS = "It plays; the wide view and tweaks are not yet available for this version.";
+const EXTRAS = "It plays, with widescreen and tweaks; a tweak that does not fit this copy stays off.";
+const NO_EXTRAS = "It plays; widescreen and tweaks are not yet available for this version.";
 
 export function identifyCartridge(facts: CartridgeFacts, rom: Uint8Array): GameIdentity {
   const base = { size: rom.length, crc32: "", sha1: "", checksumValid: false };
@@ -198,7 +198,7 @@ export function identifyCartridge(facts: CartridgeFacts, rom: Uint8Array): GameI
     };
   }
   // 4. By size and header checksum.
-  const noExtras = facts.layoutSamples ? " The wide view and tweaks are not available for it." : "";
+  const noExtras = facts.layoutSamples ? " Widescreen and tweaks are not available for it." : "";
   if (rom.length !== facts.romSize) {
     return {
       ...found,

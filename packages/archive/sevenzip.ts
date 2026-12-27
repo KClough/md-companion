@@ -105,12 +105,16 @@ interface LzmaState {
   rep3: number;
   /** Bytes of a match still to be copied (a match cut by the end of an LZMA2 chunk). */
   pending: number;
+  /** Where the range decoder stood when the last part of a stream was done, for the next part of it. */
+  ip: number;
+  code: number;
+  range: number;
 }
 
 function lzmaNew(lc: number, lp: number, pb: number): LzmaState {
   const probs = new Uint16Array(LIT + (0x300 << (lc + lp)));
   probs.fill(1024);
-  return { probs, lc, lp, pb, state: 0, rep0: 0, rep1: 0, rep2: 0, rep3: 0, pending: 0 };
+  return { probs, lc, lp, pb, state: 0, rep0: 0, rep1: 0, rep2: 0, rep3: 0, pending: 0, ip: 0, code: 0, range: 0 };
 }
 
 function lzmaReset(s: LzmaState): void {
@@ -132,7 +136,8 @@ function lzmaProps(byte: number): { lc: number; lp: number; pb: number } {
  * Decodes one range-coded LZMA stream from inp[inStart, inEnd) into out[outStart, outEnd).
  * dicBase is where the dictionary begins in out. Returns the output position reached: outEnd, or
  * less when the stream's end mark came first. Every pass of the main loop writes at least one byte
- * or returns, so the work is bounded by the output size.
+ * or returns, so the work is bounded by the output size. `on` goes on with the stream whose last
+ * part ended at outStart.
  *
  * The bit decoding is written out in place each time (no helper function), which is what makes it
  * fast in JavaScript: range, code and the input position stay in local variables.
@@ -147,12 +152,13 @@ function lzmaDecode(
   outEnd: number,
   dicBase: number,
   dictSize: number,
+  on = false,
 ): number {
   if (inEnd - inStart < 5) throw truncated("LZMA stream shorter than its 5 starting bytes");
   if (inp[inStart] !== 0) throw corrupt("LZMA stream does not start with a zero byte");
-  let ip = inStart + 5;
-  let code = ((inp[inStart + 1] << 24) | (inp[inStart + 2] << 16) | (inp[inStart + 3] << 8) | inp[inStart + 4]) >>> 0;
-  let range = 0xffffffff;
+  let ip = on ? s.ip : inStart + 5;
+  let code = on ? s.code : ((inp[inStart + 1] << 24) | (inp[inStart + 2] << 16) | (inp[inStart + 3] << 8) | inp[inStart + 4]) >>> 0;
+  let range = on ? s.range : 0xffffffff;
 
   const probs = s.probs;
   const lc = s.lc;
@@ -516,6 +522,9 @@ function lzmaDecode(
   s.rep1 = rep1;
   s.rep2 = rep2;
   s.rep3 = rep3;
+  s.ip = ip;
+  s.code = code;
+  s.range = range;
   return op;
 }
 
@@ -530,15 +539,35 @@ function checkedDictionary(size: number): number {
   return size < 4096 ? 4096 : size;
 }
 
+/** A long piece of work that can be done a part at a time: it stops for a moment at each `yield`. */
+export type Steps<T> = Generator<undefined, T, undefined>;
+
+/** The whole of it at once. */
+function atOnce<T>(steps: Steps<T>): T {
+  for (;;) {
+    const step = steps.next();
+    if (step.done) return step.value;
+  }
+}
+
+/** Bytes unpacked from one unbroken LZMA stream before it stops for a moment. */
+const PART = 0x20000;
+
 /** Coder 030101. props: the lc/lp/pb byte, then the dictionary size (32 bits, low byte first). */
-function decodeLzma(inp: Uint8Array, props: Uint8Array, want: number): Uint8Array {
+function* decodeLzma(inp: Uint8Array, props: Uint8Array, want: number): Steps<Uint8Array> {
   if (props.length < 5) throw corrupt("LZMA coder properties are shorter than 5 bytes");
   const { lc, lp, pb } = lzmaProps(props[0]);
   const dict = checkedDictionary((props[1] | (props[2] << 8) | (props[3] << 16) | (props[4] << 24)) >>> 0);
   const out = new Uint8Array(want);
   if (want === 0) return out;
-  const reached = lzmaDecode(lzmaNew(lc, lp, pb), inp, 0, inp.length, out, 0, want, 0, dict);
-  if (reached !== want) throw corrupt("LZMA stream ends before the declared size is reached");
+  const s = lzmaNew(lc, lp, pb);
+  for (let op = 0; op < want; ) {
+    const end = Math.min(want, op + PART);
+    if (lzmaDecode(s, inp, 0, inp.length, out, op, end, 0, dict, op > 0) !== end)
+      throw corrupt("LZMA stream ends before the declared size is reached");
+    op = end;
+    yield;
+  }
   return out;
 }
 
@@ -548,7 +577,7 @@ function decodeLzma(inp: Uint8Array, props: Uint8Array, want: number): Uint8Arra
  * above are LZMA with the sizes in the next four bytes; bits 5-6 say what is reset first (state,
  * state and properties, or those and the dictionary).
  */
-function decodeLzma2(inp: Uint8Array, props: Uint8Array, want: number, whole: boolean): Uint8Array {
+function* decodeLzma2(inp: Uint8Array, props: Uint8Array, want: number, whole: boolean): Steps<Uint8Array> {
   if (props.length < 1) throw corrupt("LZMA2 coder has no properties byte");
   const d = props[0];
   if (d > 40) throw corrupt("LZMA2 dictionary size byte out of range");
@@ -621,6 +650,7 @@ function decodeLzma2(inp: Uint8Array, props: Uint8Array, want: number, whole: bo
     if (reached !== chunkEnd) throw corrupt("LZMA2 chunk ends before its declared size");
     ip += packed;
     op = chunkEnd;
+    yield;
   }
   return out;
 }
@@ -1085,7 +1115,7 @@ function readFiles(r: Reader, s: Streams, seen: { timed: boolean }): Entry[] {
 }
 
 /** Runs one folder's coders over its packed stream and returns at least `need` bytes of its result. */
-function decodeFolder(bytes: Uint8Array, s: Streams, f: number, need: number, limit = SOLID_LIMIT): Uint8Array {
+function* decodeFolder(bytes: Uint8Array, s: Streams, f: number, need: number, limit = SOLID_LIMIT): Steps<Uint8Array> {
   const folder = s.folders[f];
   for (const coder of folder.coders) {
     if (coder.id === ID_AES) throw new SevenZipError("7z archive is encrypted (AES, coder 06F10701); encrypted archives are not supported");
@@ -1123,10 +1153,10 @@ function decodeFolder(bytes: Uint8Array, s: Streams, f: number, need: number, li
     if (size < want) throw corrupt("a coder yields less than the folder's size");
     const take = whole ? size : want;
     if (id === ID_LZMA) {
-      data = decodeLzma(data, props, take);
+      data = yield* decodeLzma(data, props, take);
       owned = true;
     } else if (id === ID_LZMA2) {
-      data = decodeLzma2(data, props, take, whole);
+      data = yield* decodeLzma2(data, props, take, whole);
       owned = true;
     } else {
       if (data.length < take) throw truncated("a stored stream is shorter than its declared size");
@@ -1198,7 +1228,7 @@ function readArchive(bytes: Uint8Array): Archive {
       if (s.folders[0].coders.some((c) => c.id === ID_AES)) {
         throw new SevenZipError("7z archive has an encrypted header (AES, coder 06F10701); encrypted archives are not supported");
       }
-      header = decodeFolder(bytes, s, 0, s.folders[0].size, LIMIT);
+      header = atOnce(decodeFolder(bytes, s, 0, s.folders[0].size, LIMIT));
       continue;
     }
     if (type !== K_HEADER) throw corrupt("the end header does not start with a header mark");
@@ -1228,18 +1258,30 @@ function readArchive(bytes: Uint8Array): Archive {
 }
 
 /** Turns anything that is not already a SevenZipError (an allocation failure, say) into one. */
+const asOurs = (error: unknown): SevenZipError =>
+  error instanceof SevenZipError
+    ? error
+    : new SevenZipError(`7z archive could not be read: ${error instanceof Error ? error.message : String(error)}`);
+
 function guarded<T>(work: () => T): T {
   try {
     return work();
   } catch (error) {
-    if (error instanceof SevenZipError) throw error;
-    throw new SevenZipError(`7z archive could not be read: ${error instanceof Error ? error.message : String(error)}`);
+    throw asOurs(error);
   }
 }
 
 /** The files in the archive (directories are left out), with "/" between folder names. */
 export function list7z(bytes: Uint8Array): { name: string; size: number }[] {
   return guarded(() => readArchive(bytes).entries.map((e) => ({ name: e.name, size: e.size })));
+}
+
+/** The names of the files whose contents have this CRC-32, by the archive's own list (which may hold none). */
+export function sevenZipNamesOf(bytes: Uint8Array, crc: number): string[] {
+  return guarded(() => {
+    const { streams, entries } = readArchive(bytes);
+    return entries.filter((e) => e.stream >= 0 && streams.subCrc[e.stream] === crc).map((e) => e.name);
+  });
 }
 
 /** True when the archive stores file times (which say when it was made); false when it stores none. */
@@ -1280,7 +1322,12 @@ export function checkedWork(needs: number[]): number {
  * more than WORK_LIMIT in all throws a SevenZipLimitError at once.
  */
 export function unpack7zEach(bytes: Uint8Array, names: string[]): (Uint8Array | SevenZipError)[] {
-  return guarded(() => {
+  return atOnce(unpack7zSteps(bytes, names));
+}
+
+/** The same a part at a time, for a page that has to answer the player in between. */
+export function* unpack7zSteps(bytes: Uint8Array, names: string[]): Steps<(Uint8Array | SevenZipError)[]> {
+  try {
     const { streams, entries } = readArchive(bytes);
     const wanted = names.map((name) => {
       const entry = entries.find((e) => e.name === name);
@@ -1315,17 +1362,15 @@ export function unpack7zEach(bytes: Uint8Array, names: string[]): (Uint8Array | 
       if (crc >= 0 && crc32(data, 0, data.length) !== crc) return new SevenZipError(`7z archive is corrupt: CRC mismatch in "${name}"`);
       return data;
     };
-    const failed = (e: unknown) =>
-      e instanceof SevenZipError ? e : new SevenZipError(`7z archive could not be read: ${e instanceof Error ? e.message : String(e)}`);
     for (const [f, upTo] of need) {
       const here = wanted.flatMap((w, i) => (w.stream >= 0 && streams.subFolder[w.stream] === f ? [i] : []));
       try {
-        const folder = decodeFolder(bytes, streams, f, upTo);
+        const folder = yield* decodeFolder(bytes, streams, f, upTo);
         for (const i of here) out[i] = take(folder, i);
       } catch (e) {
         if (e instanceof SevenZipLimitError) throw e;
         // Damaged somewhere: each file again, decoded only as far as itself, within the work left.
-        const why = failed(e);
+        const why = asOurs(e);
         for (const i of here) {
           const end = streams.subOffset[wanted[i].stream] + streams.subSize[wanted[i].stream];
           if (end >= upTo || work + end > WORK_LIMIT) {
@@ -1334,13 +1379,15 @@ export function unpack7zEach(bytes: Uint8Array, names: string[]): (Uint8Array | 
           }
           work += end;
           try {
-            out[i] = take(decodeFolder(bytes, streams, f, end), i);
+            out[i] = take(yield* decodeFolder(bytes, streams, f, end), i);
           } catch (again) {
-            out[i] = failed(again);
+            out[i] = asOurs(again);
           }
         }
       }
     }
     return out;
-  });
+  } catch (error) {
+    throw asOurs(error);
+  }
 }

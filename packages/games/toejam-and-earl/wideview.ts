@@ -17,12 +17,20 @@ const SCREEN_WIDTH = 320;
 const SCREEN_HEIGHT = 224;
 /** Height of the bottom status bar window (VDP reg 18 = $97 -> rows 23..27 = 40 pixels). */
 const STATUS_BAR_HEIGHT = 40;
+/** Its last lines, which the game leaves empty. */
+const STATUS_BAR_BLANK = 8;
 /** Visible playfield tile rows above the bottom status bar. */
 const FIELD_ROWS = 23;
 /** Split column for the bottom status bar so Player 1's center icon (x=152..167) stays whole. */
 const STATUS_BAR_SPLIT = 168;
-/** Sky/cloud metatile ID used beyond the 19 x 26 map bounds. */
-const SKY_TILE = 0x0052;
+/** The plain sea tile the game puts beyond the 19 x 26 map on the levels that lie in the sea. */
+const SEA_TILE = 0x0052;
+/** Those levels (ROM $001758); on every other level the game leaves the plane empty there. */
+const SEA_LEVELS: readonly number[] = [1, 26];
+/** An empty plane cell as the game writes it: the blank tile 0, in front. */
+const EMPTY_CELL = 0x8000;
+/** Map squares that may differ from the plane: a hidden path appears square by square, a few cells a frame. */
+const CHANGING_SQUARES = 2;
 /** SAT slots reserved for the bottom status bar's HUD sprites (11..22). */
 const HUD_SPRITE_FIRST = 11;
 const HUD_SPRITE_END = 23;
@@ -50,14 +58,17 @@ export function inPlay(machine: Genesis): boolean {
 }
 
 /**
- * Decodes one 8 x 8 Plane A VDP name-table entry for world tile `(cellX, cellY)` from the 19 x 26
- * level map in work RAM (`$FF81AA`) and the ROM base/overlay tables (`$09849C`, `$09FE9C`).
- * Matches the game's own tile renderer at ROM `$01ED9A` / `$001612` / `$001670`.
+ * One 8 x 8 Plane A name-table entry for world tile `(cellX, cellY)`, from a level map (`map`, 19 x 26
+ * words from `base`) and the ROM base/overlay tables (`$09849C`, `$09FE9C`). Matches the game's own
+ * tile renderer at ROM `$01ED9A` / `$001612` / `$001670`, and what its row streamer (`$00183E`,
+ * `$00188A`) puts past the map's border: the sea on the levels that lie in it, nothing elsewhere.
  */
-export function mapCellEntry(rom: Uint8Array, ram: Uint8Array, cellX: number, cellY: number): number {
+function mapEntry(rom: Uint8Array, map: Uint8Array, base: number, level: number, cellX: number, cellY: number): number {
   const col = (cellX >> 4) - 1;
   const row = (cellY >> 3) - 1;
-  const word = col >= 0 && col < MAP_COLS && row >= 0 && row < MAP_ROWS ? u16(ram, RAM.p1Map + (row * MAP_COLS + col) * 2) : SKY_TILE;
+  let word = SEA_TILE;
+  if (col >= 0 && col < MAP_COLS && row >= 0 && row < MAP_ROWS) word = u16(map, base + (row * MAP_COLS + col) * 2);
+  else if (!SEA_LEVELS.includes(level)) return EMPTY_CELL;
   const subX = cellX & 15;
   const subY = cellY & 7;
   let entry = 0;
@@ -75,19 +86,27 @@ export function mapCellEntry(rom: Uint8Array, ram: Uint8Array, cellX: number, ce
     }
   }
   if (entry === 0) {
-    const base = word & 0xff;
-    if ((base & 0x80) !== 0) {
-      const id = base & 0x7f;
+    const tile = word & 0xff;
+    if ((tile & 0x80) !== 0) {
+      const id = tile & 0x7f;
       entry = rom16(rom, BASE_TILE_TABLE + (id << 8) + (subY << 5) + ((15 - subX) << 1)) ^ 0x0800;
     } else {
-      entry = rom16(rom, BASE_TILE_TABLE + (base << 8) + (subY << 5) + (subX << 1));
+      entry = rom16(rom, BASE_TILE_TABLE + (tile << 8) + (subY << 5) + (subX << 1));
     }
   }
   return entry | 0x8000;
 }
 
-/** Counts Plane A mismatches against `mapCellEntry` across the 40 x 23 playfield cells above the status bar. */
-export function overlapMismatches(machine: Genesis, camX: number, camY: number, limit = MISMATCH_LIMIT): number {
+/** `mapEntry` for the level map in work RAM now. */
+export function mapCellEntry(rom: Uint8Array, ram: Uint8Array, cellX: number, cellY: number): number {
+  return mapEntry(rom, ram, RAM.p1Map, ram[RAM.p1MapLevel], cellX, cellY);
+}
+
+/**
+ * Counts Plane A mismatches against `mapCellEntry` across the 40 x 23 playfield cells above the status
+ * bar. `squares`, when given, collects the map squares they lie in.
+ */
+export function overlapMismatches(machine: Genesis, camX: number, camY: number, limit = MISMATCH_LIMIT, squares?: Set<number>): number {
   const vdp = machine.vdp;
   const planeA = (vdp.reg[2] & 0x38) << 10;
   const hscroll = (vdp.reg[13] & 0x3f) << 10;
@@ -106,11 +125,18 @@ export function overlapMismatches(machine: Genesis, camX: number, camY: number, 
       const at = planeA + (vdpY * 64 + vdpX) * 2;
       const got = (vdp.vram[at] << 8) | vdp.vram[at + 1];
       if (got !== mapCellEntry(machine.rom, machine.ram, baseCellX + dx, worldY)) {
+        squares?.add((worldY >> 3) * 64 + ((baseCellX + dx) >> 4));
         if (++bad > limit) return bad;
       }
     }
   }
   return bad;
+}
+
+/** True when Plane A shows the level map at the camera, but for a map square or two the game is still drawing. */
+function showsMap(machine: Genesis, camX: number, camY: number): boolean {
+  const squares = new Set<number>();
+  return overlapMismatches(machine, camX, camY, CHANGING_SQUARES * 128, squares) <= MISMATCH_LIMIT || squares.size <= CHANGING_SQUARES;
 }
 
 export class ToeJamWideView implements WideViewRules, MapSource {
@@ -119,6 +145,8 @@ export class ToeJamWideView implements WideViewRules, MapSource {
   panelsAtEdges = true;
   readonly movesPanels = true;
   readonly topPanelSplit = STATUS_BAR_SPLIT;
+  /** In the corners the bar stands on the edge of the picture, without the empty lines under it. */
+  readonly bottomPanelBlank = STATUS_BAR_BLANK;
   forceConsole = false;
   scene = "console";
   readonly originX = new Int32Array(2);
@@ -139,8 +167,9 @@ export class ToeJamWideView implements WideViewRules, MapSource {
   private readonly chooser = new SizeChooser();
   private readonly far: FarSprites;
   private on = false;
-  private camX = 0;
-  private camY = 0;
+  /** The game's status bar is up, settled once a picture: at a split the game takes it away in the middle of one. */
+  private bar = false;
+  private level = 0;
   private readonly mapSnap = new Uint8Array(MAP_COLS * MAP_ROWS * 2);
 
   constructor(machine: Genesis) {
@@ -151,7 +180,7 @@ export class ToeJamWideView implements WideViewRules, MapSource {
   }
 
   get bottomPanel(): number | undefined {
-    return this.panelsAtEdges && playLayout(this.machine) ? STATUS_BAR_HEIGHT : undefined;
+    return this.panelsAtEdges && this.bar ? STATUS_BAR_HEIGHT : undefined;
   }
 
   beforeFrame(): boolean {
@@ -160,27 +189,39 @@ export class ToeJamWideView implements WideViewRules, MapSource {
     if (!renderer) return false;
     const play = inPlay(m);
     this.on = play;
-    const want = play && overlapMismatches(m, u16(m.ram, RAM.camX), u16(m.ram, RAM.camY)) <= MISMATCH_LIMIT ? "wide" : "console";
+    this.bar = playLayout(m);
+    const want = play && showsMap(m, u16(m.ram, RAM.camX), u16(m.ram, RAM.camY)) ? "wide" : "console";
     const size = this.chooser.step(want, isDark(m));
     const resized = showSize(this, m, renderer, size);
-    if (size === "console" || this.forceConsole || !play) {
-      this.extraCount = 0;
-      return resized;
-    }
+    this.extraCount = 0;
+    if (size !== "console" && !this.forceConsole && play) renderer.map = this;
+    return resized;
+  }
 
-    this.camX = u16(m.ram, RAM.camX);
-    this.camY = u16(m.ram, RAM.camY);
+  /**
+   * Asked as the picture's first line is drawn. The game moves its camera, its things and the chip's
+   * scroll in the vertical blank just before, so this is the moment to read them: a frame starts with
+   * that blank, and what is read before it belongs to the picture before.
+   */
+  ready(_renderer: WideRenderer): boolean {
+    const m = this.machine;
+    this.bar = playLayout(m);
+    if (!this.on || isDark(m) || !inPlay(m)) return false;
+    const camX = u16(m.ram, RAM.camX);
+    const camY = u16(m.ram, RAM.camY);
+    if (!showsMap(m, camX, camY)) return false;
+    this.level = m.ram[RAM.p1MapLevel];
     this.mapSnap.set(m.ram.subarray(RAM.p1Map, RAM.p1Map + this.mapSnap.length));
 
     // Layer 0 (Plane A): island map. originX + scrollX = 0 and originY - scrollY = 0 (multiples of 8).
-    this.originX[0] = this.camX;
-    this.originY[0] = this.camY;
-    this.scrollX[0] = -this.camX;
-    this.scrollY[0] = this.camY;
+    this.originX[0] = camX;
+    this.originY[0] = camY;
+    this.scrollX[0] = -camX;
+    this.scrollY[0] = camY;
 
     // Layer 1 (Plane B): repeating 64 x 32 parallax sky/clouds read directly from VRAM.
     const hscroll = (m.vdp.reg[13] & 0x3f) << 10;
-    const hsB = (m.vdp.vram[hscroll + 2] << 8) | m.vdp.vram[hscroll + 3];
+    const hsB = u16(m.vdp.vram, hscroll + 2);
     const vsB = m.vdp.vsram[1];
     this.originX[1] = -hsB;
     this.originY[1] = vsB;
@@ -190,68 +231,26 @@ export class ToeJamWideView implements WideViewRules, MapSource {
     const wide = Math.max(SCREEN_WIDTH, this.viewWidth | 0);
     const high = Math.max(SCREEN_HEIGHT, this.viewHeight | 0);
     const left = (wide - SCREEN_WIDTH) >> 1;
-    const right = wide - SCREEN_WIDTH - left;
     const top = (high - SCREEN_HEIGHT) >> 1;
-    const bottom = high - SCREEN_HEIGHT - top;
-    this.far.take(m.ram, m.ram[RAM.p1MapLevel], this.camX, this.camY, left, right, top, bottom);
+    this.far.take(m, this.level, camX, camY, left, wide - SCREEN_WIDTH - left, top, high - SCREEN_HEIGHT - top);
     this.extraCount = this.far.count;
 
-    renderer.map = this;
-    return resized;
-  }
-
-  ready(_renderer: WideRenderer): boolean {
-    if (!this.on || isDark(this.machine) || !inPlay(this.machine)) return false;
-    this.spriteSet.fill(0);
-    // When the bottom status bar is lifted to the corners, keep its HUD sprites (11..22) in the
-    // captured console strip while hiding their copies in the map drawn behind where the bar was.
-    if (this.bottomPanel) {
-      for (let i = HUD_SPRITE_FIRST; i < HUD_SPRITE_END; i++) {
-        this.spriteSet[i] = 1;
-        this.spriteEntry[i * 4 + 1] = -1024;
-      }
+    // Left out of the surroundings: the status bar's own sprites (11..22), which belong to the bar alone,
+    // and those the game has put away just above its picture, where a tall view would show them.
+    for (let i = 0; i < this.spriteSet.length; i++) {
+      const out = (i >= HUD_SPRITE_FIRST && i < HUD_SPRITE_END) || this.far.listed[i] === 0;
+      this.spriteSet[i] = out ? 1 : 0;
+      if (out) this.spriteEntry[i * 4 + 1] = -1024;
     }
-    return overlapMismatches(this.machine, this.camX, this.camY, MISMATCH_LIMIT) <= MISMATCH_LIMIT;
+    return true;
   }
 
   tile(layer: number, cellX: number, cellY: number): number {
-    if (layer === 0) {
-      const col = (cellX >> 4) - 1;
-      const row = (cellY >> 3) - 1;
-      const word = col >= 0 && col < MAP_COLS && row >= 0 && row < MAP_ROWS ? u16(this.mapSnap, (row * MAP_COLS + col) * 2) : SKY_TILE;
-      const subX = cellX & 15;
-      const subY = cellY & 7;
-      const rom = this.machine.rom;
-      let entry = 0;
-      const ov = (word & 0x1f00) >> 8;
-      if (ov !== 0) {
-        if ((ov & 0x10) !== 0) {
-          const id = (ov & 0x0f) - 1;
-          if (id >= 0) {
-            entry = rom16(rom, OVERLAY_TILE_TABLE + (id << 8) + (subY << 5) + ((15 - subX) << 1));
-            if (entry !== 0) entry ^= 0x0800;
-          }
-        } else {
-          const id = ov - 1;
-          entry = rom16(rom, OVERLAY_TILE_TABLE + (id << 8) + (subY << 5) + (subX << 1));
-        }
-      }
-      if (entry === 0) {
-        const base = word & 0xff;
-        if ((base & 0x80) !== 0) {
-          const id = base & 0x7f;
-          entry = rom16(rom, BASE_TILE_TABLE + (id << 8) + (subY << 5) + ((15 - subX) << 1)) ^ 0x0800;
-        } else {
-          entry = rom16(rom, BASE_TILE_TABLE + (base << 8) + (subY << 5) + (subX << 1));
-        }
-      }
-      return entry | 0x8000;
-    }
+    if (layer === 0) return mapEntry(this.machine.rom, this.mapSnap, 0, this.level, cellX, cellY);
     // Layer 1 (Plane B): repeating 64 x 32 parallax sky/clouds from VRAM.
     const vdp = this.machine.vdp;
     const planeB = (vdp.reg[4] & 0x07) << 13;
-    const at = planeB + ((cellY & 31) * 64 + (cellX & 63)) * 2;
-    return (vdp.vram[at] << 8) | vdp.vram[at + 1];
+    return u16(vdp.vram, planeB + ((cellY & 31) * 64 + (cellX & 63)) * 2);
   }
 
   cover(): number {

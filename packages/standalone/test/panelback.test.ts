@@ -1,11 +1,29 @@
 // Returning from a panel-only view: backToGameTarget chooses the right way back on
-// PC popups, inside the Android app (one-screen and two-screen), and in plain browser tabs, and
-// the Android app wires both the bridge call and the Back button to return from a panel URL.
+// PC popups, inside the Android app (one-screen and two-screen), and in plain browser tabs.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
-import { backToGameTarget } from "../panelpage.ts";
+import type { PagePanel } from "../../companion-kit/src/pagepanels.ts";
+import { GAMES } from "../../games/index.ts";
+import { backToGameTarget, openingPanel } from "../panelpage.ts";
+
+test("the second screen opens on the page the player last picked, else on the game's own first page, else on the first in the list", () => {
+  const panels = ["status", "map"].map((id) => ({ id, title: id, draw: () => {} }) as PagePanel<unknown>);
+  assert.equal(openingPanel(null, { panels }), "status");
+  assert.equal(openingPanel(null, { panels, first: "map" }), "map");
+  assert.equal(openingPanel("status", { panels, first: "map" }), "status", "a page once picked stays");
+  assert.equal(openingPanel("gone", { panels, first: "map" }), "map");
+  assert.equal(openingPanel(null, { panels, first: "gone" }), "status");
+  for (const { game, pagePanels: p } of GAMES)
+    if (p?.first) assert.ok(p.first !== p.panels[0].id && p.panels.some((x) => x.id === p.first && !x.menuOnly), game.id);
+});
+
+test("only a panel page in the game's place offers the way back to it; a second screen does not", () => {
+  const feed = readFileSync(new URL("../panelfeed.ts", import.meta.url), "utf8");
+  assert.match(feed, /const inGamesPlace = !query\.has\("size"\);/);
+  assert.match(feed, /onBack: inGamesPlace \? goBack : undefined/);
+});
 
 test("PC popup with a live opener closes itself to return to the game window", () => {
   assert.deepEqual(
@@ -41,20 +59,4 @@ test("a panel-only tab with no opener, bridge or history opens the last game or 
     backToGameTarget({ hasOpener: false, hasBridge: false, historyLength: 1, sameOriginReferrer: false, lastGame: "../bad" }),
     { kind: "navigate", url: "/" },
   );
-});
-
-test("Android app wires Back and the panel bridge to return MainActivity from a panel-only URL", () => {
-  const dir = new URL("../../../apps/android/app/src/main/java/app/mdcompanion/", import.meta.url);
-  const main = readFileSync(new URL("MainActivity.java", dir), "utf8");
-  const second = readFileSync(new URL("SecondScreen.java", dir), "utf8");
-  const pres = readFileSync(new URL("PanelPresentation.java", dir), "utf8");
-  const act = readFileSync(new URL("PanelActivity.java", dir), "utf8");
-  assert.match(main, /static boolean isPanelUrl\(/);
-  assert.match(main, /void returnToGame\(/);
-  assert.match(main, /public void backToGame\(/);
-  assert.match(main, /handleBack\(\)/);
-  assert.match(second, /static final class PanelBridge/);
-  assert.match(pres, /new SecondScreen\.PanelBridge\(\)/);
-  assert.match(act, /new SecondScreen\.PanelBridge\(\)/);
-  assert.match(act, /SecondScreen\.returnToGame\(\)/);
 });

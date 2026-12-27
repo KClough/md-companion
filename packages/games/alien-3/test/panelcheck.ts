@@ -18,7 +18,7 @@ const file = process.argv[2],
   rom = cartridge();
 if (!file || !rom) throw Error("Pass the browser path and set ALIEN3_ROM");
 const m = new Genesis(rom, { sound: true });
-const obs = await observer({ get: async () => null, set: async () => {}, keys: async () => [] });
+const obs = await observer({ get: async () => null, set: async () => {}, keys: async () => [] }, rom);
 const feed = game.watch!(m, {
   holding: false,
   push(kind, fields, data) {

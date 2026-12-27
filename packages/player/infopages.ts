@@ -37,12 +37,12 @@ export function infoPage(id: string, v: PageView): MenuPage {
         group: "Diagnostics",
       },
       choice("input", "Input display", OFF_ON, "Show the buttons the game receives, and the controller's name."),
-      choice("fps", "Frame rate", OFF_ON, "Show FPS, frame time and image size."),
+      choice("fps", "Frame rate", OFF_ON, "Show the game's rate, pictures shown, held and skipped, frame time and image size."),
       ...(wideAvailable && present && present.gl2
         ? [
             choice(
               "gpu",
-              "Wide view on GPU",
+              "Widescreen on GPU",
               OFF_ON,
               "Draw the Fill map on the GPU (much faster at Zoom 1x). Turn off if the edges look wrong.",
             ),
@@ -66,7 +66,7 @@ export function reportPage(id: string, v: PageView): MenuPage {
   return {
     id,
     title: "Test report",
-    body: `<p>A short text file of this session: device, settings, speed, your marks with the fifteen seconds before each, and recent events. No game data, saves or folder names.</p>`,
+    body: `<p>A short text file of this session: device, settings, speed, your marks with the fifteen seconds before each, and recent events. No game data or saves. Folder names are taken out, but a game file's name can be in it: read it before you share it.</p>`,
     items: [
       {
         id: "mark",

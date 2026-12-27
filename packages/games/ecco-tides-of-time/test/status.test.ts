@@ -32,6 +32,11 @@ test("status: air and health as parts of full, the level's name from its ROM rec
   ram[AIR + 1] = (AIR_FULL >> 1) & 0xff;
   ram[HEALTH + 1] = HEALTH_MAX + 1;
   assert.deepEqual(statusOf(ram, rom), { level: 0x0f, name: "Sea of Darkness", air: 0.5, health: 1 });
+  // His health passes below nothing when he dies (seen in the running game: -3): an empty bar, not a full one.
+  ram.set([0xff, 0xfd], HEALTH);
+  assert.equal(statusOf(ram, rom).health, 0);
+  ram.set([0xff, 0xff], AIR);
+  assert.equal(statusOf(ram, rom).air, 0);
   assert.equal(levelName(rom, 0x200), "Opening bay");
   assert.equal(levelName(rom, 0x300), "");
   assert.equal(levelName(rom, 0x10000), "");

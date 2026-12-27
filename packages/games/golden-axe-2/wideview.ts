@@ -6,6 +6,10 @@
 // on the title, mode select, character select, world map and ending screens. Pure. Never
 // writes game memory.
 //
+// The camera's stops (worldX, from $75280 in the ROM) end 0 to 32 pixels short of each stage map's end,
+// so at a stage's ends, its boss fight included, the wide picture stops at the map's edge and the extra
+// width shows the stage on the other side.
+//
 // Stage camera and map record in work RAM ($FF1FD4):
 //   $FF1FD4: -cameraX (plane A HScroll word)
 //   $FF1FD8: cameraY (plane A VScroll word)
@@ -20,6 +24,7 @@ import { AxeTwoLines } from "./objects.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { isDark } from "../shared/fog.ts";
+import { before } from "../shared/widesize.ts";
 import { wideRenderer } from "../../wideview/render.ts";
 import type { MapSource, WideRenderer } from "../../wideview/render.ts";
 
@@ -106,6 +111,20 @@ export function chunkAt(rom: Uint8Array, ram: Uint8Array, cellX: number, cellY: 
   const idxAt = long(ram, GRID_PTR) + cy * gridW + cx;
   if (idxAt < 0 || idxAt >= rom.length) return 0;
   return rom[idxAt];
+}
+
+/**
+ * Where the stage's ground begins and ends, in pixels of its map. A scene can use the last screen of a
+ * longer map with nothing before it, so the empty chunks at both ends are left out.
+ */
+export function groundSpan(rom: Uint8Array, ram: Uint8Array): [number, number] {
+  const columns = word(ram, GRID_W) - 2;
+  const empty = (n: number) => chunkAt(rom, ram, n * 20, 0) === 0 && chunkAt(rom, ram, n * 20, 28) === 0;
+  let first = 0;
+  let end = columns;
+  while (first < end && empty(first)) first++;
+  while (end > first && empty(end - 1)) end--;
+  return first < end ? [first * 160, end * 160] : [0, columns * 160];
 }
 
 /**
@@ -255,8 +274,8 @@ export class GoldenAxe2WideView implements WideViewRules, MapSource {
       const end = start + (word(machine.ram, GRID_W) - 2) * 160;
       if (start > 0) AxeTwoLines.edgeObjects(renderer, row, y, 0, start);
       if (end < renderer.outWidth) AxeTwoLines.edgeObjects(renderer, row, y, end, renderer.outWidth);
-      if (this.panelsAtEdges && y >= 192 && y < 216)
-        AxeTwoLines.counters(renderer, row, machine.vdp.reg[7] & 63, countersSplit(machine, y) * 8);
+      if (y >= 192 && y < 216)
+        AxeTwoLines.counters(renderer, row, machine.vdp.reg[7] & 63, countersSplit(machine, y) * 8, this.panelsAtEdges);
     };
   }
 
@@ -311,7 +330,9 @@ export class GoldenAxe2WideView implements WideViewRules, MapSource {
     this.place();
     const w = Math.max(0, this.viewWidth - SCREEN_WIDTH);
     const h = Math.max(0, this.viewHeight - SCREEN_HEIGHT);
-    return renderer.setView(w >> 1, w - (w >> 1), h >> 1, h - (h >> 1));
+    const [first, end] = groundSpan(this.machine.rom, this.machine.ram);
+    const left = before(SCREEN_WIDTH, w, end - first, this.originX[0] - first);
+    return renderer.setView(left, w - left, h >> 1, h - (h >> 1));
   }
 
   private place(): void {

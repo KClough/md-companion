@@ -5,9 +5,20 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MemoryStore } from "../routes.ts";
 import { encodeState, STATE_VERSION } from "../../machine/src/state.ts";
+import { crc32 } from "../../machine/src/hash.ts";
 import { copyOnce } from "../desktop.ts";
 import { panelSetup } from "../pagehost.ts";
-import { BACKUP_FORMAT, backupClashes, backupFileName, backupGames, keptKey, makeBackup, readBackup, restoreBackup } from "../backup.ts";
+import {
+  BACKUP_FORMAT,
+  backupClashes,
+  backupFileName,
+  backupGames,
+  keptKey,
+  makeBackup,
+  readBackup,
+  restoreBackup,
+  writeBackup,
+} from "../backup.ts";
 
 const big = new Uint8Array(300_000).map((_, i) => (i * 7) & 0xff); // larger than a saved state
 
@@ -192,7 +203,7 @@ test("a file that is not a saves file, is from a newer build, or names a place o
   assert.ok(keptKey("save/dune/state0.bin"));
 });
 
-test("a store that refuses a write (it throws, the PC program's too) is counted as failed, not as written", async () => {
+test("a store that refuses a write (it throws, the PC program's too) stops the import, and no setting is changed", async () => {
   const backup = readBackup(JSON.stringify(await makeBackup(await oldCopy(), {})));
   const store = new MemoryStore();
   const refusing = {
@@ -204,11 +215,43 @@ test("a store that refuses a write (it throws, the PC program's too) is counted 
       throw new Error("could not save");
     },
   };
-  const said = await restoreBackup(refusing, backup, () => {});
-  assert.equal(said.files, 0);
-  assert.equal(said.failed.length, 6);
+  await assert.rejects(
+    restoreBackup(refusing, backup, () => assert.fail("settings changed")),
+    /Nothing was imported/,
+  );
+  assert.deepEqual(await store.keys(""), []);
 });
 
 test("the file is named by the day it was made", () => {
   assert.equal(backupFileName(new Date(2026, 11, 7, 23, 5)), "md-companion-saves-2026-12-07.json");
+});
+
+test("the file written piece by piece is the JSON of the whole backup, byte for byte, and no piece holds two saves", async () => {
+  const store = await oldCopy();
+  await store.set('companion/dune/a "quoted" név.json', new TextEncoder().encode("{}"));
+  const settings = { "sfp.dune.view": "fill", "10": "a number for a name", note: 'line\n"é" \ud83d\ude00' };
+  const now = new Date(2026, 11, 23);
+  const files: Record<string, unknown> = {};
+  for (const prefix of ["save/", "companion/", "log/"])
+    for (const key of await store.keys(prefix)) {
+      const { bytes, savedAt } = (await store.get(key))!;
+      files[key] = { savedAt, data: Buffer.from(bytes).toString("base64"), crc32: crc32(bytes) };
+    }
+  // As every earlier export was written: the whole thing in one call.
+  const whole = JSON.stringify({ format: BACKUP_FORMAT, version: 1, made: now.toISOString(), files, settings });
+  const pieces: string[] = [];
+  const done = await writeBackup(store, settings, (text) => void pieces.push(text), now);
+  assert.equal(pieces.join(""), whole);
+  assert.deepEqual(done, { files: Object.keys(files).length, games: 3 });
+  assert.ok(pieces.every((p) => (p.match(/"savedAt"/g) ?? []).length <= 1));
+
+  const empty: string[] = [];
+  assert.deepEqual(await writeBackup(new MemoryStore(), {}, (text) => void empty.push(text), now), { files: 0, games: 0 });
+  assert.equal(empty.join(""), JSON.stringify({ format: BACKUP_FORMAT, version: 1, made: now.toISOString(), files: {}, settings: {} }));
+});
+
+test("an open-style companion is given the game's storage itself, for bytes too big to keep by name", async () => {
+  const store = { keys: async () => [], get: async () => null, set: async () => {} };
+  const setup = await panelSetup(store, null);
+  assert.equal(setup.store, store);
 });

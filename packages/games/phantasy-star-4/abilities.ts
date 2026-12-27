@@ -91,6 +91,19 @@ export function abilityWords(a: Ability, androids = false): string {
   }
 }
 
+const inside = (s: string): string => s.charAt(0).toLowerCase() + s.slice(1);
+
+/** What a piece of gear does beyond its figures: whom it hits, its element, its power in battle. */
+export function gearTraits(item: { kind: number; element: number; use: Ability }): string {
+  const parts = [
+    item.kind === 2 || item.kind === 4 ? "Hits all enemies" : "",
+    item.kind <= 4 && item.element > 1 && ELEMENTS[item.element] ? `${capital(ELEMENTS[item.element]!)} element` : "",
+    item.kind === 3 || item.kind === 4 ? "Takes both hands" : "",
+    item.use.effect ? `Used in battle: ${inside(abilityWords(item.use))}` : "",
+  ];
+  return parts.filter(Boolean).join(". ");
+}
+
 export const isDamage = (a: Ability): boolean => a.effect === 1;
 export const isHealing = (a: Ability): boolean => a.effect === 18;
 export const onFoes = (a: Ability): boolean => a.target === 1 || a.target === 2;
@@ -109,6 +122,11 @@ const spread = (f: (roll: number) => number): Amount => ({ low: f(ROLLS.low), mi
 export const damage = (attack: number, power: number, weakness: number, defence: number): Amount =>
   spread((roll) => Math.min(999, Math.max(1, ((((((roll + 8) * attack) >> 6) + attack + 2 * power) * weakness) >> 2) - defence)));
 
-/** Hit points a healer with this mental figure gives back. */
-export const healing = (mental: number, power: number): Amount =>
-  spread((roll) => Math.min(999, (((roll + 8) * mental) >> 6) + mental + 2 * power) >> 1);
+/**
+ * Hit points a healer with this mental figure gives back; an item heals by a figure of its own. `menu`: from the
+ * menu outside battle, whose sixteen numbers never repeat the one before, so their sum lies between 8 and 104.
+ */
+export const healing = (mental: number, power: number, menu = false): Amount => {
+  const sum = (roll: number) => Math.min(999, (((roll + 8) * mental) >> 6) + mental + 2 * power) >> 1;
+  return menu ? { low: sum(8), middle: sum(ROLLS.middle), high: sum(104) } : spread(sum);
+};

@@ -7,7 +7,7 @@
 //     revision 01 saves it as game 1, and revision 00, switched on with that save memory, loads
 //     game 1 from its title menu (the two revisions keep the same save).
 // No saved position of revision 00 is needed, nothing is written to disk, and the game's memory
-// is never written to.
+// is never written to, but in the one test named a made-up case.
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
@@ -33,6 +33,7 @@ import {
 } from "../core/index.ts";
 import type { HookEvent } from "../core/index.ts";
 import { ownObjectives } from "../session.ts";
+import { ChoiceReader } from "../choice.ts";
 import { GameMenus, crewListKey } from "../menus.ts";
 import { menuInput } from "../menuinput.ts";
 import type { MenuSession } from "../menuinput.ts";
@@ -398,6 +399,10 @@ test("revision 00, the starport: doors by a tap, the rooms' menus, typed names f
     "the Personnel layout",
   );
   assert.equal(decodeGameState(crew.m.ram, rom00!).location.screen, "starport.room");
+  // The races are asked for next, and the panel's table knows the list by this revision's addresses.
+  const race = new ChoiceReader(rom00!).read(crew.m.ram, true);
+  assert.deepEqual([race?.id, race?.options.length], ["race", 5]);
+  assert.equal(new ChoiceReader(rom00!).read(room("shipyard", [1]).m.ram, true)?.id, "buy:pods");
   // Ship Configuration: the fourth button asks for the ship's name.
   const ship = room("shipyard", [4]);
   assert.equal(ship.session.typingPrompt(ship.m)?.label, "Ship's name");
@@ -410,6 +415,7 @@ test("revision 00, the starport: doors by a tap, the rooms' menus, typed names f
   const { m, menus, session, events } = room("trade", [1]);
   assert.ok(events.some((e) => e.kind === "layout" && MAP_REV00.layoutCallers[e.caller] === "starport.tradeDepot"));
   assert.equal(menus.read(m)?.id, "starport.buy");
+  assert.equal(new ChoiceReader(rom00!).read(m.ram, true)?.id, "buy:0");
   assert.equal(session.key(m, 1), true);
   play(m, session);
   const entry = session.amountEntry(m)!;
@@ -428,6 +434,51 @@ test("revision 00, the starport: doors by a tap, the rooms' menus, typed names f
   assert.equal(session.key(m, 1), true);
   play(m, session);
   assert.equal(session.amountEntry(m)!.max, most - 125);
+});
+
+test("revision 00, a worn ship (made-up case: wear and money written into memory): shields and armor give what the table says", {
+  skip: rom00 ? false : "needs a revision 00 ROM in the library",
+}, () => {
+  const { m, session } = room("shipyard", [1]);
+  const at = (a: number) => ramAddress("00", a);
+  m.ram.set([0, 0x1e, 0x84, 0x80], at(0x9978)); // 2,000,000 MU
+  m.ram[at(0xba4d)] = 70; // the hull
+  m.ram[at(0xba51)] = 50; // the shield system
+  const reader = new ChoiceReader(rom00!);
+  const press = (...names: Parameters<typeof buttonMask>[0][]) => {
+    for (const b of names)
+      for (let f = 0; f < 34; f++) {
+        m.setButtons(0, f < 4 ? buttonMask(b) : 0);
+        m.runFrame();
+      }
+  };
+  const ship = () => decodeGameState(m.ram, rom00!).ship!;
+  const take = () => {
+    const c = reader.read(m.ram, true)!,
+      o = c.options[c.pick];
+    press("A");
+    assert.equal(`${ship().balance.toLocaleString("en-US")} left`, o.purse, o.title);
+    return o;
+  };
+  press("Down", "Down", "A", "Down");
+  const shield = take();
+  assert.deepEqual([shield.title, shield.rows[0].after], ["Shields: class 2", "80"]);
+  assert.equal(shield.say, "80 points now, 160 once the shields are repaired");
+  assert.equal(ship().shieldPoints, 80);
+  press("Down", "A", "Down", "Down");
+  const armor = take();
+  assert.equal(armor.say, "Repair the hull first: 240 points then, 168 if you buy now");
+  assert.equal(ship().armorPoints, 168);
+  press("B", "B");
+  // Repair, the third button: the hull, then the shield system, four rows on.
+  assert.equal(session.key(m, 3), true);
+  play(m, session);
+  assert.equal(reader.read(m.ram, true)?.id, "repair");
+  take();
+  assert.equal(ship().armorPoints, 168, "the hull's repair does nothing for armor already fitted");
+  press("Down", "Down", "Down", "Down");
+  assert.equal(take().rows[1].after, "160");
+  assert.equal(ship().shieldPoints, 160, "the shields' repair raises theirs");
 });
 
 test("revision 00, the journal: a notice in Operations is reported line by line, named a notice by its caller, and the screen is named", {

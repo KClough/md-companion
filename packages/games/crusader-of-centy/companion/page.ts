@@ -9,7 +9,9 @@ style.textContent = pagePanels.style ?? "";
 document.head.append(style);
 function draw(views: Views) {
   const root = $("companion");
-  pagePanels.panels[0]!.draw(root, views, { width: root.clientWidth - 24, height: root.clientHeight, mm: 3.6 });
+  pagePanels.panels
+    .find((p) => p.id === "partners")!
+    .draw(root, views, { width: root.clientWidth - 24, height: root.clientHeight, mm: 3.6 });
 }
 
 async function tick(): Promise<void> {

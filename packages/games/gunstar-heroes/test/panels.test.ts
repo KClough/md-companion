@@ -8,9 +8,10 @@ import { u16 } from "../../shared/bytes.ts";
 import { readLook } from "../gamestyle.ts";
 import { writePatch } from "../../../machine/src/patch.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
-import { equipment, diceSquare, bossMeter, status } from "../companion/pagepanels.ts";
+import { equipment, bossMeter, status } from "../companion/pagepanels.ts";
+import { palace } from "../guardians.ts";
 import { DOUBLE_VITALITY } from "../houserules.ts";
-import { facts } from "../map.ts";
+import { mapped } from "../map.ts";
 import { game } from "../module.ts";
 import { select, enter } from "../bot/opening.ts";
 
@@ -39,9 +40,9 @@ test("Slot masks, the four meter digits and the dice board stay separate", () =>
   data.setUint16(0xa204, 12);
   data.setUint32(0xa20e, 0x1b0a6);
   data.setUint16(0x8040, 26);
-  assert.equal(diceSquare(mem), null);
+  assert.equal(palace(mem), null);
   data.setUint16(0xa904, 256);
-  assert.equal(diceSquare(mem), 13);
+  assert.equal(palace(mem)?.here, 13);
   for (let i = 0; i < 4; i++) data.setUint16(0x8204 + i * 8, 0x87b5 + i);
   assert.equal(bossMeter(mem), null);
   data.setUint16(0x80c2, 24);
@@ -83,7 +84,7 @@ for (const [name, harder, value] of [
       for (let i = 0; i < 1200; i++) {
         m.runFrame();
         assert.ok(status(m.ram), `Status on frame ${i}`);
-        assert.ok(facts.inPlay(m), `Map on frame ${i}`);
+        assert.ok(mapped(m), `Map on frame ${i}`);
       }
       assert.ok(status(m.ram)!.vitality < (doubled ? 185 : 100), "hits were taken on the way");
     });
@@ -120,7 +121,7 @@ test("Status and Map stay off while the title, the story and the demo run by the
     m.runFrame();
     if (u16(m.ram, 0xa284) === 0x14 && m.ram[0xa200]) demo++;
     assert.equal(status(m.ram), null, `Status on frame ${i}`);
-    assert.ok(!facts.inPlay(m), `Map on frame ${i}`);
+    assert.ok(!mapped(m), `Map on frame ${i}`);
   }
   assert.ok(demo > 100, `the demo played for ${demo} frames`);
 });

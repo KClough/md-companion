@@ -4,6 +4,8 @@
 // Discontinuities (savestate load, reset, a different campaign) are detected first, and no
 // other event is derived across one, so a reload can never fabricate a "trade" or a "jump".
 
+import type { Colony } from "../../colony.ts";
+import type { Choice } from "../../choice.ts";
 import { followsCall } from "../memory/byteorder.ts";
 import { hash32 } from "./leads.ts";
 import type { HookEvent } from "../memory/source.ts";
@@ -175,6 +177,10 @@ export interface PlanetRef {
 }
 
 export interface TrackedState extends GameState {
+  /** What the player is choosing in the starport, against what is there now; the session adds it. */
+  choice?: Choice | null;
+  /** What Interstel would say of the planet the ship is in orbit round; the session adds it. */
+  colony?: Colony | null;
   /** Galaxy position that survives encounters and menus. */
   lastGalaxy: { x: number; y: number } | null;
   /** Campaign key: which playthrough this is. Empty before a game starts. */

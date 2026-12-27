@@ -91,7 +91,7 @@ for (const a of AREAS) {
     const { party, screen } = v.art;
     assert.ok(party && screen);
     assert.ok(party.x >= screen.x && party.x < screen.x + screen.width && party.y >= screen.y && party.y < screen.y + screen.height);
-    assert.match(v.areaTitle, /^Map \d+$/);
+    assert.equal(v.areaTitle, a.name === "ps2_field" ? "Motavia" : "Paseo");
     assert.equal(pagePanels.panels.find((p) => p.id === "map")!.tabLabel!(v), a.name === "ps2_field" ? "Motavia" : v.areaTitle);
   });
 }
@@ -119,7 +119,7 @@ test("Shure's first floor gets its game art, veiled where not yet seen", { skip:
   assert.ok(r.agreed() > 0.7, `the picture agrees with the console's on ${Math.round(r.agreed() * 100)}% of the screen`);
   assert.ok(v.art.party, "the party is on the picture");
   assert.ok(v.area.cells.includes("0") && /[12]/.test(v.area.cells), "the floor's record says what was seen, for Unexplored: Hidden");
-  assert.match(v.areaTitle, /^Map \d+$/);
+  assert.equal(v.areaTitle, "Shure 1F");
 });
 
 test("the field's blocks on screen are marked seen, the rest not", { skip: skipFor("ps2_field") }, async () => {

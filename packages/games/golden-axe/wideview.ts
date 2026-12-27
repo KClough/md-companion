@@ -4,7 +4,9 @@
 // metatile: TL, TR, BL, BR name-table entries). Plane A holds the fixed HUD over the stage
 // picture. Its counters can move to the edges. The console's size is kept on the title, mode,
 // character select, world map, duel and ending screens. Pure. Never writes game memory.
-// The camp after Stage 1 is that stage's last screen, drawn wide like the rest of it.
+// The camp after Stage 1 is that stage's last screen, drawn wide like the rest of it. The map ends
+// where the camera does, so at a stage's ends, its boss fight included, the wide picture stops at the
+// map's edge and all the extra width shows the stage on the other side.
 //
 // Camera and stage layout words in work RAM (identical on World Rev 00 and Rev 01):
 //   $FFC202: map width in 16x16 metatiles (e.g. 96 for Stage 1 = 1536 px)
@@ -18,6 +20,7 @@ import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { GoldenAxeLines } from "./objects.ts";
 import { isDark } from "../shared/fog.ts";
+import { before } from "../shared/widesize.ts";
 import { wideRenderer } from "../../wideview/render.ts";
 import type { MapSource, WideRenderer } from "../../wideview/render.ts";
 
@@ -259,7 +262,7 @@ export class GoldenAxeWideView implements WideViewRules, MapSource {
       if (end < renderer.outWidth) GoldenAxeLines.edgeObjects(renderer, row, y, end, renderer.outWidth);
       const top = y >= 8 && y < 32 && countersOnly(machine, 1, 3);
       const bottom = y >= 200 && y < 216 && countersOnly(machine, 25, 26) && !prompting(machine);
-      if (this.panelsAtEdges && (top || bottom)) GoldenAxeLines.moveCounters(renderer, row, machine.vdp.reg[7] & 63);
+      if (top || bottom) GoldenAxeLines.moveCounters(renderer, row, machine.vdp.reg[7] & 63, this.panelsAtEdges);
     };
   }
 
@@ -300,7 +303,8 @@ export class GoldenAxeWideView implements WideViewRules, MapSource {
     this.place();
     const w = Math.max(0, this.viewWidth - SCREEN_WIDTH);
     const h = Math.max(0, this.viewHeight - SCREEN_HEIGHT);
-    return renderer.setView(w >> 1, w - (w >> 1), h >> 1, h - (h >> 1));
+    const left = before(SCREEN_WIDTH, w, this.maxCol * 8, this.originX[1]);
+    return renderer.setView(left, w - left, h >> 1, h - (h >> 1));
   }
 
   /** The console shows only the top of the row below the map. A taller picture has room for the rest of it: black, as at any other time. */

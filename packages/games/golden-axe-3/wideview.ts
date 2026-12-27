@@ -23,17 +23,24 @@
 //   - the wagon's wheels and cloth in Stage 1, redrawn as they move (MOVING_PARTS);
 //   - a spell, drawn on plane B in place of the backdrop (SPELL_STEP);
 //   - the row beside the map that a shake uncovers: the plane's own.
+//
+// The camera stops at or just before the map's end, so on a stage's last screen, the boss fight of
+// Stage 1 included, the wide picture stops at the map's edge and the extra width shows the stage
+// behind it. The same at a stage's start, the other way round.
 
 import { counters } from "./objects.ts";
 import { GoldenAxeLines } from "../golden-axe/objects.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { isDark } from "../shared/fog.ts";
+import { before } from "../shared/widesize.ts";
 import { wideRenderer } from "../../wideview/render.ts";
 import type { MapSource, WideRenderer } from "../../wideview/render.ts";
 
 const SCREEN_WIDTH = 320;
 const SCREEN_HEIGHT = 224;
+/** Black as the renderer packs a pixel (alpha last on the little-endian machines the app runs on). */
+const BLACK = 0xff000000;
 /** The picture grows at a dark frame, or after this many frames in play in a row. */
 const GROW_AFTER = 45;
 /** Cells of plane A on the console's picture that may differ from the ROM map. */
@@ -387,6 +394,7 @@ export class GoldenAxe3WideView implements WideViewRules, MapSource {
       this.line = y;
       draw(y);
       if (renderer.map !== this || !renderer.mapDrawn || !(machine.vdp.reg[1] & 64)) return;
+      if (y === SCREEN_HEIGHT - 1) this.endAtMap(renderer);
       const row = (renderer.top + y) * renderer.outWidth;
       const start = renderer.left - nearest(this.originX[0], -hScroll(machine, 0, y), 512) + (CHUNK_W_CELLS - this.bases[0].baseX) * 8;
       const end = start + this.columns() * 8;
@@ -406,13 +414,38 @@ export class GoldenAxe3WideView implements WideViewRules, MapSource {
     if (column < 0 || column >= this.columns()) return 1;
     // A blank foreground chunk in Stage 8 reveals the parallax behind it.
     const { first, last } = this.rows[0];
-    // At the console's height a shake shows the row beside the map. In a taller view the map ends in black.
-    const beside = this.viewHeight <= SCREEN_HEIGHT ? 1 : 0;
-    if (cellY < first - beside || cellY >= last + beside) return 1;
-    // A taller view can reach below the backdrop, where its map only repeats a filler: black, where the ground lets it through.
-    if (beside || !this.planeBOk) return 0;
+    // A shake shows the row beside the map, on the console's own lines (endAtMap). Past that the map ends in black.
     const line = cellY * 8 - this.top(0);
+    if (cellY < first || cellY >= last) return (cellY === first - 1 && line > -8) || (cellY === last && line < SCREEN_HEIGHT) ? 0 : 1;
+    // A taller view can reach below the backdrop, where its map only repeats a filler: black, where the ground lets it through.
+    if (this.viewHeight <= SCREEN_HEIGHT || !this.planeBOk) return 0;
     return line >= SCREEN_HEIGHT && line + this.top(1) >= this.rows[1].last * 8 && this.clear(this.groundEntry(cellX, cellY)) ? 1 : 0;
+  }
+
+  /**
+   * `cover` knows whole cells only. While a shake has part of a cell on the console's picture, its
+   * lines above and below that picture are made black here, where the map has none for them.
+   */
+  private endAtMap(renderer: WideRenderer): void {
+    const { top, bottom, outWidth, pixels, chip } = renderer;
+    const ground = this.top(0);
+    const backdrop = this.top(1);
+    for (let k = 0; k < top + bottom; k++) {
+      const line = k < top ? k - top : SCREEN_HEIGHT + k - top;
+      const y = ground + line;
+      const row = (top + line) * outWidth;
+      const past = y < this.rows[0].first * 8 || y >= this.rows[0].last * 8;
+      // Above the backdrop there is nothing behind the ground.
+      if (!past && !(line < 0 && this.planeBOk && !this.spell && backdrop + line < this.rows[1].first * 8)) continue;
+      const left = nearest(this.originX[0], -hScroll(this.machine, 0, line < 0 ? 0 : SCREEN_HEIGHT - 1), 512) - renderer.left;
+      for (let x = 0; x < outWidth; ) {
+        const world = left + x;
+        const next = Math.min(outWidth, x + 8 - (world & 7));
+        if (past || this.clear(this.groundEntry(world >> 3, y >> 3))) pixels.fill(BLACK, row + x, row + next);
+        x = next;
+      }
+      if (chip) chip.dirty[top + line] = chip.changed[top + line] = 1;
+    }
   }
 
   /** The layer's row of pixels at the top of the console's picture, as the chip scrolls it now. */
@@ -427,7 +460,9 @@ export class GoldenAxe3WideView implements WideViewRules, MapSource {
   }
 
   ready(renderer: WideRenderer): boolean {
-    counters(this.machine, this.spriteSet, this.spriteEntry, this.panelsAtEdges ? renderer.left : 0);
+    // The middle of the wide picture. At a stage's end the console's picture is not there.
+    const middle = (renderer.left + renderer.right) >> 1;
+    counters(this.machine, this.spriteSet, this.spriteEntry, renderer.left - (this.panelsAtEdges ? 0 : middle));
     if (!this.on || isDark(this.machine) || !inPlay(this.machine)) return false;
     const step = this.machine.ram[SPELL_STEP];
     const casting = (step >= 5 && step <= 7) || step === 10;
@@ -594,7 +629,8 @@ export class GoldenAxe3WideView implements WideViewRules, MapSource {
     this.place();
     const w = Math.max(0, this.viewWidth - SCREEN_WIDTH);
     const h = Math.max(0, this.viewHeight - SCREEN_HEIGHT);
-    return renderer.setView(w >> 1, w - (w >> 1), h >> 1, h - (h >> 1));
+    const left = before(SCREEN_WIDTH, w, this.columns() * 8, this.originX[0] + (this.bases[0].baseX - CHUNK_W_CELLS) * 8);
+    return renderer.setView(left, w - left, h >> 1, h - (h >> 1));
   }
 
   private place(): void {

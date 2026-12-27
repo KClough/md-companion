@@ -6,6 +6,7 @@ import type { WideViewRules } from "../../machine/src/game.ts";
 import { wideRenderer, type WideRenderer, type MapSource } from "../../wideview/render.ts";
 import { u16, u32 } from "../shared/bytes.ts";
 import { isDark } from "../shared/fog.ts";
+import { People } from "./people.ts";
 import { SizeChooser, showSize } from "../shared/widesize.ts";
 
 const SIDE = 32 * 24;
@@ -18,6 +19,14 @@ export function overhead(ram: Uint8Array): boolean {
     u16(ram, 0xc6ca) !== 0xe234 &&
     !ram[0x8f4b]
   );
+}
+
+/** The name word of one 8-pixel cell of the land (768 cells a side) on layer 0 or 1, straight from the cartridge; 0 beyond its edge. */
+export function landTile(rom: Uint8Array, layer: number, x: number, y: number): number {
+  if (x < 0 || y < 0 || x >= SIDE || y >= SIDE) return 0;
+  const chunk = u16(rom, (layer ? 0x6fbea : 0x6f3ea) + 2 * (Math.floor(y / 24) * 32 + Math.floor(x / 24)));
+  const block = u16(rom, 0x78d18 + 128 * chunk + 16 * Math.floor((y % 24) / 3) + 2 * Math.floor((x % 24) / 3));
+  return u16(rom, 0x703ea + 18 * block + 6 * (y % 3) + 2 * (x % 3)) & (layer ? 0x7fff : 0xffff);
 }
 
 export class Valley implements MapSource, WideViewRules {
@@ -41,19 +50,27 @@ export class Valley implements MapSource, WideViewRules {
   readonly coverRgb = new Uint8Array(6);
   readonly size = new SizeChooser();
   readonly machine: Genesis;
+  readonly people: People;
   constructor(machine: Genesis) {
     this.machine = machine;
+    this.people = new People(machine);
+    for (let i = 0; i < 320; i += 4) this.spriteEntry[i] = -512;
+  }
+  get extraCount() {
+    return this.people.count;
+  }
+  get extraEntry() {
+    return this.people.entries;
+  }
+  get mapTiles() {
+    return this.people.bank;
   }
 
   cover(x: number, y: number) {
     return x < 0 || y < 0 || x >= SIDE || y >= SIDE ? 1 : 0;
   }
   tile(layer: number, x: number, y: number) {
-    if (this.cover(x, y)) return 0;
-    const rom = this.machine.rom;
-    const chunk = u16(rom, (layer ? 0x6fbea : 0x6f3ea) + 2 * (Math.floor(y / 24) * 32 + Math.floor(x / 24)));
-    const block = u16(rom, 0x78d18 + 128 * chunk + 16 * Math.floor((y % 24) / 3) + 2 * Math.floor((x % 24) / 3));
-    return u16(rom, 0x703ea + 18 * block + 6 * (y % 3) + 2 * (x % 3)) & (layer ? 0x7fff : 0xffff);
+    return landTile(this.machine.rom, layer, x, y);
   }
   private layout() {
     const reg = this.machine.vdp.reg;
@@ -70,12 +87,15 @@ export class Valley implements MapSource, WideViewRules {
   }
   ready(renderer: WideRenderer) {
     if (!this.layout() || isDark(this.machine) || renderer.mapMismatches(this, 1, 0) || renderer.mapMismatches(this, 0, 0)) return false;
-    // The cursor is already in the 96 columns copied from the console. Suppress
-    // its duplicate in the map that replaces those columns.
     const { vram, reg } = this.machine.vdp;
     const at = (reg[5] & 0x7e) << 9;
-    this.spriteSet[0] = Number(u16(vram, at + 4) === 0x85fc && u16(vram, at + 6) === 128 + 224);
-    this.spriteEntry[1] = -512;
+    this.people.settle(at);
+    // Everybody in the world is drawn round the console's picture from the whole list, so the game's own go.
+    for (let i = 0; i < 80; i++) this.spriteSet[i] = Number(this.people.covers(i));
+    // The arrow at the portraits is already in the 96 columns copied from the console: its duplicate in the map that
+    // replaces those columns goes. It blinks by standing 32 pixels left of the console's picture, which shows here.
+    const arrow = u16(vram, at + 6) - 128;
+    if (u16(vram, at + 4) === 0x85fc && (arrow === 224 || arrow === -32)) this.spriteSet[0] = 1;
     return true;
   }
   beforeFrame() {
@@ -86,6 +106,7 @@ export class Valley implements MapSource, WideViewRules {
     const size = this.size.step(want ? "wide" : "console", isDark(m), this.forceConsole);
     this.rightPanel = this.panelAtRight && size === "wide" ? 96 : 0;
     renderer.map = size === "wide" ? this : null;
+    this.people.step(size === "wide");
     const x = u16(m.ram, 0x8648),
       y = u16(m.ram, 0x864a);
     this.originX.fill(x);

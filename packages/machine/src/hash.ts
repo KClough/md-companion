@@ -10,13 +10,24 @@ const CRC_TABLE = (() => {
   return t;
 })();
 
+/**
+ * Sums known already: of a stand-in that has not the bytes to work them out (packages/games/facts.ts),
+ * and of an image while it is being recognised, which asks for the same sum many times. Whoever puts
+ * an image here takes it out again: one that is played can change.
+ */
+export const knownSums = new WeakMap<Uint8Array, { crc32?: number; sha1?: string; checksum?: number }>();
+
 export function crc32(data: Uint8Array): number {
+  const known = knownSums.get(data)?.crc32;
+  if (known !== undefined) return known;
   let c = 0xffffffff;
   for (let i = 0; i < data.length; i++) c = CRC_TABLE[(c ^ data[i]) & 0xff] ^ (c >>> 8);
   return (c ^ 0xffffffff) >>> 0;
 }
 
 export function sha1Hex(data: Uint8Array): string {
+  const known = knownSums.get(data)?.sha1;
+  if (known) return known;
   const len = data.length;
   const padded = new Uint8Array((((len + 8) >> 6) + 1) << 6);
   padded.set(data);

@@ -66,7 +66,7 @@ const result=[];
 for(const size of ["1280x960","800x600","600x960"])for(const mode of ["standard","game"]){localStorage.setItem("sfp.gunstar-heroes.panelStyle",mode);
  const feed=new PanelFeed(host,()=>pagePanels,surfaceSize(new URLSearchParams({size}),{},1),{},()=>{});
  for(const views of samples){
-  const {player,map}=views;
+  const {player,art,ground}=views;
   feed.receive({kind:"views",game:"gunstar-heroes",title:"Gunstar Heroes",frame:player.stage,views});
   const body=host.querySelector(".pp-body");
   const fits=()=>body.scrollHeight<=body.clientHeight+1 && body.scrollWidth<=body.clientWidth+1;
@@ -79,9 +79,9 @@ for(const size of ["1280x960","800x600","600x960"])for(const mode of ["standard"
  const goals=fits()&&body.textContent.includes("Golden Silver");
  feed.surface.choose("map");
   const canvas=body.querySelector("canvas");
-  const panel=map.on?!!canvas&&canvas.width>0&&body.textContent.includes("P1"):
+  const panel=art?!!canvas&&canvas.width>0&&body.textContent.includes(ground.name):
    !canvas&&body.textContent.includes(player.stage===2?"loops":"columns");
-  const ok=panel&&fits();let board=true;if(player.stage===4){feed.receive({kind:"views",game:"gunstar-heroes",title:"Gunstar Heroes",frame:5,views:{...views,square:13}});feed.surface.choose("map");board=fits()&&body.querySelectorAll(".board>div").length===19&&body.querySelector("[aria-current=step]")?.textContent==="No gun";}
+  const ok=panel&&fits();let board=true;if(player.stage===4){feed.receive({kind:"views",game:"gunstar-heroes",title:"Gunstar Heroes",frame:5,views:{...views,palace:{here:13,squares:Array.from({length:19},()=>({kind:"fight",name:"Fight",how:"",done:false}))}}});feed.surface.choose("map");board=fits()&&!!body.querySelector("canvas.gunstarPage");}
   result.push({size,mode,board,n:player.stage,figures,goals,basic:status,style:!!views.gameStyle,status:status&&goals&&!!views.gameStyle,map:ok&&board,overflow:[body.scrollWidth-body.clientWidth,body.scrollHeight-body.clientHeight]});
  }
 }

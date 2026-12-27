@@ -15,7 +15,7 @@ import { localPath } from "../../shared/localdata.ts";
 import { contrast, gameStyleFromEvent, readGameStyle, styleGlyphs } from "../../shared/gamestyle.ts";
 import type { GameStyleView } from "../../shared/gamestyle.ts";
 import { lookFits } from "../../shared/panelstyle.ts";
-import { FRAME_CORNER, FRAME_SIDE, FRAME_TOP, GLYPH_BYTES, LS_STYLE, charOf, fontAt, fontTiles, lsStyleWatch } from "../gamestyle.ts";
+import { FRAME_CORNER, FRAME_SIDE, FRAME_TOP, GLYPH_BYTES, LS_STYLE, charOf, fontOf, fontTiles, lsStyleWatch } from "../gamestyle.ts";
 import { LS_PANEL_TEXT } from "../companion/panelstyle.ts";
 
 test("letters from a 1-bit font and the frame's tiles make a readable look", () => {
@@ -71,11 +71,11 @@ function watched(state: string, frames: number): GameStyleView | undefined {
 
 test("the font is found through the letter routine's pointer in the game's ROM", { skip: !romFile ? "no Landstalker ROM" : false }, () => {
   const rom = cartridgeImage(new Uint8Array(readFileSync(romFile!)));
-  const at = fontAt(rom);
-  assert.ok(at !== null);
+  const at = fontOf(rom)?.at;
+  assert.ok(at !== undefined);
   // Code 0 is the space: no bit set in its 15 rows.
   assert.ok(rom.subarray(at, at + GLYPH_BYTES).every((b) => b === 0));
-  assert.equal(fontAt(new Uint8Array(0x30000)), null);
+  assert.equal(fontOf(new Uint8Array(0x30000)), null);
 });
 
 for (const [name, inPlay] of [

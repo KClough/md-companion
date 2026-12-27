@@ -3,7 +3,7 @@
 export interface AidMark {
   x: number;
   y: number;
-  kind: "exit" | "key";
+  kind: "exit" | "key" | "shadow";
   /** True when the target is inside the picture: a marker there, rather than an arrow at the edge. */
   inside: boolean;
 }
@@ -12,7 +12,7 @@ export interface AidMark {
  * Where each aid target is drawn. One per kind. An outside target becomes a point on the
  * picture's edge, on the line from the picture's middle toward it.
  */
-export function aidPlacement(width: number, height: number, targets: { x: number; y: number; kind: "exit" | "key" }[]): AidMark[] {
+export function aidPlacement(width: number, height: number, targets: { x: number; y: number; kind: AidMark["kind"] }[]): AidMark[] {
   const seen = new Set<string>();
   const out: AidMark[] = [];
   const cx = width / 2;

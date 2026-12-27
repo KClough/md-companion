@@ -21,13 +21,13 @@ m.restore(decodeState(readFileSync(localPath("states/x-men-2/siberia-end.state")
 const d = new Driver(m);
 const stages = process.argv.includes("--stages");
 const out = process.argv.indexOf("--out");
-function check(part: string, name?: string) {
+async function check(part: string, name?: string) {
   const v = xmenView(m.ram);
   assert.equal(v.stage, "Sentinel factory, " + part);
   assert.equal(v.character, "Gambit");
   assert.ok(inPlay(m));
   console.log(m.frame, v.stage, v.character, "maps match");
-  if (stages) verify(v.stage);
+  if (stages) await verify(v.stage);
   if (name && out > 0) writeFileSync(join(process.argv[out + 1], name + ".state"), encodeState(m.snapshot()), { flag: "wx" });
 }
 function press(keys: string) {
@@ -39,24 +39,24 @@ function press(keys: string) {
 for (let i = 0; i < 14; i++) d.play("Start:4 .:96");
 for (let i = 0; i < 4; i++) d.play("Right:4 .:40");
 d.play("Start:4 .:300");
-check("outside 1");
+await check("outside 1");
 press("Start Left+C Up Up Left Down Down Right C Right+C");
 d.hold("", 320);
-check("outside 2", "factory-outside-2");
+await check("outside 2", "factory-outside-2");
 press("Start Right+C");
 d.hold("", 380);
-check("coolant core", "factory-core");
+await check("coolant core", "factory-core");
 
 // Verify each position on a copy so that drawing test frames doesn't change
 // the route's button timings. The wide guard checks the rebuilt cells against
 // the chip. A full-plane layer is read directly from the chip.
-function verify(stage: string) {
+async function verify(stage: string) {
   const b = new Genesis(m.rom, { sound: true, render: drawWide });
   b.restore(m.snapshot());
   const view = wideView(b);
   view.viewWidth = 560;
   view.viewHeight = 280;
-  const panels = observer();
+  const panels = await observer({ get: async () => null, set: async () => {}, keys: async () => [] }, m.rom);
   const tracker = watch(b, {
     push(kind, fields, data) {
       panels.take(b.frame, null, [{ frame: b.frame, kind, fields, data: Uint8Array.from(data ?? []) }]);
@@ -71,7 +71,7 @@ function verify(stage: string) {
     b.runFrame();
     tracker.afterFrame();
     panels.take(b.frame, b.ram, []);
-    if (panels.views().map?.stage === stage) seen = true;
+    if (panels.views().at?.stage === stage && panels.views().art) seen = true;
     if (wideRenderer(b)!.mapDrawn && sceneName(b.ram) === stage) wide++;
     extra += view.extraCount;
     if (i >= 89 && seen && (shaft || wide >= 30)) break;
@@ -109,6 +109,6 @@ if (stages) {
     }
     assert.equal(stable, 360, "stage failed to settle after " + previous);
     assert.equal(s16(m.ram, 0xcc64), scene, "stage after " + previous);
-    verify(sceneName(m.ram));
+    await verify(sceneName(m.ram));
   }
 }

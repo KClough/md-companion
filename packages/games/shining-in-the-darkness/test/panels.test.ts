@@ -16,6 +16,7 @@ import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { ROUTE_TO_CHEST, ROUTE_TO_CORRIDOR, ROUTE_TO_DOOR, traceSegments } from "../bot/reach.ts";
 import { openCompanion, SETTINGS_FILE } from "../companion.ts";
+import { DISCOVER } from "../options.ts";
 import { game } from "../module.ts";
 import { localPath } from "../../shared/localdata.ts";
 import {
@@ -241,7 +242,7 @@ test("readParty respects join flags ($FF1600) and decodes conditions", () => {
   assert.equal(full.members[2].condition, "Dead");
 });
 
-test("readAutomap and openCompanion default to Unexplored Shown and toggle to Hidden", () => {
+test("the map starts with what was found, and the Unexplored button shows the layout without its chests", () => {
   const r = syntheticDungeon();
   assert.equal(inDungeon(r), true);
   assert.equal(isVisited(r, 0, 16, 30), true);
@@ -250,6 +251,11 @@ test("readAutomap and openCompanion default to Unexplored Shown and toggle to Hi
 
   const kept: Record<string, unknown> = {};
   const logic = openCompanion({ rom: null, kept: {}, keep: (k, v) => (kept[k] = v) });
+  const first = logic.observe(r);
+  assert.equal(first.unexplored, "hidden");
+  assert.equal(first.automap.cells[28 * GRID_SIZE + 22], " ", "a door far off is not there");
+  logic.act?.({ unexplored: "shown" });
+  assert.deepEqual(kept[SETTINGS_FILE], { unexplored: "shown", treasure: "off" }, "the next session starts without chests too");
   const shown = logic.observe(r);
   assert.equal(shown.unexplored, "shown");
   assert.equal(shown.automap.on, true);
@@ -260,10 +266,10 @@ test("readAutomap and openCompanion default to Unexplored Shown and toggle to Hi
   assert.equal(shown.automap.cells[31 * GRID_SIZE + 16], "d", "Floor 0 exit (16,31) drawn as exit/open door");
   assert.equal(shown.automap.cells[28 * GRID_SIZE + 22], "l", "$81 bronze door drawn as locked door");
   assert.equal(shown.automap.cells[12 * GRID_SIZE + 8], "l", "$82 Rune Key door drawn as locked door");
-  assert.equal(shown.automap.cells[30 * GRID_SIZE + 4], "c", "unvisited chest shown by default");
+  assert.equal(shown.automap.cells[30 * GRID_SIZE + 4], ".", "the layout says nothing of a chest");
 
   logic.act?.({ unexplored: "hidden" });
-  assert.deepEqual(kept[SETTINGS_FILE], { unexplored: "hidden" });
+  assert.deepEqual(kept[SETTINGS_FILE], { unexplored: "hidden", treasure: "off" });
   const hidden = logic.observe(r);
   assert.equal(hidden.unexplored, "hidden");
   assert.equal(hidden.automap.cells[30 * GRID_SIZE + 16], ",", "visited party square visible");
@@ -315,10 +321,13 @@ test("saved states confirm town, labyrinth walking, door kinds, on-screen HP HUD
   assert.equal(townParty.members[0].hpMax, 24);
   assert.equal(townParty.members[0].condition, "Good");
 
+  // The whole floor with its chests, to hold against public maps.
+  const ALL = { ...DISCOVER, layout: true, chests: "where" as const };
+
   // 2. Labyrinth Level 1 entrance: (16, 30) facing North, 1 visited square.
   load("labyrinth-1-entrance.state");
   const entranceSnap = m.snapshot();
-  const entrance = readAutomap(m.ram);
+  const entrance = readAutomap(m.ram, ALL);
   assert.equal(entrance.on, true);
   assert.equal(entrance.floor, 0);
   assert.equal(entrance.floorName, "Labyrinth");
@@ -389,7 +398,7 @@ test("saved states confirm town, labyrinth walking, door kinds, on-screen HP HUD
 
   // 4. Door state: (23, 28) facing West at locked bronze door ($81) at (22, 28); Up bumps and stays locked.
   load("labyrinth-1-door.state");
-  const door = readAutomap(m.ram);
+  const door = readAutomap(m.ram, ALL);
   assert.deepEqual(door.party, { x: 23, y: 28, facing: "W" });
   assert.equal(door.visitedCount, 16);
   assert.equal(cellAt(door, 22, 28), "l");
@@ -399,7 +408,7 @@ test("saved states confirm town, labyrinth walking, door kinds, on-screen HP HUD
 
   // 5. Chest state: (3, 30) facing East, 34 visited squares, chest (4, 30) flipped to opened ('o').
   load("labyrinth-1-chest.state");
-  const chest = readAutomap(m.ram);
+  const chest = readAutomap(m.ram, ALL);
   assert.deepEqual(chest.party, { x: 3, y: 30, facing: "E" });
   assert.equal(chest.visitedCount, 34);
   assert.equal(cellAt(chest, 4, 30), "o");

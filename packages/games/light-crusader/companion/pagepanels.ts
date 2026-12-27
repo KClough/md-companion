@@ -1,18 +1,25 @@
-// Light Crusader's panels: Jump (height above the floor, landing time in frames, floor height
-// under the landing point, and an isometric 9x9 floor-height diagram around David) and Status
+// Light Crusader's panels: Jump (when and where David lands, over an isometric 9x9
+// floor-height diagram round him), Map (mappanel.ts) and Status
 // (floor/room, life bar, gold, attack/defence, equipped gear, four element counts, active spell
-// and carried items).
+// and carried items), and Compare (../compare.ts), which comes forward by itself at a choice.
 //
 // Drawn the same beside the game on the PC (page.ts via host.ts), on a second screen (panelpage.ts)
 // and in the one-screen over layer (overlayer.ts, opened by F9 / L2+R2 / button). Pure DOM drawing,
 // sized in `--mm`.
 
 import type { PagePanel, PagePanels } from "../../../companion-kit/src/pagepanels.ts";
+import { comparePanel } from "../../shared/comparetable.ts";
 import { drewAlready } from "../../shared/panelfit.ts";
+import type { LcCompare } from "../compare.ts";
 import { openCompanion } from "../companion.ts";
-import { GRID_COLS, HIGH_JUMP_REACH, NORMAL_JUMP_REACH } from "../panels.ts";
-import type { JumpView, LcViews, StatusView } from "../panels.ts";
+import { GRID_COLS, HIGH_JUMP_REACH, NORMAL_JUMP_REACH, QUIET } from "../panels.ts";
+import type { Guide, JumpView, LcViews, StatusView } from "../panels.ts";
 import { el } from "../../shared/dom.ts";
+import { penFor } from "../../sword-of-vermilion/companion/pages.ts";
+import type { Pen } from "../../sword-of-vermilion/companion/pages.ts";
+import { compareHelper } from "./helper.ts";
+import { guideButton, mapPanel } from "./mappanel.ts";
+import { drawElements, drawGoals } from "./pages.ts";
 import { LC_PANEL_STYLE } from "./panelstyle.ts";
 
 export const STYLE = `
@@ -25,6 +32,9 @@ export const STYLE = `
   .lc .stat { background: #1c212e; border: 1px solid #2b3244; border-radius: calc(var(--mm) * 1.1); padding: calc(var(--mm) * 0.8) calc(var(--mm) * 1.4); }
   .lc .stat .k { display: block; font-size: calc(var(--mm) * 2.7); line-height: calc(var(--mm) * 3.4); color: #9aa3b5; }
   .lc .stat .v { display: block; font-weight: 650; color: #f2d488; }
+  .lc .grid2.jumps { row-gap: 0; }
+  .lc .landhead { grid-column: 1 / -1; padding: 0 calc(var(--mm) * 1.4); font-size: calc(var(--mm) * 2.7); line-height: calc(var(--mm) * 3.4); color: #9aa3b5; }
+  .lc .place { font-weight: 650; }
   .lc .stat .v.air { color: #5ce1e6; }
   .lc .stat .v.up { color: #5ad19a; }
   .lc .stat .v.drop { color: #f0b35a; }
@@ -35,6 +45,12 @@ export const STYLE = `
   .lc .elem .v { font-weight: 650; color: #dfe4ec; }
   .lc .label, .lc .note { color: #9aa3b5; }
   .lc .legend { font-size: calc(var(--mm) * 2.8); line-height: calc(var(--mm) * 3.6); color: #9aa3b5; }
+  .lc .mapkey { color: #dfe4ec; }
+  .lc .bar2 { display: flex; flex-wrap: wrap; gap: calc(var(--mm) * 1.5); }
+  .lc .bar2 button { background: #263348; color: #f2d488; border: 1px solid #546886; border-radius: calc(var(--mm) * 1.1); font: inherit; min-height: calc(var(--mm) * 10); padding: 0 calc(var(--mm) * 2); cursor: pointer; }
+  .lc .bar2 button:focus-visible { outline: 2px solid #5ce1e6; outline-offset: -3px; }
+  .lc.page { overflow: hidden; }
+  .lc.page canvas { flex: 1 1 0; min-height: 0; width: 100%; background: transparent; border-radius: 0; }
   .lc b { font-weight: 650; color: #f2d488; }
   .lc canvas { display: block; align-self: center; max-width: 100%; background: #0b0d12; border-radius: calc(var(--mm) * 1.2); }
   .lc .scale { background:#263348; color:#f2d488; border:1px solid #546886; border-radius:calc(var(--mm)*1.1); font:inherit; min-height:calc(var(--mm)*7); cursor:pointer; }
@@ -44,59 +60,35 @@ export const STYLE = `
   .lc [hidden] { display: none !important; }
 `;
 
+/** A height in the blocks the rooms are built of (16 pixels each), to the half block. */
+export function blocks(px: number): string {
+  const n = Math.round(Math.abs(px) / 8) / 2;
+  return n === 0.5 ? "half a block" : `${n} block${n === 1 ? "" : "s"}`;
+}
+
 /** Plain lines for the Jump Helper (also read by unit tests). */
 export function jumpLines(j: JumpView): {
-  height: string;
+  /** Stands over both figures in the air, in place of their own names: the landing is worked out ahead and can be off. */
+  heading: string;
   landing: string;
-  floorUnder: string;
-  landingFloor: string;
+  floorName: string;
+  floor: string;
   tone: "ground" | "level" | "up" | "drop" | "pit";
 } {
-  const reach = j.highJump ? HIGH_JUMP_REACH : NORMAL_JUMP_REACH;
+  if (j.swimming) return { heading: "", landing: "In the water", floorName: "Jump reach", floor: "-", tone: "ground" };
   if (!j.airborne) {
-    return {
-      height: "On floor (0 px)",
-      landing: "Grounded",
-      floorUnder: `${j.floorUnder} px`,
-      landingFloor: `Reach +${reach} px`,
-      tone: "ground",
-    };
+    const reach = Math.floor((j.highJump ? HIGH_JUMP_REACH : NORMAL_JUMP_REACH) / 16);
+    return { heading: "", landing: "On the ground", floorName: "Jump reach", floor: `${reach} blocks up`, tone: "ground" };
   }
-  const landing = `Landing in ${j.landingFrames} frame${j.landingFrames === 1 ? "" : "s"}`;
-  if (j.landingPit) {
-    return {
-      height: `+${j.heightAbove} px`,
-      landing,
-      floorUnder: `${j.floorUnder} px`,
-      landingFloor: "Pit (0 px)",
-      tone: "pit",
-    };
-  }
-  if (j.landingDelta > 0) {
-    return {
-      height: `+${j.heightAbove} px`,
-      landing,
-      floorUnder: `${j.floorUnder} px`,
-      landingFloor: `${j.landingFloor} px (+${j.landingDelta} up)`,
-      tone: "up",
-    };
-  }
-  if (j.landingDelta < 0) {
-    return {
-      height: `+${j.heightAbove} px`,
-      landing,
-      floorUnder: `${j.floorUnder} px`,
-      landingFloor: `${j.landingFloor} px (${j.landingDelta} drop)`,
-      tone: "drop",
-    };
-  }
-  return {
-    height: `+${j.heightAbove} px`,
-    landing,
-    floorUnder: `${j.floorUnder} px`,
-    landingFloor: `${j.landingFloor} px (level)`,
-    tone: "level",
-  };
+  const landing = `In ${j.landingFrames} frame${j.landingFrames === 1 ? "" : "s"}`;
+  const [floor, tone] = j.landingPit
+    ? (["A pit", "pit"] as const)
+    : j.landingDelta > 3
+      ? ([`${blocks(j.landingDelta)} up`, "up"] as const)
+      : j.landingDelta < -3
+        ? ([`${blocks(j.landingDelta)} down`, "drop"] as const)
+        : (["Same height", "level"] as const);
+  return { heading: "Estimated landing", landing, floorName: "", floor, tone };
 }
 
 /** Plain lines for the Status card (also read by unit tests). */
@@ -121,7 +113,7 @@ export function statusLines(s: StatusView): {
   };
 }
 
-export const JUMP_LEGEND = "Gold: David · Cyan: landing · Green: reachable up · Slate: level · Amber: drop · Red: pit";
+export const JUMP_LEGEND = "Gold: David · Blue: landing · Green: can jump up · Grey: level · Brown: drop · Red: pit · Dark: too high";
 
 /** Draw the 9x9 local floor elevation map in Light Crusader's isometric orientation (Up = -x,-y). */
 function drawJumpGrid(canvas: HTMLCanvasElement, j: JumpView, cssW: number, cssH: number, room?: number[]): void {
@@ -140,10 +132,19 @@ function drawJumpGrid(canvas: HTMLCanvasElement, j: JumpView, cssW: number, cssH
   ctx.fillStyle = "#0b0d12";
   ctx.fillRect(0, 0, w, h);
 
-  const n = room ? GRID_COLS : j.gridSize;
-  const radius = (n - 1) >> 1;
+  // The whole room is drawn from wall to wall, not the whole of the grid it lies in.
+  let [left, top, cols, rows] = [0, 0, j.gridSize, j.gridSize];
+  if (room) {
+    const cells = room.flatMap((v, i) => (v < 0xf0 ? [[i % GRID_COLS, Math.floor(i / GRID_COLS)]] : []));
+    const xs = cells.map((c) => c[0]),
+      ys = cells.map((c) => c[1]);
+    [left, top] = [Math.max(0, Math.min(...xs) - 1), Math.max(0, Math.min(...ys) - 1)];
+    [cols, rows] = [Math.min(GRID_COLS, Math.max(...xs) + 2) - left, Math.min(GRID_COLS, Math.max(...ys) + 2) - top];
+  }
+  const radius = (j.gridSize - 1) >> 1;
   const reach = j.highJump ? HIGH_JUMP_REACH : NORMAL_JUMP_REACH;
-  // An NxN grid rotated 45 deg spans N full diamond widths and N full diamond heights.
+  // A grid turned 45 degrees spans as many diamonds each way as half its two sides together.
+  const n = (cols + rows) / 2;
   const pad = 8;
   const tileW = Math.min((w - pad * 2) / n, ((h - pad * 2) / n) * 1.85);
   const halfW = tileW / 2;
@@ -152,17 +153,17 @@ function drawJumpGrid(canvas: HTMLCanvasElement, j: JumpView, cssW: number, cssH
   const cy0 = h / 2;
 
   const project = (gx: number, gy: number) => {
-    const dc = gx - n / 2;
-    const dr = gy - n / 2;
+    const dc = gx - left - cols / 2;
+    const dr = gy - top - rows / 2;
     return {
       x: cx0 + (dc - dr) * halfW,
       y: cy0 + (dc + dr) * halfH,
     };
   };
 
-  for (let row = 0; row < n; row++) {
-    for (let col = 0; col < n; col++) {
-      const floor = (room ?? j.grid)[row * n + col];
+  for (let row = top; row < top + rows; row++) {
+    for (let col = left; col < left + cols; col++) {
+      const floor = room ? room[row * GRID_COLS + col] : j.grid[row * cols + col];
       const p = project(col + 0.5, row + 0.5);
       ctx.beginPath();
       ctx.moveTo(p.x, p.y - halfH);
@@ -194,8 +195,8 @@ function drawJumpGrid(canvas: HTMLCanvasElement, j: JumpView, cssW: number, cssH
   const dotR = Math.max(3, Math.min(6, halfH * 0.55));
 
   if (j.airborne) {
-    const lx = Math.max(0.2, Math.min(n - 0.2, j.landRelX));
-    const ly = Math.max(0.2, Math.min(n - 0.2, j.landRelY));
+    const lx = Math.max(0.2, Math.min(j.gridSize - 0.2, j.landRelX));
+    const ly = Math.max(0.2, Math.min(j.gridSize - 0.2, j.landRelY));
     const land = room ? project(j.landingX / 16, j.landingY / 16) : project(lx, ly);
 
     // Trajectory line from shadow to landing point
@@ -248,13 +249,8 @@ const jumpPanel: PagePanel<LcViews> = {
     let box = root.querySelector<HTMLElement>(".lc.jump");
     if (!box) {
       box = el("div", "lc jump");
-      const grid = el("div", "grid2");
-      grid.append(
-        statTile("s-height", "Height above floor"),
-        statTile("s-land", "Landing"),
-        statTile("s-under", "Floor under feet"),
-        statTile("s-lfloor", "Landing floor"),
-      );
+      const grid = el("div", "grid2 jumps");
+      grid.append(el("div", "landhead"), statTile("s-land", "Landing"), statTile("s-lfloor", "Jump reach"));
       box.append(
         el("div", "off note", "Not in play: the jump helper starts once David enters the castle."),
         grid,
@@ -280,18 +276,17 @@ const jumpPanel: PagePanel<LcViews> = {
     if (!j) return;
 
     const lines = jumpLines(j);
-    const hVal = part(".s-height .v");
-    hVal.textContent = lines.height;
-    hVal.className = j.airborne ? "v air" : "v";
-
+    // The heading takes the line of the two names, so the diagram keeps its size through a jump.
+    part(".landhead").textContent = lines.heading;
+    part(".landhead").hidden = !lines.heading;
+    part(".s-land .k").hidden = part(".s-lfloor .k").hidden = !!lines.heading;
     const lVal = part(".s-land .v");
     lVal.textContent = lines.landing;
     lVal.className = j.airborne ? (j.landingPit ? "v pit" : "v air") : "v";
 
-    part(".s-under .v").textContent = lines.floorUnder;
-
     const lfVal = part(".s-lfloor .v");
-    lfVal.textContent = lines.landingFloor;
+    lfVal.textContent = lines.floor;
+    part(".s-lfloor .k").textContent = lines.floorName;
     lfVal.className = lines.tone === "pit" ? "v pit" : lines.tone === "up" ? "v up" : lines.tone === "drop" ? "v drop" : "v";
 
     const canvas = box.querySelector("canvas")!;
@@ -299,7 +294,7 @@ const jumpPanel: PagePanel<LcViews> = {
     // The room left once the figures, the button and the key are laid out (the game's letters are
     // larger than the Standard look's); without a layout to measure, the Standard look's allowance.
     const others = [".grid2", "button", ".legend"].reduce((sum, s) => sum + (part(s).offsetHeight || 0), 0);
-    const room = others && box.clientHeight ? box.clientHeight - others - 3 * 1.1 * size.mm - 2 : size.height - 43 * size.mm;
+    const room = others && box.clientHeight ? box.clientHeight - others - 3 * 1.1 * size.mm - 2 : size.height - 35 * size.mm;
     const availH = Math.max(96, Math.min(availW * 0.56, room));
     drawJumpGrid(canvas, j, availW, availH, whole ? views.map : undefined);
   },
@@ -359,6 +354,58 @@ const statusPanel: PagePanel<LcViews> = {
   },
 };
 
+/** A page drawn on a canvas over its row of buttons. */
+function drawnPage(o: {
+  id: string;
+  title: string;
+  buttons(): ReturnType<typeof guideButton>[];
+  of(views: LcViews): unknown;
+  /** False when something found no room: it is tried again with less (0, 1, 2), then in smaller letters. */
+  paint(pen: Pen, views: LcViews, guide: Guide, less: number): boolean;
+}): PagePanel<LcViews> {
+  return {
+    id: o.id,
+    title: o.title,
+    draw(root, views, size, tools) {
+      let box = root.querySelector<HTMLElement>(`.lc.${o.id}`);
+      if (!box) {
+        box = el("div", `lc page ${o.id}`);
+        const row = el("div", "bar2");
+        row.append(...o.buttons());
+        box.append(el("canvas"), row);
+        root.replaceChildren(box);
+      }
+      const guide = views.guide ?? QUIET;
+      const row = box.querySelector(".bar2")!;
+      for (const b of Array.from(row.children)) (b as ReturnType<typeof guideButton>).set(guide, tools?.act.bind(tools));
+      const shown = o.of(views);
+      if (drewAlready(box, [shown, guide], size)) return;
+      const pen = penFor(box, box.querySelector("canvas")!, size);
+      if (!pen) return;
+      if (!shown) {
+        pen.para("Start a game to see this.");
+        return;
+      }
+      if ([0, 1, 2].some((less) => o.paint(pen, views, guide, less))) return;
+      for (let p = pen.smaller(); p && !o.paint(p, views, guide, 2); ) p = p.smaller();
+    },
+  };
+}
+const goalsPanel = drawnPage({
+  id: "goals",
+  title: "Goals",
+  buttons: () => [guideButton("how", "Show how", "Hide how"), guideButton("answer", "Show answer", "Hide answer")],
+  of: (v) => v.story,
+  paint: (pen, v, guide, less) => drawGoals(pen, v.story!, guide, less),
+});
+const elementsPanel = drawnPage({
+  id: "elements",
+  title: "Elements",
+  buttons: () => [guideButton("spells", "Show mixes not tried", "Hide mixes not tried")],
+  of: (v) => v.magic,
+  paint: (pen, v, guide) => drawElements(pen, v.magic!, guide),
+});
+
 const dashboard: PagePanel<LcViews> = {
   id: "dashboard",
   title: "Dashboard",
@@ -391,12 +438,32 @@ const dashboard: PagePanel<LcViews> = {
   },
 };
 
+const TABS: Record<LcCompare["kind"], string> = {
+  buy: "Shop",
+  near: "Shop",
+  shelf: "Shop",
+  sell: "Sell",
+  equip: "Equip",
+  bag: "Item",
+  magic: "Magic",
+  found: "Found",
+  life: "Life",
+};
+/** What a tap asks: gear or life just gained is put away. */
+export const tapOf = (view: LcCompare): unknown => (view.kind === "found" || view.kind === "life" ? { gain: "away" } : null);
+const compare = LC_PANEL_STYLE.wrap<LcViews>(comparePanel<LcCompare>({ tab: (view) => TABS[view.kind], tap: tapOf, band: "band" }));
+
 export const pagePanels: PagePanels<LcViews> = {
   oneScreenTabs: {},
+  // In a shop, with a trader, on the menu's pages and at gear or life gained: the comparison comes forward.
+  temporary: (views) => (views.compare ? compare : null),
+  // On one screen: a small box beside the choice.
+  beside: compareHelper,
   margin: LC_PANEL_STYLE.wrap(dashboard),
   open: openCompanion,
   style: STYLE + LC_PANEL_STYLE.css,
-  panels: [jumpPanel, statusPanel].map((p) => LC_PANEL_STYLE.wrap(p)),
+  panels: [jumpPanel, mapPanel, statusPanel, goalsPanel, elementsPanel].map((p) => LC_PANEL_STYLE.wrap(p)),
+  first: "map",
   displaySettings: [LC_PANEL_STYLE.display],
   dress: (p) => LC_PANEL_STYLE.wrap(p),
 };

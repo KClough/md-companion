@@ -70,6 +70,8 @@ function byFileOnly(e: CatalogueEntry, rom: Uint8Array): GameIdentity {
   const version = e.files[sha1];
   if (!version) return { ...base, support: "not-this-game", version: null, message: `This is not a ${e.title} cartridge.` };
   const checksumValid = computeChecksum(rom) === ((rom[0x18e] << 8) | rom[0x18f]);
+  // As identifyCartridge: of two checked copies, the one listed first leads.
+  const order = Object.keys(e.files).indexOf(sha1);
   return {
     size: rom.length,
     crc32: hex8(crc32(rom)),
@@ -78,6 +80,7 @@ function byFileOnly(e: CatalogueEntry, rom: Uint8Array): GameIdentity {
     support: "supported",
     version,
     message: `${e.title}, ${version} version, verified dump.`,
+    ...(order > 0 ? { order } : {}),
   };
 }
 

@@ -7,7 +7,7 @@ import { findGames } from "../../library.ts";
 import { localPath } from "../../shared/localdata.ts";
 import { u16 } from "../../shared/bytes.ts";
 import { nextCell, useRom } from "../bot/walk.ts";
-import { shopView } from "../shop.ts";
+import { cloneView, shopView, toolView } from "../shop.ts";
 
 const word = (bytes: Uint8Array, at: number, v: number) => {
   bytes[at] = v >> 8;
@@ -189,4 +189,38 @@ test("a bought one-handed item changes the equipped totals by the forecast", { s
   for (const button of ["C", "Up", "C", "Down", "C", "Up", "C", "C", "C"]) tap(button);
   assert.equal(m.ram[0xc061], preview.id);
   assert.deepEqual([u16(m.ram, 0xc05c), u16(m.ram, 0xc05e), u16(m.ram, 0xc054)], expected);
+});
+
+test("a tool shop tells what a cure gives each member, and the Clone Lab asks 20 a level for the fallen", () => {
+  const known = findGames().find((g) => g.known.game.id === "phantasy-star-2");
+  if (!known) return;
+  const rom = new Uint8Array(readFileSync(known.path));
+  const ram = new Uint8Array(0x10000);
+  ram[0xf600] = 0x10;
+  word(ram, 0xc600, 1);
+  word(ram, 0xc60a, 1);
+  long(ram, 0xc620, 100);
+  for (const [base, hp, level] of [
+    [0xc000, 30, 5],
+    [0xc040, 0, 9],
+  ]) {
+    word(ram, base + 2, hp);
+    word(ram, base + 4, 45);
+    word(ram, base + 10, level);
+  }
+  word(ram, 0xf760, 7);
+  word(ram, 0xde54, 0x28);
+  word(ram, 0xde56, 2);
+  const tool = toolView(ram, rom)!;
+  assert.deepEqual([tool.name, tool.price, tool.meseta], ["MONOMATE", 20, 100]);
+  assert.deepEqual(
+    tool.members.map((m) => m.result),
+    ["+15 HP", "Fallen"],
+  );
+  assert.equal(cloneView(ram, rom), null);
+  word(ram, 0xf760, 3);
+  assert.deepEqual(
+    cloneView(ram, rom)?.members.map((m) => m.cost),
+    [0, 180],
+  );
 });

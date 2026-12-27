@@ -16,7 +16,9 @@ import { localPath } from "../../shared/localdata.ts";
 import { u16 } from "../../shared/bytes.ts";
 import type { HzPageViews } from "../artmap.ts";
 import { HzPanelObserver } from "../artmap.ts";
-import { buyLayout } from "../companion/buypanel.ts";
+import { buyLayout, buyPage } from "../companion/buypanel.ts";
+import { purseLines } from "../companion/pagepanels.ts";
+import { duel, figures, mechShots, orderWords, shortOf } from "../figures.ts";
 import { HzTapSession } from "../menuinput.ts";
 import { CAMERA, MECHS, OFF, readViews } from "../panels.ts";
 import { Buyer, Pilot, liftPlace, mapNumber, mech, shop, toward } from "../touch.ts";
@@ -38,17 +40,19 @@ test("the Buy panel: units with prices, the chosen unit's orders with the whole 
     { type: 4, name: "SUPPLY", price: 1500, orders: [{ order: 15, name: "Supply", fee: 580 }] },
   ];
   const art = { on: false, key: "", storeKey: "", storeReady: false };
-  assert.equal(buyLayout({ ...OFF, art, touch: { shop: [], busy: false, note: "" } }, -1).note, "Shown during a battle.");
-  const view = { ...OFF, on: true, art, touch: { shop: shopItems, busy: false, note: "" } } as HzPageViews;
+  const more = { figures: [], edge: { harm: 1, hq: 1 }, computer: true, purse: false, explain: false };
+  assert.equal(buyLayout({ ...OFF, ...more, art, touch: { shop: [], busy: false, note: "" } }, -1).note, "Shown during a battle.");
+  const view = { ...OFF, ...more, on: true, art, touch: { shop: shopItems, busy: false, note: "" } } as HzPageViews;
   const l = buyLayout(view, 4);
   assert.deepEqual(
-    l.units.map((u) => [u.name, u.lit]),
+    l.units.map((u) => [u.name, u.price, u.least]),
     [
-      ["AMR-51D", false],
-      ["SUPPLY", true],
+      ["AMR-51D", 1300, 1400],
+      ["SUPPLY", 1500, 2080],
     ],
   );
-  assert.deepEqual(l.orders, [{ order: 15, name: "Supply", cost: 2080 }]);
+  assert.equal(l.open?.name, "SUPPLY");
+  assert.deepEqual(l.orders, [{ order: 15, name: "Supply", cost: 2080, words: "" }]);
   assert.match(buyLayout({ ...view, carried: { type: "AMR-51D", order: "Guard" } }, 0).note, /Put down/);
 });
 
@@ -61,6 +65,85 @@ const loaded = (name: string, wide = false) => {
   return m;
 };
 const needs = (name: string) => (!rom ? "no Herzog Zwei ROM" : !existsSync(state(name)) ? `no saved state ${name}` : false);
+
+test("the units' figures from the cartridge: harm, rate, range, who is left, and what is short", {
+  skip: rom ? false : "no Herzog Zwei ROM",
+}, () => {
+  const all = figures(rom!);
+  const of = (type: number) => all.find((f) => f.type === type)!;
+  const [car, tank, sam, turret, man, bike] = [0, 1, 2, 5, 8, 9].map(of) as [never, never, never, never, never, never];
+  // As counted in the running game with two units put down 48 pixels apart.
+  assert.deepEqual(
+    [duel(tank, car), duel(car, tank), duel(car, man), duel(turret, tank), duel(tank, turret), duel(sam, car)],
+    [
+      { shots: 3, wins: 1 },
+      { shots: 15, wins: -1 },
+      { shots: 3, wins: 1 },
+      { shots: 6, wins: -1 },
+      { shots: 6, wins: 1 },
+      { shots: null, wins: -1 },
+    ],
+  );
+  assert.equal(duel(bike, car).shots, null, "thirty shots of 2 do not take 64");
+  assert.deepEqual([mechShots(sam), mechShots(turret), mechShots(bike)], [4, 5, null]);
+  // The computer's shots at twice the harm turn an even fight.
+  assert.equal(duel(tank, tank).wins, 0);
+  assert.equal(duel(tank, tank, 2).wins, -1);
+  assert.match(orderWords(10, sam, { harm: 1, hq: 1 }), /cannot harm it/);
+  assert.match(orderWords(10, tank, { harm: 1, hq: 1 }), /840 of its 1024/);
+  assert.deepEqual(shortOf(car, { fuel: 127, ammo: 0, missiles: 0 }), { fuel: "low", shots: "empty" });
+  assert.deepEqual(shortOf(man, { fuel: 65535, ammo: 20, missiles: 0 }), { fuel: "", shots: "" });
+
+  // Every page fits the handheld's second screen in letters as wide as the game's widest, on every battlefield.
+  for (let map = 0; map < 8; map++) {
+    const items = shop(rom!, map);
+    const side = {
+      money: 10520,
+      production: "building",
+      building: { type: "TAX-52", order: "Patrol" },
+      seconds: 8,
+      last: { type: 1, order: 3 },
+    };
+    const viewed = (explain: boolean, production = "building") =>
+      ({
+        ...OFF,
+        ...{
+          on: true,
+          sides: [{ ...side, production }, side],
+          figures: all,
+          edge: { harm: 1, hq: 1 },
+          computer: true,
+          purse: true,
+          explain,
+        },
+        touch: { shop: items, busy: false, note: "" },
+      }) as unknown as HzPageViews;
+    const view = viewed(false);
+    const measure = (text: string, px: number) => text.length * px * 0.72;
+    for (const tab of ["fight", "drive", "beats"] as const) {
+      const page = buyPage(buyLayout(view, -1), tab, 1, 1200, 800, 4, measure);
+      assert.ok(page.height <= 800, `${tab} on ${map}: ${page.height}`);
+    }
+    for (const u of items)
+      for (const o of u.orders)
+        for (const explain of [false, true]) {
+          const page = buyPage(buyLayout(viewed(explain), u.type, o.order), "fight", 1, 1200, 800, 4, measure);
+          assert.ok(page.height <= 800 && page.width <= 1200, `${u.name}, ${o.name}: ${page.width} by ${page.height}`);
+          assert.equal(page.taps.filter((t) => "buy" in t.tap).length, explain ? 0 : u.orders.length);
+        }
+    // Off, a tap on an order buys it; on, it shows its words and Buy buys the one shown.
+    const taps = (explain: boolean) =>
+      buyPage(buyLayout(viewed(explain, "none"), 1, 2), "fight", 1, 1200, 800, 4, measure).taps.flatMap((t) =>
+        "buy" in t.tap ? [t.tap.buy] : [],
+      );
+    assert.deepEqual(
+      taps(false).map((b) => b.order),
+      [1, 2, 3, 5, 10],
+    );
+    assert.deepEqual(taps(true), [{ type: 1, order: 2 }]);
+    assert.match(purseLines(view)[0]!, /all but GRM/);
+  }
+});
 
 /** Runs an errand's presses until it is done (or `limit` frames); returns the frames it took. */
 function play(m: Genesis, who: Pilot | Buyer, limit = 2000): number {
@@ -149,7 +232,8 @@ test("units are bought through the game's own menu by the pad, at the menu's own
   // The game keeps the last order: the Buy panel offers it again with one tap, at the same cost.
   assert.deepEqual(me.last, { type: 1, order: 2 });
   const art = { on: false, key: "", storeKey: "", storeReady: false };
-  const again = buyLayout({ ...readViews(m.ram), art, touch: { shop: items, busy: false, note: "" } }, -1).again;
+  const more = { figures: [], edge: { harm: 1, hq: 1 }, computer: true, purse: false, explain: false };
+  const again = buyLayout({ ...readViews(m.ram), ...more, art, touch: { shop: items, busy: false, note: "" } }, -1).again;
   assert.deepEqual(again, { type: 1, order: 2, name: "TAX-52, Patrol", cost: 3700 });
   b.ask(3, 1);
   play(m, b);

@@ -88,6 +88,18 @@ export interface ScreenBox {
   height: number;
 }
 
+/** The companion window's size when it does not fill a display of its own. */
+export const PANEL_SIZE = { width: 1100, height: 800 } as const;
+
+/**
+ * Whether the desktop is Wayland, where a program cannot place its windows or learn where they are
+ * (Electron's BrowserWindow documentation). Electron runs there when the session says so, unless it
+ * is started with --ozone-platform=x11.
+ */
+export function onWayland(platform: string, session: string | undefined, ozone: string): boolean {
+  return platform === "linux" && (ozone === "wayland" || (ozone !== "x11" && session === "wayland"));
+}
+
 /**
  * Where the companion window goes. A second display gets it at that display's full size.
  * With one display it sits just to the right of the game window.
@@ -102,7 +114,7 @@ export function panelPlace(
     const screen = other[0];
     return { x: screen.x, y: screen.y, width: screen.width, height: screen.height };
   }
-  return { x: game.x + game.width + 12, y: game.y, width: 1100, height: 800 };
+  return { x: game.x + game.width + 12, y: game.y, ...PANEL_SIZE };
 }
 
 /** True when at least a 100 x 50 pixel corner of the window's title bar area lies on one of the screens. */

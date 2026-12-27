@@ -5,7 +5,7 @@
 
 import { panelStyle } from "../../shared/panelstyle.ts";
 import type { PanelStyleText } from "../../shared/panelstyle.ts";
-import { PS4_STYLE } from "../gamestyle.ts";
+import { lettersAreLatin, PS4_STYLE } from "../gamestyle.ts";
 
 /** The panels' text as Phantasy Star II, III and IV share it (the two older games change the Sizes). */
 export const PS_PANEL_TEXT: PanelStyleText = {
@@ -36,6 +36,7 @@ export const PS_PANEL_TEXT: PanelStyleText = {
  */
 export const PS4_PANEL_TEXT: PanelStyleText = {
   ...PS_PANEL_TEXT,
+  accept: lettersAreLatin,
   extraCss: (on, surface) => `${PS_PANEL_TEXT.extraCss?.(on, surface) ?? ""}
   ${surface} .pp-title { font-size: var(--gs-large); }
   ${on} .kit .slot span, ${on} .kit .slot span * { font-size: var(--gs-large); }

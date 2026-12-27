@@ -40,13 +40,13 @@ export function pickMember(id: number): void {
   picked = id;
 }
 
-const stat = (name: string, n: number) => `<span class="line"><span class="dim">${name}</span><span>${n}</span></span>`;
+const stat = (name: string, n: number) => `<span class="line"><span>${name}</span><span>${n}</span></span>`;
 
 function status(m: MemberSheet): string {
   const gear = m.worn
     .map(
       (w) =>
-        `<span class="g"><span class="dim nowrap">${esc(w.slot)}</span><span>${w.name ? `${esc(w.name)}${w.text ? ` <span class="green">${esc(w.text)}</span>` : ""}` : `<span class="dim">Empty</span>`}</span></span>`,
+        `<span class="g"><span class="nowrap">${esc(w.slot)}</span><span>${w.name ? `${esc(w.name)}${w.text ? ` <span class="green">${esc(w.text)}</span>` : ""}` : "Empty"}</span></span>`,
     )
     .join("");
   const learns = m.learns.map((l) => `<span class="nowrap">${esc(l.name)} at level ${l.level}</span>`).join(", ");
@@ -55,7 +55,7 @@ function status(m: MemberSheet): string {
 }
 
 /** Bit 0 of `where`: usable in battle; bit 1: outside it. */
-const when = (a: AbilityLine): string => (a.where === 2 ? `<span class="dim"> Not in battle.</span>` : "");
+const when = (a: AbilityLine): string => (a.where === 2 ? " Not in battle." : "");
 function arts(m: MemberSheet): string {
   const line = (a: AbilityLine) =>
     `<div class="ab${a.enough ? "" : " dim"}"><span class="line apart"><span class="nowrap">${esc(a.name)}</span>${
@@ -64,18 +64,16 @@ function arts(m: MemberSheet): string {
         : `<span class="nowrap ${a.enough ? "cyan" : "red"}">${a.cost} TP</span>`
     }</span><span>${esc(a.text)}.${when(a)}</span></div>`;
   const part = (title: string, note: string, list: AbilityLine[]) =>
-    list.length
-      ? `<div class="line apart gold"><span>${title}</span><span class="dim t3">${note}</span></div>${list.map(line).join("")}`
-      : "";
+    list.length ? `<div class="line apart gold"><span>${title}</span><span>${note}</span></div>${list.map(line).join("")}` : "";
   return `<div class="scroll">${part("Techniques", "cost", m.techs)}${part("Skills", "uses left", m.skills)}${
-    m.techs.length + m.skills.length ? "" : `<p class="dim">No techniques or skills yet.</p>`
+    m.techs.length + m.skills.length ? "" : "<p>No techniques or skills yet.</p>"
   }</div>`;
 }
 
 function sheetHtml(more: PS4More, size: PanelSize): string {
   const all = more.sheets;
   const m = all.find((x) => x.id === picked) ?? all[0];
-  if (!m) return `<p class="dim">Nobody is in the party yet.</p>`;
+  if (!m) return "<p>The party shows here once a game is loaded.</p>";
   const narrow = narrowOf(size);
   const hurt = more.party.filter((p) => p.down || hpClass(p.hp, p.hpMax) === "low").map((p) => p.id);
   const nameOf = (id: number) => more.party.find((p) => p.id === id)?.name ?? "";
@@ -86,11 +84,11 @@ function sheetHtml(more: PS4More, size: PanelSize): string {
     )
     .join("");
   const now = more.party.find((p) => p.id === m.id)!;
-  const next = m.next ? `<span class="push nowrap"><span class="dim">Next level</span> ${m.next.toLocaleString("en-US")}</span>` : "";
+  const next = m.next ? `<span class="push nowrap"><span>Next level</span> ${m.next.toLocaleString("en-US")}</span>` : "";
   const tab = (id: typeof page, title: string) =>
     `<button type="button" class="box tab${page === id ? " on gold" : ""}" data-page="${id}" aria-pressed="${page === id}">${title}</button>`;
   return `<div class="who">${who}</div><div class="sheet">
-  <div class="line"><span class="t6 gold">${esc(now.name)}</span><span class="nowrap">Level ${m.level}</span>${narrow ? "" : `<span class="dim nowrap">${esc(m.job)}</span>`}${next}</div>
+  <div class="line"><span class="t6 gold">${esc(now.name)}</span><span class="nowrap">Level ${m.level}</span>${narrow ? "" : `<span class="nowrap">${esc(m.job)}</span>`}${next}</div>
   <div class="two">${bar(now.hp, now.hpMax, hpClass(now.hp, now.hpMax), `HP ${now.hp}/${now.hpMax}`)}${now.tpMax ? bar(now.tp, now.tpMax, "tp", `TP ${now.tp}/${now.tpMax}`) : ""}</div>
   <div class="tabs">${tab("status", "Stats")}${tab("arts", m.techs.length || !m.skills.length ? "Techniques" : "Skills")}<button type="button" class="box tab" data-page="bag">Items</button></div>
   ${page === "status" ? status(m) : arts(m)}</div>`;

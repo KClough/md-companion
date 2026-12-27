@@ -53,10 +53,10 @@ test("every playable area and key room has a real place name", () => {
   assert.equal(roomName(0, 8), "Grandmother’s room");
   assert.equal(roomName(1, 6), "Rapadagna · Elemental Gate Hall");
   assert.equal(roomName(1, 8), "Rapadagna · Central Square");
-  assert.equal(roomName(4, 8), "Royal Palace · Throne Hall");
+  assert.equal(roomName(4, 8), "Royal Palace · Antechamber");
   assert.equal(roomName(5, 2), "Altar of Courage");
   assert.equal(roomName(12, 0), "Underground Fort · Entrance");
-  assert.equal(roomName(13, 1), "Tower of Silence · Save room");
+  assert.equal(roomName(13, 1), "Tower of Silence · Lower Hall, sage");
   assert.equal(roomName(14, 17), "Stream Sanctuary · Save room");
   assert.equal(roomName(15, 2), "Handera Volcano · Save room");
   assert.equal(roomName(16, 14), "Sky Castle · Save room");
@@ -102,30 +102,52 @@ test("story progression advances through all four spirits, Underground Fort and 
   ram[PEPE_STAGE] = 0xff;
   assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "father");
 
-  for (const f of [0x110, 0x111, 0x113, 0x112, 0x3ec]) setFlag(ram, f);
-  assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "tower_silence");
+  const next = () => evaluateMonsterWorld4Goals(ram).current?.id;
+  const after = (id: number, step: string) => {
+    setFlag(ram, id);
+    assert.equal(next(), step, `after flag ${id.toString(16)}`);
+  };
+  for (const f of [0x110, 0x111, 0x113, 0x112]) setFlag(ram, f);
+  after(0x3ec, "tower_key_1");
+  after(0x151, "tower_lock_1");
+  after(0x14f, "tower_key_2");
+  after(0x152, "tower_lock_2");
+  after(0x150, "tower_silence");
 
+  // In the city, by whichever of the two the game shows first.
   setArea(ram, 1);
-  assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "hatch_pepe");
+  after(0x3eb, "see_queen");
+  after(0x132, "palace_gifts");
+  setFlag(ram, 0x133);
+  after(0x134, "hatch_pepe");
+  ram[PEPE_STAGE] = 0;
+  assert.equal(next(), "earth_gate");
+  after(0x127, "volcano_road");
+  after(0x13d, "volcano_bar_1");
+  after(0x179, "volcano_bar_2");
 
+  // A spirit freed closes its whole part, and he has to eat before the next gate.
+  after(0x10b, "pepe_grows_1");
   ram[PEPE_STAGE] = 1;
-  assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "earth_gate");
-
-  setFlag(ram, 0x127);
-  assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "earth_spirit");
-
-  setFlag(ram, 0x10b);
-  assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "moon_gate");
-
-  setFlag(ram, 0x128);
-  setFlag(ram, 0x10c);
-  setFlag(ram, 0x129);
-  setFlag(ram, 0x10d);
-  setFlag(ram, 0x12a);
-  setFlag(ram, 0x10e);
-  assert.equal(evaluateMonsterWorld4Goals(ram).current?.id, "enter_fort");
+  assert.equal(next(), "moon_medal");
+  after(0x118, "moon_gate");
+  after(0x128, "stream_bucket");
+  after(0x10c, "pepe_grows_2");
+  ram[PEPE_STAGE] = 2;
+  after(0x11a, "sun_gate");
+  after(0x129, "pyramid_1_statues");
+  for (const f of [0x3fa, 0x3fb, 0x3fc, 0x3fd]) after(f, "pyramid_1_statues");
+  after(0x3fe, "pyramid_1_place");
+  after(0x10d, "queen_fight");
+  after(0x3ea, "wind_medal");
+  after(0x120, "wind_gate");
+  after(0x12a, "magic_carpet");
+  after(0x13b, "wind_spirit");
+  after(0x10e, "queen_again");
 
   setFlag(ram, 0x3e9);
+  assert.equal(next(), "enter_fort");
+  setArea(ram, 12);
   const beforeFinal = evaluateMonsterWorld4Goals(ram);
   assert.equal(beforeFinal.current?.id, "final_boss");
   assert.equal(beforeFinal.current?.manual, true);

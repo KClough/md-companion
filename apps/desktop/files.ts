@@ -1,5 +1,16 @@
 // Checks for the PC program's bridge, and the file key store. No Electron here.
-import { type Dirent, mkdirSync, readFileSync, readdirSync, renameSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  type Dirent,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  statSync,
+  unlinkSync,
+  utimesSync,
+  writeFileSync,
+} from "node:fs";
 import { dirname, join, relative, resolve, sep } from "node:path";
 
 /** A Genesis ROM is smaller than this. Anything larger is refused. */
@@ -8,10 +19,10 @@ export const ROM_BYTES_MAX = 32 * 1024 * 1024;
 /** The largest save the page's own routes will store. */
 export const STORE_BYTES_MAX = 8 * 1024 * 1024;
 
-/** One file name, with no folder, drive or climb. Null when it is not safe to open. */
+/** One file name, with no folder, drive or climb (dots inside a name are fine: "Ecco Jr..7z"). Null when it is not safe to open. */
 export function safeFileName(name: unknown): string | null {
   if (typeof name !== "string" || name.length === 0 || name.length > 180) return null;
-  if (name === "." || name === ".." || name.includes("..")) return null;
+  if (/^[. ]+$/.test(name)) return null;
   if (name.includes("/") || name.includes("\\") || name.includes("\0")) return null;
   if (/^[A-Za-z]:/.test(name)) return null;
   return name;
@@ -128,6 +139,13 @@ export class FileStore {
   }
 }
 
+/**
+ * The store a key lives in. What puts a stopped import back (`import/`) lies in Settings: people
+ * sync Saves, and another PC must not find it there and undo its own saves.
+ */
+export const storeFor = (key: string, dirs: { saves: string; settings: string }): FileStore =>
+  new FileStore(key.startsWith("import/") ? dirs.settings : dirs.saves);
+
 /** A file a game could be in: a ROM by its ending, or an archive. The same endings as the page's own lists. */
 export const GAME_FILE = /\.(md|gen|bin|smd|sgd|68k|zip|7z)$/i;
 
@@ -186,14 +204,18 @@ export function listRomFiles(folder: string): RomFile[] {
   return out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
 
-/** The bytes of one file in `folder` or a folder inside it, or null when the path or the size is refused. */
-export function readRomFile(folder: string, name: unknown): Uint8Array | null {
+/**
+ * The bytes of one game file in `folder` or a folder inside it. Null when the path, the kind of file or
+ * the size is refused, or when a link leads somewhere else. The ROM folder itself may be a link.
+ */
+export function readRomFile(folder: string, name: unknown, real: (path: string) => string = realpathSync): Uint8Array | null {
   const parts = safeRomPath(name);
-  if (!parts) return null;
+  if (!parts || !GAME_FILE.test(parts[parts.length - 1])) return null;
   const base = resolve(folder);
   const full = resolve(base, ...parts);
   if (relative(base, full) !== parts.join(sep)) return null;
   try {
+    if (real(full) !== join(real(base), ...parts)) return null;
     const info = statSync(full);
     if (!info.isFile() || info.size > ROM_BYTES_MAX) return null;
     return new Uint8Array(readFileSync(full));

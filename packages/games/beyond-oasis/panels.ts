@@ -24,6 +24,8 @@
 
 import { u16 as word } from "../shared/bytes.ts";
 import { buildOf } from "./builds.ts";
+import type { AreaView } from "./atlas.ts";
+import type { ArmsView, FoesView, GemsView, Guide, WayView } from "./guide.ts";
 import type { InventoryView } from "./inventory.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
 
@@ -105,6 +107,13 @@ export interface OasisViews {
   gameStyle?: GameStyleView | null;
   /** Live inventory decisions when the cartridge layout is confirmed. */
   inventory?: InventoryView;
+  /** What a tap has opened, and the pages read from the cartridge's own rooms (guide.ts, atlas.ts). */
+  guide?: Guide;
+  area?: AreaView | null;
+  way?: WayView | null;
+  foes?: FoesView | null;
+  arms?: ArmsView | null;
+  gems?: GemsView | null;
 }
 
 export const OFF: OasisViews = { on: false, status: null, room: null, visited: [] };
@@ -141,37 +150,48 @@ export function inPlay(ram: Uint8Array): boolean {
 // The game calls its dialogue routine ($C2EC) with the line's number, then sets the flag. The later
 // steps follow the walkthrough at
 // revolutionarena.com/english/beyond-oasis-complete-walkthrough-step-by-step-guide.
-function nextGoal(ram: Uint8Array): string {
+/** The throne room. */
+const KING = 0x0e01;
+/** The next step of the story in words, and the room it is done in (null where the story goes on by itself). */
+export function nextStep(ram: Uint8Array): { goal: string; to: number | null } {
+  const step = (goal: string, to: number | null = null) => ({ goal, to });
   const room = word(ram, ROOM);
   const page = room >> 8;
   const spirits = ram[SPIRITS_MET];
-  if (page === 18) return "Watch the ending";
-  if (room === 0x0c15) return "Defeat Agito";
-  if (room === 0x0c14) return "Defeat Silver Armlet and follow him through the door";
-  if (page === 12) return "Cross the lost world with Shade and reach Silver Armlet";
-  if (page === 11) return "Open the central eye with the armlet on a side eye, then strike it";
+  if (page === 18) return step("Watch the ending");
+  if (room === 0x0c15) return step("Defeat Agito");
+  if (room === 0x0c14) return step("Defeat Silver Armlet and follow him through the door", 0x0c15);
+  if (page === 12) return step("Cross the lost world with Shade and reach Silver Armlet", 0x0c14);
+  if (page === 11) return step("Open the central eye with the armlet on a side eye, then strike it", 0x0b0f);
   // The title code grants all four powers without the first-meeting events.
   const met = spirits & 0x80 ? 0 : spirits;
-  if (ram[0x0dc6] & 1) return "Return to the king, then climb east to exchange the Cube for Gwyn and enter the cave";
-  if (page === 9) return "Use Bow on the bars and Dytto on the waterfall to reach the Large Cube";
-  if (met & 8 || ram[0x0dbe] & 0x10) return "Visit the throne room, then enter the castle sewers for the Large Cube";
-  if (page === 10) return "Defeat the stone titan again, then the mage to free Bow";
-  if (met & 4 || ram[0x0dc3] & 0x80) return "Go west of the castle. Use Shade to cross into the Forest Shrine";
-  if (ram[0x0dc4] & 1) return "Open portals in cracks with the armlet and defeat the dragon for Shade";
-  if (ram[0x0dbd] & 8) return "Climb to the fortress and beat the stone caterpillar for the warp device";
-  if (ram[0x0dc7] & 0x80) return "Leave the cave and climb the mountain to follow Silver Armlet";
-  if (ram[0x0dc6] & 0x80) return "Enter the cliff cave. Set the levers left, right, right and beat the stone titan";
-  if (ram[0x0dbc] & 0x40) return "Cross the ship and defeat both gargoyles";
-  if (page === 3) return "Clear the enemy base and board the ship";
-  if (met & 2 || ram[0x0dbf] & 8) return "Melt the ice near the Water Shrine with Efreet. Cross the swamp to the enemy base";
-  if (page === 2) return room === 0x0204 ? "Go through the door and beat the swamp monster for Efreet" : "Clear the Fire Shrine for Efreet";
-  if (met & 1 || ram[0x0dbc] & 8) return "Return to the king. Use Dytto's bubble on the northeast waterfall";
-  if (page === 1) return "Defeat the crab and meet Dytto";
+  if (ram[0x0dc7] & 2) return step("Gwyn is free. Go into the cave in the east", 0x0b00);
+  if (ram[0x0dc6] & 1 && ram[0x0dbf] & 0x10) return step("Climb east to exchange the Cube for Gwyn and enter the cave", 0x0b00);
+  if (ram[0x0dc6] & 1) return step("Return to the king, then climb east to exchange the Cube for Gwyn and enter the cave", KING);
+  if (page === 9) return step("Use Bow on the bars and Dytto on the waterfall to reach the Large Cube", 0x090b);
+  if (met & 8 || ram[0x0dbe] & 0x10) return step("Visit the throne room, then enter the castle sewers for the Large Cube", 0x090b);
+  if (page === 10) return step("Defeat the stone titan again, then the mage to free Bow", 0x0a10);
+  if (met & 4 || ram[0x0dc3] & 0x80) return step("Go west of the castle. Use Shade to cross into the Forest Shrine", 0x0a10);
+  if (ram[0x0dc4] & 1) return step("Open portals in cracks with the armlet and defeat the dragon for Shade", 0x0805);
+  if (ram[0x0dbd] & 8) return step("Climb to the fortress and beat the stone caterpillar for the warp device", 0x0704);
+  if (ram[0x0dc7] & 0x80) return step("Leave the cave and climb the mountain to follow Silver Armlet", 0x0610);
+  if (ram[0x0dc6] & 0x80) return step("Enter the cliff cave. Set the levers left, right, right and beat the stone titan", 0x050a);
+  if (ram[0x0dbc] & 0x40) return step("Cross the ship and defeat both gargoyles", 0x0401);
+  if (page === 3) return step("Clear the enemy base and board the ship", 0x0306);
+  if (met & 2 || ram[0x0dbf] & 8) return step("Melt the ice near the Water Shrine with Efreet. Cross the swamp to the enemy base", 0x0306);
+  if (page === 2)
+    return step(room === 0x0204 ? "Go through the door and beat the swamp monster for Efreet" : "Clear the Fire Shrine for Efreet", 0x0206);
+  if (met & 1 || ram[0x0dbc] & 8)
+    return ram[0x0dc4] & 0x10
+      ? step("Use Dytto's bubble on the northeast waterfall and enter the Fire Shrine", 0x0206)
+      : step("Return to the king. Use Dytto's bubble on the northeast waterfall", KING);
+  if (page === 1) return step("Defeat the crab and meet Dytto", 0x0106);
   if (page === 0 && !(ram[0x0dbc] & 1)) {
-    if (room === 0x1b) return "Head north to the village and defeat the ogre";
-    return "Defeat the village ogre, then visit the king to the west for the red key";
+    if (room === 0x1b) return step("Head north to the village and defeat the ogre", 0x0001);
+    return step("Defeat the village ogre, then visit the king to the west for the red key", 0x0001);
   }
-  return "Visit the king west of the village. Use his red key at the Water Shrine";
+  if (ram[0x0dbf] & 1) return step("Use the king's red key at the Water Shrine", 0x0106);
+  return step("Visit the king west of the village. Use his red key at the Water Shrine", KING);
 }
 
 export function readStatus(ram: Uint8Array, names: string[]): StatusView {
@@ -197,7 +217,7 @@ export function readStatus(ram: Uint8Array, names: string[]): StatusView {
   const boons: string[] = [];
   for (let i = 0; i < 4; i++) if (ram[BOONS] & (1 << i)) boons.push(nameOf(names, 0x16 + i));
   return {
-    goal: nextGoal(ram),
+    goal: nextStep(ram).goal,
     hp: word(ram, HP),
     hpMax: word(ram, HP_MAX),
     sp: word(ram, SP),

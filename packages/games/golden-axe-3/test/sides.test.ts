@@ -106,7 +106,7 @@ for (const [hero, pick] of [
       const lit = (y0: number, y1: number) => {
         let n = 0;
         for (let y = y0; y < y1; y++)
-          for (let x = 0; x < 480; x++) if ((x < 80 || x >= 400) && renderer.pixels[y * 480 + x] & 0xffffff) n++;
+          for (let x = 0; x < 480; x++) if ((x < renderer.left || x >= renderer.left + 320) && renderer.pixels[y * 480 + x] & 0xffffff) n++;
         return n;
       };
       // Above the ground there is the backdrop, which the game has emptied, and at most a fighter or a piece of the spell.

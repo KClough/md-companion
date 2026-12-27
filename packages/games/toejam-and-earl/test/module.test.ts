@@ -26,6 +26,7 @@ import {
   worldToCell,
 } from "../level.ts";
 import { game } from "../module.ts";
+import { FOLK_STRIDE, FOLK_TABLE, nearFolk } from "../folk.ts";
 import { observer } from "../panels.ts";
 import {
   PRESENT_EMPTY,
@@ -120,7 +121,7 @@ test("the module is listed, has Map, Presents and Status panels and accepts only
   assert.ok(entry.pagePanels);
   assert.deepEqual(
     entry.pagePanels.panels.map((p) => p.id),
-    ["map", "presents", "status"],
+    ["map", "presents", "status", "earthlings", "food"],
   );
 
   // Synthetic image with matching serial is not accepted without matching the verified hash.
@@ -131,10 +132,12 @@ test("the module is listed, has Map, Presents and Status panels and accepts only
 });
 
 test("tile classifier, coordinate math and cover-bit lookups", () => {
-  assert.equal(classifyTile(0x0052), CELL_VOID);
-  assert.equal(classifyTile(0x0054), CELL_VOID);
-  assert.equal(classifyTile(0x00d2), CELL_VOID); // high bit flipped cloud
-  assert.equal(classifyTile(0x0022), CELL_WATER);
+  assert.equal(classifyTile(0x0052), CELL_WATER);
+  assert.equal(classifyTile(0x0054), CELL_WATER);
+  assert.equal(classifyTile(0x00d2), CELL_WATER); // mirrored
+  assert.equal(classifyTile(0x0022), CELL_VOID);
+  assert.equal(classifyTile(0x6022), CELL_VOID); // a hidden path not shown yet
+  assert.equal(classifyTile(0x0122), CELL_GROUND); // a path laid over space
   assert.equal(classifyTile(0x001e), CELL_GROUND);
   assert.equal(classifyTile(0x00c2), CELL_GROUND);
 
@@ -195,8 +198,26 @@ test("observer masks unseen ground, tracks both players and resets on a new leve
   assert.equal(v2.level, 2);
   assert.equal(v2.p2, null);
   assert.equal(v2.cells.charCodeAt(12 * MAP_COLS + 7) - 48, CELL_UNSEEN);
-  assert.equal(v2.cells.charCodeAt(2 * MAP_COLS + 2) - 48, CELL_WATER);
+  assert.equal(v2.cells.charCodeAt(2 * MAP_COLS + 2) - 48, CELL_VOID);
   obs.close?.();
+});
+
+test("a level being set up, its camera still at the corner, marks nothing as seen", async () => {
+  const obs = await observer(memStore(), () => 1000);
+  const ram = syntheticPlayRam(1, false);
+  w16(ram, RAM.camX, 0);
+  w16(ram, RAM.camY, 0);
+  obs.take(1, ram, []);
+  assert.equal(obs.views().cells.charCodeAt(0) - 48, CELL_UNSEEN);
+  obs.close?.();
+});
+
+test("a new life's health, 100 until the game trims it, reads as a full bar", () => {
+  const ram = syntheticPlayRam(1, false);
+  ram[STATUS_RAM.p1Health] = 100;
+  const [p1] = readStatus(ram, true, false).players;
+  assert.equal(p1.health, p1.maxHealth);
+  assert.equal(p1.maxHealth, 23);
 });
 
 test("presents and status readers group counts, hide unknown kinds, and cover both players", () => {
@@ -236,16 +257,16 @@ test("presents and status readers group counts, hide unknown kinds, and cover bo
   assert.equal(p2Mode.players.length, 2);
   assert.equal(p2Mode.players[0].slotsUsed, 6);
   assert.deepEqual(p2Mode.players[0].items, [
-    { id: PRESENT_STARTER, wrap: null, name: "Starter sneakers", known: true, mystery: false, count: 2 },
-    { id: null, wrap: 12, name: "?????", known: false, mystery: false, count: 2 },
-    { id: null, wrap: null, name: "?????", known: false, mystery: true, count: 1 },
-    { id: 12, wrap: null, name: "Meet partner", known: true, mystery: false, count: 1 },
+    { id: PRESENT_STARTER, wrap: null, name: "Bonus hitops", known: true, mystery: false, count: 2, look: 27 },
+    { id: null, wrap: 12, name: "?????", known: false, mystery: false, count: 2, look: 11 },
+    { id: null, wrap: null, name: "?????", known: false, mystery: true, count: 1, look: 26 },
+    { id: 12, wrap: null, name: "Togetherness", known: true, mystery: false, count: 1, look: 25 },
   ]);
-  assert.equal(p2Mode.players[1].items[1].name, "Snack");
+  assert.equal(p2Mode.players[1].items[1].name, "Food");
 
   // In 1-player mode, present ID 12 uses its 1P label.
-  assert.equal(presentName(12, false), "Jump back up");
-  assert.equal(presentName(12, true), "Meet partner");
+  assert.equal(presentName(12, false), "Un-fall");
+  assert.equal(presentName(12, true), "Togetherness");
   assert.equal(maxHealthFor(0, 0), 23);
   assert.equal(maxHealthFor(1, 0), 31);
   assert.equal(maxHealthFor(0, 8), 55);
@@ -260,12 +281,100 @@ test("presents and status readers group counts, hide unknown kinds, and cover bo
   assert.equal(st.players[0].maxHealth, 31);
   assert.equal(st.players[0].bucks, 7);
   assert.equal(st.players[0].points, 120);
-  assert.equal(st.players[0].activePresent, "Fast sneakers");
+  assert.equal(st.players[0].activePresent, "Super hitops");
   assert.equal(st.players[0].pieceOnLevel, true);
 
   // Secret Level 0 must never match found pieces (0) as "piece on this level".
   ram[STATUS_RAM.p1Level] = 0;
   assert.equal(readStatus(ram, true, false).players[0].pieceOnLevel, false);
+});
+
+test("what an unknown present can be is counted from what is known, and what is inside is told only when asked", () => {
+  const ram = syntheticPlayRam(2, false);
+  ram[STATUS_RAM.presentTable + 16 * 2] = 4; // a total bummer, not known yet
+  ram[STATUS_RAM.p1Presents + 2] = 16;
+  const before = readPresents(ram, true, false);
+  assert.equal(before.unknown?.bad, 5);
+  assert.equal(before.unknown?.good, 19);
+  assert.ok(
+    before.players[0].items.every((it) => it.inside === undefined),
+    "nothing is given away",
+  );
+  assert.equal(readPresents(ram, true, false, true).players[0].items[1].inside, 16);
+  ram[STATUS_RAM.presentTable + 16 * 2 + 1] = 1;
+  const after = readPresents(ram, true, false);
+  assert.equal(after.unknown?.bad, 4);
+  assert.ok(after.unknown!.goodOdds > before.unknown!.goodOdds);
+});
+
+test("every level visited is kept, comes back with an older position, and is empty in a new game", async () => {
+  const store = memStore();
+  const seed = (ram: Uint8Array, level: number, value: number) => w16(ram, RAM.levelSeeds + level * 2, value);
+  const one = syntheticPlayRam(1, false);
+  seed(one, 1, 111);
+  const obs = await observer(store, () => 1000);
+  obs.take(1, one, []);
+  const two = syntheticPlayRam(2, false);
+  seed(two, 1, 111);
+  seed(two, 2, 222);
+  two[RAM.visitedCover + 7 + 3] = 0x10; // Level 1 was visited
+  obs.take(2, two, []);
+  assert.deepEqual(obs.views().look?.levels, [1, 2]);
+  assert.equal(obs.views().look?.level, 2);
+  obs.act!({ look: 1 });
+  assert.equal(obs.views().look?.level, 1);
+  assert.equal(obs.views().look!.land.charCodeAt(12 * MAP_COLS + 7) - 0x100, 0x1e, "its ground as it was");
+  assert.equal(obs.views().look!.land.charCodeAt(5 * MAP_COLS + 17), 0, "what was not seen stays dark");
+  obs.close?.();
+
+  const again = await observer(store, () => 2000);
+  again.take(1, two, []);
+  assert.deepEqual(again.views().look?.levels, [1, 2], "kept until the next session");
+  const fresh = syntheticPlayRam(1, false);
+  seed(fresh, 1, 333);
+  again.take(2, fresh, []);
+  assert.deepEqual(again.views().look?.levels, [1], "another game's levels are not this one's");
+  again.take(3, two, []);
+  assert.deepEqual(again.views().look?.levels, [2], "Level 1's record is the new game's now; the other is still there");
+});
+
+test("a harmful one drawing near from beyond the picture is called out, a helper is not", () => {
+  const rom = new Uint8Array(0x30000);
+  const facts = (kind: number, harm: number, hits: number) => {
+    rom[0x25f82 + kind * 38 + 0x1c] = harm;
+    rom[0x25f82 + kind * 38 + 0x24] = hits;
+  };
+  facts(4, 8, 2);
+  facts(10, 0, 2);
+  const ram = syntheticPlayRam(5, false);
+  ram[0xe1ac] = 5;
+  ram.fill(0xff, FOLK_TABLE, FOLK_TABLE + 40 * FOLK_STRIDE);
+  const stand = (slot: number, kind: number, entity: number, x: number) => {
+    const a = FOLK_TABLE + slot * FOLK_STRIDE;
+    ram.set([kind, entity, 5, 0], a);
+    w16(ram, 0xa25a + entity * 0x80, x);
+    w16(ram, 0xa25c + entity * 0x80, 863);
+  };
+  stand(0, 4, 5, 1087 + 220);
+  stand(1, 10, 6, 1087 - 230);
+  const near = nearFolk(
+    rom,
+    ram,
+    0,
+    5,
+    new Map([
+      ["0:0", 260],
+      ["0:1", 260],
+    ]),
+  );
+  assert.deepEqual(
+    near.map((n) => [n.name, n.side, n.coming, n.touches]),
+    [
+      ["Dentist", "right", true, 3],
+      ["Wizard", "left", false, 0],
+    ],
+  );
+  assert.equal(nearFolk(rom, ram, 0, 5, new Map())[0].coming, false, "not on the first look");
 });
 
 const romFile = findGames().find((g) => g.known.game.id === game.id && g.identity.support === "supported")?.path;
@@ -293,7 +402,7 @@ test("live ROM: boots with sound, tracks seen ground on Level 1, resets on Level
   // 1-player run: boot -> Level 1 -> walk -> elevator to Level 2.
   const m = new Genesis(rom, { sound: true });
   for (let i = 0; i < 600; i++) m.runFrame();
-  const obs = await observer(memStore());
+  const obs = await observer(memStore(), Date.now, rom);
   obs.take(600, m.ram, []);
   assert.equal(obs.views().level, null, "title screen has no active level");
   assert.equal(obs.views().presents, null, "title screen has no presents view");
@@ -323,7 +432,7 @@ test("live ROM: boots with sound, tracks seen ground on Level 1, resets on Level
   assert.equal(atStart.status.players[0].points, 1);
   assert.equal(atStart.presents.knownKinds, 0);
   assert.deepEqual(atStart.presents.players[0].items, [
-    { id: PRESENT_STARTER, wrap: null, name: "Starter sneakers", known: true, mystery: false, count: 4 },
+    { id: PRESENT_STARTER, wrap: null, name: "Bonus hitops", known: true, mystery: false, count: 4, look: 27 },
   ]);
 
   const level1Start = m.snapshot();
@@ -345,10 +454,12 @@ test("live ROM: boots with sound, tracks seen ground on Level 1, resets on Level
   press(m, BTN_UP, 60, 0);
   for (let f = 0; f < 600 && m.ram[RAM.p1MapLevel] === 1; f++) m.runFrame();
   assert.equal(m.ram[RAM.p1MapLevel], 2, "reached Level 2 via elevator");
-  for (let f = 0; f < 180; f++) m.runFrame();
+  for (let f = 0; f < 420; f++) m.runFrame();
   obs.take(2000, m.ram, []);
   assert.equal(obs.views().level, 2, "observer switched and reset for Level 2");
   assert.equal(obs.views().status?.players[0].level, 2, "Status panel tracks Level 2");
+  assert.deepEqual(obs.views().look?.levels, [1, 2], "Level 1 can still be looked at");
+  assert.ok(obs.views().folk?.levels[0].kinds.some((k) => k.name === "Little devil" && k.harm === 2 && k.hits === 2));
 
   // Restore Level 1 start, walk to the present at (996, 810), confirm it appears unknown, then open it.
   m.restore(level1Start);

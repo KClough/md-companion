@@ -45,6 +45,8 @@ export interface PageView {
   quickView: QuickView | null;
   present: GlPresenter | null;
   presentMode: () => PresentMode;
+  /** The zoom Auto stands for now in the wider picture (display.ts). */
+  autoZoomNow: () => number;
   report: TestReport;
   /** The question the confirm page asks, if one is open. */
   asking: { title: string; body: string; yes: string; no: string; run: () => void } | null;
@@ -59,11 +61,12 @@ export interface PageView {
   autos: AutoInfo[];
   exitInfo: ExitInfo;
   autosaveOk: boolean;
+  /** True while no autosave is written because another version's state was loaded (saves.ts). */
+  autosavePaused?: boolean;
   // keys and buttons
   keyMap: Keymap;
   padMap: Keymap;
   keyOf: (action: string) => string;
-  padThe: (label: string) => string;
   bindRow: (action: string) => MenuItem;
 }
 
@@ -80,7 +83,7 @@ export const controlRows = (rows: ControlRow[]) =>
 export function pageHelpers(v: PageView) {
   const { state, settings, extraSettings, quickView, slots, undo, keyMap, padMap } = v;
   const controlsHtml = () => {
-    const t = controlsTable(keyMap, padMap);
+    const t = controlsTable(keyMap, padMap, v.game.buttonNames, !controllerFirst(), v.game.rightStick);
     const player = t.player.filter(
       (r) => (state.companion || (r.what !== "Panels" && r.what !== "Panel left, right")) && (quickView || r.what !== "Map"),
     );
@@ -102,7 +105,7 @@ export function pageHelpers(v: PageView) {
   // A row kept where the page around the player also changes it is read from there each time.
   const extraRows = (on: ExtraSetting["page"]): MenuItem[] =>
     extraSettings
-      .filter((e) => e.page === on)
+      .filter((e) => e.page === on && (e.when?.() ?? true))
       .map((e) => ({ ...choice(e.key, e.label, e.choices, e.hint()), value: (e.stored && storedValue(e.stored)) || settings[e.key] }));
   /** A game's own rows, under a heading that is the game's name. */
   const underGame = (rows: MenuItem[]): MenuItem[] => rows.map((r, i) => (i ? r : { ...r, group: v.place.title ?? v.game.title }));

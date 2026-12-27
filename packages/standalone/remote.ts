@@ -12,12 +12,16 @@
 import type { Command, GameMessage, PanelMessage, SlotInfo, TweakInfo } from "./panelchannel.ts";
 import { answer } from "./routes.ts";
 import { SLOT_COUNT, stateText } from "../player/states.ts";
+import type { StateCopy } from "../player/types.ts";
 import type { KeyStore } from "./routes.ts";
 
 /** What the game page's player offers a remote (packages/player/player.ts, PlayerHandle). */
 export interface RemoteTarget {
   saveState(slot: string): Promise<boolean>;
   loadState(slot: string): Promise<boolean>;
+  /** Whether the player is being asked about that load, and whether a listed state is of another copy of the game (othercopy.ts). */
+  askingToLoad?(): boolean;
+  otherCopy?(from: string | undefined): boolean;
   paused(): boolean;
   setPaused(on: boolean): boolean;
   tweaks(): TweakInfo[];
@@ -37,6 +41,9 @@ export function newSession(random: () => number = Math.random): string {
   return id;
 }
 
+/** A slot as the page lists it: with what its state says of its copy of the game. */
+export type KeptSlot = SlotInfo & StateCopy;
+
 /** How often the game page looks whether its state changed, and how often it repeats it anyway. */
 export const REMOTE_LOOK_MS = 250;
 export const REMOTE_REPEAT_MS = 1000;
@@ -45,7 +52,7 @@ export interface GameRemoteOptions {
   /** True when the page also posts views for the game's own panels. */
   panels?: boolean;
   /** The state slots as the page keeps them (routes.ts, /save/slots). */
-  slots: () => Promise<SlotInfo[]>;
+  slots: () => Promise<KeptSlot[]>;
   /** The clock, in milliseconds; replaceable in tests. */
   now?: () => number;
 }
@@ -66,7 +73,7 @@ export function failedText(command: Command): string {
 /** The game page's end: its state on the channel, and the panel pages' commands obeyed. */
 export class GameRemote {
   private target: RemoteTarget | null = null;
-  private slots: SlotInfo[] = [];
+  private slots: KeptSlot[] = [];
   private lastKey = "";
   private lastAt = -Infinity;
   private readonly now: () => number;
@@ -115,7 +122,12 @@ export class GameRemote {
       panels: !!this.options.panels,
       ready: !!t,
       paused: t ? t.paused() : false,
-      slots: this.slots.map((s) => ({ ...s })),
+      slots: this.slots.map(({ slot, savedAt, thumb, from }) => ({
+        slot,
+        savedAt,
+        thumb,
+        ...(t?.otherCopy?.(from) ? { other: true } : {}),
+      })),
       tweaks: t
         ? t.tweaks().map((r) => ({
             id: r.id,
@@ -195,6 +207,7 @@ export class GameRemote {
         if (!this.slots.some((s) => s.slot === command.slot && s.savedAt !== null))
           return { ok: false, text: stateText.empty(command.slot) };
         const ok = await t.loadState(String(command.slot));
+        if (!ok && t.askingToLoad?.()) return { ok: false, text: "Another version's save: answer on the game's screen." };
         return { ok, text: ok ? stateText.loaded(command.slot) : stateText.loadFailed(command.slot) };
       }
       case "save": {
@@ -356,7 +369,7 @@ export function watchedStore(store: KeyStore, written: (key: string) => void): K
 }
 
 /** The state slots as the page keeps them: the same answer the player's menu gets (routes.ts, /save/slots). */
-export async function keptSlots(store: KeyStore, gameId: string): Promise<SlotInfo[]> {
+export async function keptSlots(store: KeyStore, gameId: string): Promise<KeptSlot[]> {
   const a = await answer(store, gameId, { method: "GET", path: "/save/slots", query: new URLSearchParams(), body: null });
-  return a && a.status === 200 && a.body ? (JSON.parse(new TextDecoder().decode(a.body)) as SlotInfo[]) : [];
+  return a && a.status === 200 && a.body ? (JSON.parse(new TextDecoder().decode(a.body)) as KeptSlot[]) : [];
 }

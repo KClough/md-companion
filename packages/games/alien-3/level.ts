@@ -1,12 +1,50 @@
-// Revision 01. The loader at $D316 stores block counts and $D3AE stores
-// the two pointers. The columns at $1AD2 and rows at $1D10 use the same grid.
+// Addresses in these comments are revision 01's. The loader at $D316 stores block counts and $D3AE
+// stores the two pointers. The columns at $1AD2 and rows at $1D10 use the same grid.
 import { s16, u16 as w, u32 } from "../shared/bytes.ts";
 
-export const BLOCKS = 0x5fb8,
-  FLAGS = 0x9138,
-  BACK = 0xc2b8;
+/** What lies elsewhere in the two revisions. Every other place the features read is the same in both. */
+export interface Revision {
+  /** Work RAM: the end of the actors, the front blocks, their flags, the back blocks and the frames' base tiles. */
+  actorsEnd: number;
+  blocks: number;
+  flags: number;
+  back: number;
+  tiles: number;
+  /** ROM: the frame table, and the touch routines of a prisoner, a pick-up and a door. */
+  frames: number;
+  prisoner: number;
+  pickup: number;
+  door: number;
+}
+export const REV01: Revision = {
+  actorsEnd: 0x4db8,
+  blocks: 0x5fb8,
+  flags: 0x9138,
+  back: 0xc2b8,
+  tiles: 0xdc80,
+  frames: 0x46342,
+  prisoner: 0x1b80c,
+  pickup: 0x1b0c6,
+  door: 0x15b3e,
+};
+/** Twelve fewer actors, so what follows them in work RAM is $6C0 lower; the code is the same, a little earlier. */
+export const REV00: Revision = {
+  actorsEnd: 0x46f8,
+  blocks: 0x58f8,
+  flags: 0x8a78,
+  back: 0xbbf8,
+  tiles: 0xd5c0,
+  frames: 0x46248,
+  prisoner: 0x1b7c0,
+  pickup: 0x1b07a,
+  door: 0x15b2a,
+};
+/** The column writer at $1A96 names the front blocks: lea ($FF5FB8).l,a0, or $FF58F8 in revision 00. */
+export function revisionOf(rom: Uint8Array): Revision {
+  return u32(rom, 0x1a96) === 0x41f900ff && w(rom, 0x1a9a) === REV00.blocks ? REV00 : REV01;
+}
 
-export function layout(r: Uint8Array) {
+export function layout(r: Uint8Array, at: Revision) {
   const width = w(r, 0x834),
     height = w(r, 0x836),
     bw = w(r, 0x838),
@@ -23,19 +61,19 @@ export function layout(r: Uint8Array) {
     (layer !== 0 && layer !== 32) ||
     width < 20 ||
     height < 14 ||
-    width * height > FLAGS - BLOCKS ||
+    width * height > at.flags - at.blocks ||
     bw < 20 ||
     bh < 14 ||
-    bw * bh > 0xdc80 - BACK
+    bw * bh > at.tiles - at.back
   )
     return null;
-  return { level, width, height, bw, bh, layer, front: u32(r, 0x83c), back: u32(r, 0x840), base: w(r, 0x89c) };
+  return { at, level, width, height, bw, bh, layer, front: u32(r, 0x83c), back: u32(r, 0x840), base: w(r, 0x89c) };
 }
 export type Level = NonNullable<ReturnType<typeof layout>>;
 
 export function block(r: Uint8Array, l: Level, x: number, y: number) {
   const n = x * l.height + y;
-  return (r[FLAGS + n] & 32) === l.layer ? r[BLOCKS + n] : 1;
+  return (r[l.at.flags + n] & 32) === l.layer ? r[l.at.blocks + n] : 1;
 }
 
 export function tile(rom: Uint8Array, r: Uint8Array, l: Level, plane: number, x: number, y: number) {
@@ -50,7 +88,7 @@ export function tile(rom: Uint8Array, r: Uint8Array, l: Level, plane: number, x:
   // The last visible half-block in the first boss room uses the next column head.
   const bx = (((x >> 1) % l.bw) + l.bw) % l.bw,
     by = Math.max(0, Math.min(l.bh, y >> 1));
-  return (w(rom, l.back + 8 * r[BACK + bx * l.bh + by] + offset) + l.base) & 0xffff;
+  return (w(rom, l.back + 8 * r[l.at.back + bx * l.bh + by] + offset) + l.base) & 0xffff;
 }
 
 function decimal(byte: number) {
@@ -58,8 +96,8 @@ function decimal(byte: number) {
 }
 export const WEAPONS = ["Pulse rifle", "Flame thrower", "Grenade launcher", "Hand grenades"];
 export const ENERGY_FULL = 63;
-export function status(r: Uint8Array) {
-  const l = layout(r);
+export function status(r: Uint8Array, at: Revision) {
+  const l = layout(r, at);
   if (!l) return null;
   const left = decimal(r[0x811]),
     min = decimal(r[0x866]),
@@ -97,26 +135,26 @@ export type Mark = [kind: Kind, x: number, y: number];
 // Pick-ups have $1B0C6, which clears bit 10 ($1B0DE) when taken. A door has $15B3E; type 7 (the
 // low five bits of +$56, $14F9C) is the one $153F8 holds shut until no prisoner is left. Each
 // actor's box (+$78 to +$7E) gives its centre.
-export function marks(r: Uint8Array): Mark[] | null {
-  const l = layout(r);
+export function marks(r: Uint8Array, at: Revision): Mark[] | null {
+  const l = layout(r, at);
   if (!l) return null;
   const out: Mark[] = [];
   for (let n = 0; n < l.width * l.height; n++) {
-    const code = r[FLAGS + n] & 31,
+    const code = r[at.flags + n] & 31,
       x = Math.floor(n / l.height) * 16,
       y = (n % l.height) * 16;
     if (code === 11) out.push(["prisoner", x + 12, y - 30]);
     else if (code >= 12 && code <= 17) out.push([KINDS[code - 10], x + 8, y]);
   }
-  for (let a = 0x918; a < 0x4db8; a += 0x90) {
+  for (let a = 0x918; a < at.actorsEnd; a += 0x90) {
     if (!(r[a + 3] & 1)) continue;
     const touch = u32(r, a + 0x44),
       flags = w(r, a + 2),
       x = s16(r, a + 4) + ((s16(r, a + 0x78) + s16(r, a + 0x7c)) >> 1),
       y = s16(r, a + 8) + ((s16(r, a + 0x7a) + s16(r, a + 0x7e)) >> 1);
-    if (touch === 0x1b80c && flags & 0x100) out.push(["prisoner", x, y]);
-    else if (touch === 0x1b0c6 && flags & 0x400 && (w(r, a + 0x56) & 15) < 6) out.push([KINDS[(w(r, a + 0x56) & 15) + 2], x, y]);
-    else if (touch === 0x15b3e && (w(r, a + 0x56) & 31) === 7) out.push(["exit", x, y]);
+    if (touch === at.prisoner && flags & 0x100) out.push(["prisoner", x, y]);
+    else if (touch === at.pickup && flags & 0x400 && (w(r, a + 0x56) & 15) < 6) out.push([KINDS[(w(r, a + 0x56) & 15) + 2], x, y]);
+    else if (touch === at.door && (w(r, a + 0x56) & 31) === 7) out.push(["exit", x, y]);
   }
   return out;
 }

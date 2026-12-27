@@ -1,0 +1,12 @@
+[package]
+name = "mdpages"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+description = "What the second-screen pages share: maps, tables, a game's own look, and the choice of the page."
+
+[dependencies]
+mdengine = { path = "../engine" }
+mdui = { path = "../ui" }
+say = { path = "../tools/say" }

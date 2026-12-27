@@ -21,10 +21,15 @@
 // Ten rooms scroll the backdrop line by line, and there the game sets the scroll of the 192 lines
 // above the status bar only ($F80A, $F818). Nothing under them has a true place, so the extra
 // height all goes above the picture and the lines beside and under the status bar are black.
+//
+// The tree that ends Stage 1 is fought in a room 512 pixels wide whose camera stops at x 160 (bit 15 of the start x
+// in its record, $E9DC on US/Europe, $EB04 on Japan; the US/Europe loader at $EEC4 makes that the camera's least x).
+// The map holds more forest left of that, so the wide picture shows it, and stays inside the room.
 
 import type { Genesis } from "../../machine/src/genesis.ts";
 import type { WideViewRules } from "../../machine/src/game.ts";
 import { pieces } from "./objects.ts";
+import { StatusBar } from "./bar.ts";
 import { Waiting } from "./waiting.ts";
 import { isDark } from "../shared/fog.ts";
 import { wideRenderer } from "../../wideview/render.ts";
@@ -70,6 +75,27 @@ export function bounds(ram: Uint8Array, layer: number): [number, number, number,
   return [sword(ram, rec + 0x22), sword(ram, rec + 0x26), sword(ram, rec + 0x20), sword(ram, rec + 0x24)];
 }
 
+/** True in the room of the fight with the tree. Told by its record, as the room's number can change before the picture does. */
+function treeFight(ram: Uint8Array): boolean {
+  const [minX, maxX] = bounds(ram, 0);
+  return minX === 160 && maxX === 192 && word(ram, LAYER[0] + 0x0e) === 32;
+}
+
+/**
+ * Pixels left of the console's picture in the tree's room, in a picture `spare` wider: the 160 pixels of forest
+ * before the camera's least x, plus half of what is wider than the room. It does not follow the camera, so that the
+ * shaking of the ground stays visible, except below 160, where a shake would show past the map's edge.
+ */
+export function treeLeft(spare: number, camera: number): number {
+  const beyond = Math.max(0, SCREEN_WIDTH + spare - 512) >> 1;
+  return Math.min(spare, beyond + Math.min(160, camera));
+}
+
+/** The first pixel column of plane A's map that may be shown: the camera's least x, or 0 in the tree's room. */
+function firstShown(ram: Uint8Array): number {
+  return treeFight(ram) ? 0 : bounds(ram, 0)[0];
+}
+
 /** True when a layer's record holds valid work-RAM pointers and stride. */
 export function recordSane(ram: Uint8Array, layer: number): boolean {
   const rec = LAYER[layer];
@@ -103,9 +129,9 @@ export function cellEntry(ram: Uint8Array, layer: number, cellX: number, cellY: 
     mx = ((mx % stride) + stride) % stride;
     if (my < 0) return 0;
   } else {
-    const [minX, maxX, minY, maxY] = bounds(ram, 0);
+    const [, maxX, minY, maxY] = bounds(ram, 0);
     if (
-      cellX < minX >> 3 ||
+      cellX < firstShown(ram) >> 3 ||
       cellX >= (maxX + SCREEN_WIDTH) >> 3 ||
       cellY < minY >> 3 ||
       cellY >= (maxY + SCREEN_HEIGHT) >> 3 ||
@@ -197,10 +223,19 @@ export class CastleOfIllusionWideView implements WideViewRules, MapSource {
   viewHeight = SCREEN_HEIGHT;
   panelsAtEdges = false;
   readonly movesPanels = true;
-  readonly topPanelSplit = 20 * 8;
+  /** The status bar right across the picture. When false its two halves stand in the corners, as the renderer puts them (for tests). */
+  barAcross = true;
+  private readonly statusBar = new StatusBar();
+  get topPanelSplit(): number {
+    return this.barAcross ? SCREEN_WIDTH : SCREEN_WIDTH / 2;
+  }
   get bottomPanel(): number | undefined {
     const { reg, pictureLines } = this.machine.vdp;
     return this.panelsAtEdges && reg[18] === 0x98 ? pictureLines - FIELD_LINES : undefined;
+  }
+  /** The status bar spans the whole width even where the picture is wider on one side only. */
+  get topPanelAcross(): boolean {
+    return this.barAcross && this.bottomPanel !== undefined && this.viewWidth > SCREEN_WIDTH + 1;
   }
   forceConsole = false;
   scene = "console";
@@ -247,8 +282,24 @@ export class CastleOfIllusionWideView implements WideViewRules, MapSource {
     return cellX < this.minCol || cellY < this.minRow || cellX >= this.maxCol || cellY >= this.maxRow ? 1 : 0;
   }
 
-  ready(_renderer: WideRenderer): boolean {
-    return this.on && !isDark(this.machine) && mapShown(this.machine);
+  ready(renderer: WideRenderer): boolean {
+    if (!this.on || isDark(this.machine) || !mapShown(this.machine)) return false;
+    // The renderer moves the bar only where the picture is wider.
+    if (this.topPanelAcross) this.layBar(renderer);
+    return true;
+  }
+
+  /** The status bar's own layout, once the renderer has put this picture's last line down. */
+  private layBar(renderer: WideRenderer): void {
+    const { vdp } = this.machine;
+    const draw = vdp.onLine;
+    if (!draw) return;
+    vdp.onLine = (line) => {
+      draw(line);
+      if (line !== vdp.pictureLines - 1) return;
+      vdp.onLine = draw;
+      if (this.bottomPanel) this.statusBar.draw(renderer, this.bottomPanel);
+    };
   }
 
   tile(layer: number, cellX: number, cellY: number): number {
@@ -278,14 +329,10 @@ export class CastleOfIllusionWideView implements WideViewRules, MapSource {
     this.scene = this.on ? "level" : "console";
     renderer.map = this;
     renderer.around = this.on ? "map" : "none";
-    const w = Math.max(0, this.viewWidth - SCREEN_WIDTH);
+    // One column more has no two sides for the status bar to be moved to: the console's width then.
+    const w = this.viewWidth > SCREEN_WIDTH + 1 ? this.viewWidth - SCREEN_WIDTH : 0;
     const h = Math.max(0, this.viewHeight - lines);
     const top = (this.machine.vdp.reg[11] & 3) !== 0 ? h : h >> 1;
-    const see = this.reach;
-    see.left = -(w >> 1);
-    see.right = SCREEN_WIDTH + w - (w >> 1);
-    see.top = -top;
-    see.bottom = lines + h - top;
     // The list of things to come is followed while the picture is the console's too.
     const ram = this.machine.ram;
     const fresh = ram[0xf400] !== 0;
@@ -294,6 +341,13 @@ export class CastleOfIllusionWideView implements WideViewRules, MapSource {
       return renderer.setView(0, 0, 0, 0);
     }
     this.place();
+    // In the tree's room the extra width goes to the side where the room continues.
+    const left = treeFight(ram) ? treeLeft(w, this.worldX[0]) : w >> 1;
+    const see = this.reach;
+    see.left = -left;
+    see.right = SCREEN_WIDTH + w - left;
+    see.top = -top;
+    see.bottom = lines + h - top;
     // While the game is still busy with a picture the chip keeps the last one, sprites and all.
     if (fresh) {
       this.cutUsed = 0;
@@ -301,7 +355,7 @@ export class CastleOfIllusionWideView implements WideViewRules, MapSource {
       const loaded = pieces(this.machine.rom, ram, this.extraEntry, true, see, this.cut);
       this.extraCount = this.waiting.add(see, this.extraEntry, loaded);
     } else this.waiting.wait();
-    return renderer.setView(w >> 1, w - (w >> 1), top, h - top);
+    return renderer.setView(left, w - left, top, h - top);
   }
 
   /** The first `lines` lines of a piece, copied to the view's own tiles with nothing under them. */
@@ -333,8 +387,8 @@ export class CastleOfIllusionWideView implements WideViewRules, MapSource {
       this.spriteSet[n] = x < HIDDEN_LEFT_OF ? 1 : 0;
       this.spriteEntry[n * 4 + 1] = 0x4000;
     }
-    const [minX, maxX, minY, maxY] = bounds(ram, 0);
-    this.minCol = minX >> 3;
+    const [, maxX, minY, maxY] = bounds(ram, 0);
+    this.minCol = firstShown(ram) >> 3;
     this.maxCol = (maxX + SCREEN_WIDTH) >> 3;
     this.minRow = minY >> 3;
     this.maxRow = (maxY + (FILLER_ROOMS.includes(word(ram, 0xff42)) ? FIELD_LINES : SCREEN_HEIGHT)) >> 3;

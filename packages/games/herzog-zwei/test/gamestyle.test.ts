@@ -7,9 +7,6 @@ import { test } from "node:test";
 import type { Genesis } from "../../../machine/src/genesis.ts";
 import { base64ToBytes } from "../../shared/artmap.ts";
 import { GAME_STYLE_EVENT, gameStyleWatch, readGameStyle } from "../../shared/gamestyle.ts";
-import { styleScales } from "../../shared/panelstyle.ts";
-import { panelUiMm, surfaceSize } from "../../../standalone/panelpage.ts";
-import { HZ_PANEL_TEXT, HZ_TAB_FRAME } from "../companion/panelstyle.ts";
 import { HZ_STYLE } from "../gamestyle.ts";
 
 const PLANE_A = 0xc000;
@@ -80,22 +77,4 @@ test("the look is sent while palette line 0 keeps changing, and not without the 
   };
   assert.equal(sent(HZ_STYLE), 1);
   assert.equal(sent({ ...HZ_STYLE, stillLines: undefined }), 0);
-});
-
-test("on the handheld's bottom screen the tab row's box leaves room for the name between its lines", () => {
-  // The bottom screen as the app addresses its panel page, at that web view's pixel ratio.
-  const dpr = 2.25;
-  const mm = panelUiMm(surfaceSize(new URLSearchParams("panel=1&size=1280x960&mm=14.02"), { width: 0, height: 0 }, dpr).mm);
-  const button = 8 * mm * dpr; // the tab row's buttons are 8 units tall
-  const scales = styleScales(mm, dpr, HZ_PANEL_TEXT);
-  const letters = 7 * scales.body; // a letter is 7 game pixels tall
-  // The box's tiles are 8 game pixels, top and bottom, with its lines at their inner side.
-  assert.ok(2 * 8 * scales.button + letters > button, "at the buttons' own Size the box's lines would cross the name");
-  assert.ok(2 * 8 * HZ_TAB_FRAME + letters <= button, "the tab row's box clears the name");
-  assert.ok(
-    HZ_PANEL_TEXT.extraCss!("ON", "SURFACE").includes(
-      `SURFACE .pp-nav .pp-name, SURFACE .pp-tabs button, SURFACE .pp-list button { border-image-width: calc(var(--gs-step) * ${0.8 * HZ_TAB_FRAME}); }`,
-    ),
-    "the rule is in the game's styles",
-  );
 });

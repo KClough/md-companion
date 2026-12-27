@@ -31,7 +31,13 @@ export class ObjectSprites {
   readonly entries = new Int16Array(MAX_EXTRA * 4);
   count = 0;
   private readonly rom: Uint8Array;
-  private readonly inBuffer = new Set<string>();
+  /**
+   * The sprites in the game's buffer: `places` holds y and x, `shapes` the size and tile word, `given` whether the
+   * rule produces them too.
+   */
+  private readonly places = new Int32Array(80);
+  private readonly shapes = new Int32Array(80);
+  private readonly given = new Uint8Array(80);
 
   constructor(rom: Uint8Array) {
     this.rom = rom;
@@ -43,18 +49,21 @@ export class ObjectSprites {
     const w = (a: number) => (ram[a] << 8) | ram[a + 1];
     const rom = this.rom;
     const rw = (a: number) => (rom[a] << 8) | rom[a + 1];
-    const buffer = this.inBuffer;
-    buffer.clear();
+    const { places, shapes, given } = this;
+    let held = 0;
     let link = 0;
     let n = 0;
     do {
       const at = SPRITE_BUFFER + link * 8;
       const y = w(at);
       const x = w(at + 6);
-      if (y !== 0 || x !== 0) buffer.add(`${y},${ram[at + 2] & 15},${w(at + 4)},${x}`);
+      if (y !== 0 || x !== 0) {
+        places[held] = (y << 16) | x;
+        shapes[held] = ((ram[at + 2] & 15) << 16) | w(at + 4);
+        given[held++] = 0;
+      }
       link = ram[at + 3] & 0x7f;
     } while (link && ++n < 80);
-    const given = new Set<string>();
     const out = this.entries;
     let count = 0;
     for (let a = OBJECTS; a < OBJECTS_END; a += OBJECT_BYTES) {
@@ -74,9 +83,15 @@ export class ObjectSprites {
         const y = oy + s8(rom[at]);
         const size = rom[at + 1] & 15;
         const tile = (attr + rw(at + 2)) & 0xffff;
-        const key = `${(y + 128) & 0xffff},${size},${tile},${(x + 128) & 0xffff}`;
-        given.add(key);
-        if (buffer.has(key) || count >= MAX_EXTRA) continue;
+        const place = ((y + 128) << 16) | ((x + 128) & 0xffff);
+        const shape = (size << 16) | tile;
+        let drawn = false;
+        for (let i = 0; i < held; i++) {
+          if (places[i] !== place || shapes[i] !== shape) continue;
+          given[i] = 1;
+          drawn = true;
+        }
+        if (drawn || count >= MAX_EXTRA) continue;
         out[count * 4] = s16(x);
         out[count * 4 + 1] = s16(y);
         out[count * 4 + 2] = size;
@@ -85,7 +100,7 @@ export class ObjectSprites {
       }
     }
     // Every sprite of the game's own (but a parked one, at y 0) must come from the rule.
-    for (const key of buffer) if (!given.has(key) && !key.startsWith("0,")) return;
+    for (let i = 0; i < held; i++) if (!given[i] && places[i] >>> 16 !== 0) return;
     this.count = count;
   }
 }

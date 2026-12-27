@@ -11,6 +11,7 @@
 // A serial EEPROM, when a game module says the cartridge has one, is in eeprom.ts.
 // Not modelled: bank-switching mappers.
 
+import { knownSums } from "./hash.ts";
 import type { EepromLines } from "./eeprom.ts";
 
 export type SaveLane = "odd" | "even" | "both";
@@ -86,6 +87,8 @@ export function headerSaveMemory(rom: Uint8Array): SaveMemory | null {
  * hack, a translation) or was not read correctly (a bad dump).
  */
 export function computeChecksum(rom: Uint8Array, end: number = rom.length): number {
+  const known = end === rom.length ? knownSums.get(rom)?.checksum : undefined;
+  if (known !== undefined) return known;
   const stop = Math.min(end, rom.length) & ~1;
   let sum = 0;
   for (let i = 0x200; i < stop; i += 2) sum = (sum + ((rom[i] << 8) | rom[i + 1])) & 0xffff;

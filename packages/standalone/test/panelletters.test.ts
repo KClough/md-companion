@@ -49,7 +49,7 @@ test("Android: the Duo's bottom screen and the one-screen box keep body 4 / head
   }
   // A one-screen handheld of 1080 rows: the box over the game is 1280 x 960 screen pixels.
   for (const dpr of [1, 2]) {
-    const box = tabLayout({ width: 1920 / dpr, height: 1080 / dpr, dpr, touch: true, count: 3, picture: null, inset: 0 })!.box;
+    const box = tabLayout({ width: 1920 / dpr, height: 1080 / dpr, dpr, touch: true, count: 3, picture: null })!.box;
     assert.deepEqual(sizes(box.mm, dpr, MOST), [4, 5], `box, most games at ${dpr}`);
     assert.deepEqual(sizes(box.mm, dpr, PS4), [3, 4], `box, Phantasy Star IV at ${dpr}`);
   }
@@ -63,7 +63,6 @@ test("Deck: the 960 x 720 box over the game keeps Phantasy Star IV body 2 / head
     touch: true,
     count: 8,
     picture: { left: 0, right: 1280, gamePx: 2 },
-    inset: 0,
   })!.box;
   assert.deepEqual([box.width, box.height], [960, 720]);
   assert.deepEqual(sizes(box.mm, 1, PS4), [2, 3]);

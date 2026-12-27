@@ -87,7 +87,7 @@ const states = new WeakMap<HTMLElement, State>();
 function build(body: HTMLElement): State {
   const root = document.createElement("div");
   root.className = "sf";
-  root.innerHTML = `<p class="note mp-empty">The map fills in as you walk.</p><div class="mp-view" role="group" aria-label="The map: drag to move, pinch to zoom"><div class="mp-stage" role="img" aria-label="The map, drawn where seen"><canvas></canvas></div><div class="mp-marks"></div><span class="mp-chests t3" hidden></span><div class="mp-ctl"><button type="button" class="fr" data-z="places">Places</button><button type="button" class="fr" data-z="whole">Whole</button><button type="button" class="fr" data-z="out" aria-label="Zoom out">-</button><button type="button" class="fr" data-z="in" aria-label="Zoom in">+</button></div></div><div class="mp-list" hidden></div>`;
+  root.innerHTML = `<p class="note mp-empty">The map fills in as you walk.</p><div class="mp-view" role="group" aria-label="The map: drag to move, pinch to zoom"><div class="mp-stage" role="img" aria-label="The map, drawn where seen"><canvas></canvas></div><div class="mp-marks"></div><span class="mp-chests" hidden></span><div class="mp-ctl"><button type="button" class="fr" data-z="places">Places</button><button type="button" class="fr" data-z="whole">Whole</button><button type="button" class="fr" data-z="out" aria-label="Zoom out">-</button><button type="button" class="fr" data-z="in" aria-label="Zoom in">+</button></div></div><div class="mp-list" hidden></div>`;
   body.replaceChildren(root);
   const q = <T extends Element>(sel: string) => root.querySelector(sel) as T;
   const st: State = {
@@ -318,7 +318,7 @@ function update(st: State): void {
       orderMaps(maps, current)
         .map(
           (m) =>
-            `<button type="button" class="card${m.map === rec.map ? " on" : ""}" data-map="${m.map}"><span class="grow">${esc(ctx.mapLabel(m.map))}</span>${m.map === current ? `<span class="t3 gold">Here</span>` : ""}</button>`,
+            `<button type="button" class="card${m.map === rec.map ? " on" : ""}" data-map="${m.map}"><span class="grow">${esc(ctx.mapLabel(m.map))}</span>${m.map === current ? `<span class="gold">Here</span>` : ""}</button>`,
         )
         .join(""),
     );

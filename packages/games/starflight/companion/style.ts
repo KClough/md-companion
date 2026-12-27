@@ -100,6 +100,7 @@ const SOURCE = `
   .sf .hold th { color: var(--dim); font-weight: 500; font-size: 0.78rem; }
   .sf .hold td:first-child, .sf .hold th:first-child { text-align: left; padding-left: 14px; }
   .sf .hold td:last-child, .sf .hold th:last-child { padding-right: 14px; }
+  .sf .choice .better { color: var(--ok); }
   .sf .holdhead small { color: var(--dim); font-weight: 400; }
   .sf .prices { display: grid; grid-template-columns: 1fr auto 1fr auto; gap: 2px 12px; padding: 4px 14px; font-variant-numeric: tabular-nums; }
   .sf .prices b { text-align: right; font-weight: 600; }

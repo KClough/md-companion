@@ -5,6 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { WideRenderer } from "../render.ts";
 import type { MapSource } from "../render.ts";
+import { ChipMap } from "../chipmap.ts";
 import { Vdp } from "../../machine/src/vdp.ts";
 import type { VdpHost } from "../../machine/src/vdp.ts";
 
@@ -186,4 +187,40 @@ test("with extraCount 0 or without the members nothing changes", () => {
   assert.deepEqual(picture(draw(vdp, noEntries)), plain);
   const r = draw(vdp, zero);
   assert.deepEqual([...square(r, 328, 100)], [colour(vdp, BACKDROP)]);
+});
+
+test("a status display on plane A: its pieces stand in for the plane, in the middle and round it, also with the sides left to the chip", () => {
+  const vdp = makeChip();
+  // Plane A shows one cell at (80, 40); the game's sprite 0 stands at (100, 60).
+  put16(vdp, 0xc000 + (5 * 64 + 10) * 2, SOLID_6 | (1 << 13));
+  put16(vdp, SPRITES, 60 + 128);
+  put16(vdp, SPRITES + 4, SOLID_6 | (1 << 13));
+  put16(vdp, SPRITES + 6, 100 + 128);
+  const without = draw(vdp, source());
+  assert.deepEqual([...square(without, 80, 40)], [colour(vdp, 0x16)]);
+  const map = source();
+  // The left side is past the end of the map.
+  map.cover = (x) => (x < 0 ? 1 : 0);
+  map.statusEntry = Int16Array.from(
+    [
+      [104, 60, 0, SOLID_12 | (2 << 13)],
+      [-20, -10, 0, SOLID_12 | (2 << 13)],
+    ].flat(),
+  );
+  map.statusCount = 2;
+  const r = draw(vdp, map);
+  assert.deepEqual([...square(r, 80, 40)], [colour(vdp, BACKDROP)], "plane A is left out");
+  assert.deepEqual([...square(r, 104, 60)], [colour(vdp, 0x2c)], "in front of the game's sprite");
+  assert.equal(at(r, 101, 62), colour(vdp, 0x16));
+  assert.deepEqual([...square(r, -20, -10)], [colour(vdp, 0x2c)], "in front of what covers the side");
+  const chip = new WideRenderer(vdp);
+  chip.setView(VIEW[0], VIEW[1], VIEW[2], VIEW[3]);
+  chip.around = "map";
+  chip.map = map;
+  chip.chip = new ChipMap();
+  for (let y = 0; y < LINES; y++) chip.renderLine(y);
+  assert.equal(chip.chip.active, true);
+  assert.deepEqual([...square(chip, -20, -10)], [colour(vdp, 0x2c)]);
+  assert.deepEqual([...square(chip, 104, 60)], [colour(vdp, 0x2c)]);
+  assert.deepEqual([...square(chip, 80, 40)], [colour(vdp, BACKDROP)]);
 });

@@ -11,13 +11,18 @@ import { ALL_GAMES, CATALOGUE, GAMES, gameFor, namedByProduct } from "../../inde
 import { findGames } from "../../library.ts";
 import { landstalker } from "../../catalogue/games.ts";
 import { game } from "../module.ts";
+import { STRIP, STRIP_EMPTY } from "../status.ts";
 import { ROOM, contradictions, inPlay } from "../wideview.ts";
+import { u16 } from "../../shared/bytes.ts";
 import { drawWide } from "../../../wideview/render.ts";
 
 test("the module is the catalogue line with a wide view: same id, title and answers", () => {
   assert.equal(game.id, "landstalker");
   assert.equal(game.title, landstalker.title);
-  assert.equal(game.houseRules, undefined);
+  assert.deepEqual(
+    game.houseRules?.map((r) => r.id),
+    ["steering"],
+  );
   assert.equal(landstalker.wideView, undefined);
   assert.equal(typeof game.wideView, "function");
   assert.deepEqual(game.cartridge, landstalker.cartridge);
@@ -155,6 +160,8 @@ test("buttons reach two rooms; the wide view grows there, keeps the console's mi
           // draws the room's map instead (room.test.ts checks it); every other line is the console's.
           const line = p.pixels.subarray(y * 320, y * 320 + 320);
           if (y >= 186 && line.every((v) => v === line[0])) continue;
+          // While the opening keeps the status strip empty, the room shows in its place.
+          if (y < 24 && u16(wide.ram, STRIP) === STRIP_EMPTY) continue;
           for (let x = 0; x < 320; x++) {
             assert.equal(r.pixels[(r.top + y) * r.outWidth + r.left + x], p.pixels[y * 320 + x], `middle differs at frame ${plain.frame}`);
           }

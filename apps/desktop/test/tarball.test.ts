@@ -46,19 +46,29 @@ test("the archive marks the programs runnable and the rest not, with each file's
   const out = join(tmpdir(), "megadrive-desktop-tarball-test.tar.gz");
   await writeTarball(root, "MD Companion", out);
   const tar = gunzipSync(readFileSync(out));
-  const seen = new Map<string, { mode: number; body: string }>();
+  const seen = new Map<string, { mode: number; time: number; body: string }>();
   for (let at = 0; at + 512 <= tar.length; ) {
     const h = tar.subarray(at, at + 512);
     if (h.every((b) => b === 0)) break;
     assert.ok(checksumOk(h));
     const size = parseInt(field(h, 124, 12), 8);
-    seen.set(field(h, 0, 100), { mode: parseInt(field(h, 100, 8), 8), body: tar.subarray(at + 512, at + 512 + size).toString() });
+    seen.set(field(h, 0, 100), {
+      mode: parseInt(field(h, 100, 8), 8),
+      time: parseInt(field(h, 136, 12), 8),
+      body: tar.subarray(at + 512, at + 512 + size).toString(),
+    });
+    assert.equal(
+      h.subarray(265, 329).every((b) => b === 0),
+      true,
+      "no owner or group name",
+    );
     at += 512 + Math.ceil(size / 512) * 512;
   }
   assert.deepEqual(
     [...seen.keys()],
     ["MD Companion/", "MD Companion/MDCompanion", "MD Companion/locales/", "MD Companion/locales/en-US.pak"],
   );
+  assert.deepEqual([...new Set([...seen.values()].map((f) => f.time))], [Date.UTC(2026, 0, 1) / 1000]);
   assert.equal(seen.get("MD Companion/MDCompanion")?.mode, 0o755);
   assert.equal(seen.get("MD Companion/MDCompanion")?.body, "run me");
   assert.equal(seen.get("MD Companion/locales/en-US.pak")?.mode, 0o644);

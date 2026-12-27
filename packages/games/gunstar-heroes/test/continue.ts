@@ -11,7 +11,7 @@ import { u16 as word } from "../../shared/bytes.ts";
 import { INFINITE_VITALITY } from "../houserules.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { wideView } from "../wideview.ts";
-import { facts } from "../map.ts";
+import { ground } from "../map.ts";
 import { bossMeter, status } from "../companion/pagepanels.ts";
 
 const file = findGames().find((g) => g.known.game.id === "gunstar-heroes")!;
@@ -85,9 +85,9 @@ function sample(name: string, b: string, stage: number) {
   view.stateLoad();
   assert.equal(status(r)?.stage, stage);
   if (stage === 5) {
-    assert.deepEqual(facts.levelSize(r), [6656, 256]);
-    const pos = facts.ecco(r)!;
-    assert.ok(pos.x >= 0 && pos.x < 6656);
+    const g = ground(r)!;
+    assert.deepEqual([g.width, g.height], name === "smash" ? [1280, 256] : [5376, 256]);
+    assert.ok(g.x >= 0 && g.x < g.width);
   }
   save(name);
   wide.setButtons(0, buttonMask(b));

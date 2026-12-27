@@ -10,6 +10,7 @@ import { join, resolve } from "node:path";
 import { GAMES } from "../../games/index.ts";
 import { createCompanionHost } from "../../games/phantasy-star-4/host.ts";
 import { HP_AT, HP_MAX_AT, LEVEL_AT, PARTY, RECORD, TP_AT } from "../../games/phantasy-star-4/bot/read.ts";
+import { GAME_MODE } from "../../games/phantasy-star-4/map.ts";
 import type { PanelViews } from "../../games/phantasy-star-4/panels.ts";
 import { encodeState } from "../../machine/src/state.ts";
 import { PageHost } from "../pagehost.ts";
@@ -23,6 +24,7 @@ const PS4 = GAMES.find((g) => g.game.id === "phantasy-star-4")!;
 /** Work RAM with a party of one: a member named by window-charset bytes, with level and points. */
 function partyRam(name: number[], level: number, hp: number): Uint8Array {
   const ram = new Uint8Array(0x10000);
+  ram[GAME_MODE + 1] = 8; // a loaded game whose map is coming up: before that the panels show no party
   ram[PARTY] = 0;
   ram[PARTY + 1] = 0xff;
   const base = RECORD;
@@ -69,14 +71,14 @@ test("the page host turns a snapshot into the game's panel views, the same as th
     views.party.map((p) => [p.name, p.level, p.hp, p.hpMax, p.tp, p.tpMax]),
     [["Aa", 7, 33, 40, 5, 9]],
   );
-  assert.equal(views.area.on, false);
+  assert.equal(views.area.on, true);
   // The views cross the channel as they are: plain JSON.
   assert.deepEqual(JSON.parse(JSON.stringify(views)), views);
   // The Node host on the PC runs the same panel code on the same snapshot.
   const node = createCompanionHost({ rom: new Uint8Array(0), dataDir: "" });
   node.sink.deliver({ frame: 120, ram, events: [] });
   const fromNode = node.status() as PanelViews;
-  assert.deepEqual({ party: fromNode.party, area: fromNode.area, scene: fromNode.scene }, views);
+  assert.deepEqual({ party: fromNode.party, area: fromNode.area, scene: fromNode.scene, loading: fromNode.loading }, views);
 });
 
 test("the page host looks at a few snapshots a second, and posts only when the views change", () => {
@@ -113,6 +115,38 @@ test("a panel page that says hello gets the latest views; the heartbeat repeats 
   assert.equal(shown.length, 1, "repeats are for other pages only");
   h.bye();
   assert.deepEqual(posted[3], { kind: "bye", game: "phantasy-star-4" });
+});
+
+test("while nothing shows the views they are looked at less, and whatever begins to show them has the newest at once", () => {
+  let clock = 0;
+  let shown = false;
+  const posted: ViewsMessage[] = [];
+  const h = new PageHost({ id: PS4.game.id, title: PS4.game.title }, PS4.pagePanels!, (m) => posted.push(m as ViewsMessage), {
+    now: () => clock,
+    watched: () => shown,
+  });
+  const hp = () => (posted.at(-1)!.views as PanelViews).party[0].hp;
+  const play = (frame: number, n: number) => {
+    clock += 67;
+    return h.offer(frame, partyRam([1], 1, n));
+  };
+  assert.deepEqual(
+    [4, 8, 12, 16, 20].map((f) => play(f, f)),
+    [true, false, false, true, false],
+  );
+  assert.equal(hp(), 16);
+  shown = true;
+  h.receive({ kind: "hello" });
+  assert.equal(hp(), 20, "the snapshot that waited");
+  assert.equal(play(24, 24), true, "the full pace again");
+  const n = posted.length;
+  play(28, 24);
+  assert.equal(posted.length, n, "nothing changed: nothing posted");
+  h.receive({ kind: "watch", session: "s", seen: posted.at(-1)!.count! });
+  assert.equal(posted.length, n, "the page has these");
+  h.receive({ kind: "watch", session: "s", seen: 0 });
+  assert.equal(posted.length, n + 1, "the page has none");
+  assert.deepEqual(readMessage({ kind: "watch", session: "s", seen: 3 }), { kind: "watch", session: "s", seen: 3 });
 });
 
 test("the channel's messages are checked, and its name is written in one place", () => {

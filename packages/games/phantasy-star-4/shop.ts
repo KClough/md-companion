@@ -4,7 +4,9 @@
 import { s8, u16, u32 } from "../shared/bytes.ts";
 import { modeOf, partyOf, RECORD, RECORD_BYTES, routineOf } from "./bot/read.ts";
 import { MODE_MAP } from "./map.ts";
+import { gearTraits } from "./abilities.ts";
 import { letter, memberName } from "./panels.ts";
+import { itemAt } from "./romdata.ts";
 import type { ListPlace } from "../shared/rowhelper.ts";
 
 const DATA = 0x2a8e28;
@@ -16,13 +18,13 @@ const kinds = ["Item", "Weapon", "Weapon", "Two-handed", "Two-handed", "Shield",
 // table (phantasystar.fandom.com) and, for the guild-job items, the Hunter's Guild page of the
 // Noxium Elysium fan site (rykros.github.io). Genesis version.
 const effects: Record<number, string> = {
-  125: "Restore 48 HP",
-  126: "Restore 96 HP",
-  127: "Restore 320 HP",
+  125: "Restore about 48 HP",
+  126: "Restore about 96 HP",
+  127: "Restore about 320 HP",
   128: "Cure poison",
   129: "Cure paralysis",
   130: "Revive a fallen ally, not an android",
-  131: "Restore 128 HP to the party",
+  131: "Restore about 128 HP to the party",
   132: "Teleport to a town",
   133: "Leave a dungeon",
   134: "Fully revive a fallen ally, not an android",
@@ -86,6 +88,8 @@ export interface ShopView {
   worn: number;
   selling: boolean;
   effect: string;
+  /** Gear: what it does beyond its figures ("Hits all enemies"). */
+  traits?: string;
   members: Comparison[];
 }
 
@@ -164,6 +168,55 @@ export function figures(rom: Uint8Array, ram: Uint8Array, base: number, slots: n
   return values;
 }
 
+/** Which worn pieces a new one of kind `type` takes the place of: its own slot, and a hand it empties (-1: none). */
+function fits(rom: Uint8Array, slots: readonly number[], type: number): { target: number; clear: number } {
+  const target = type === 7 ? 3 : type === 6 ? 2 : type === 5 ? 1 : 0;
+  const two = (kind: number) => kind === 3 || kind === 4;
+  const clear = two(type) ? 1 : type === 5 && slots[0] && two(rom[record(slots[0]) + 10]) ? 0 : -1;
+  return { target, clear };
+}
+
+/**
+ * What wearing item `id` changes for `member`. `next` are the four worn pieces the game itself is about to
+ * set (its Equip menu, once a hand is chosen, or a piece taken off with `id` 0); without it the piece goes
+ * where the game puts it first: a weapon in the right hand, even when two are worn.
+ */
+export function compareGear(rom: Uint8Array, ram: Uint8Array, member: number, id: number, next?: readonly number[]): Comparison {
+  const base = RECORD + member * RECORD_BYTES;
+  const slots = Array.from(ram.subarray(base + 0x4c, base + 0x50));
+  const at = record(id);
+  const row: Comparison = {
+    name: memberName(ram, member),
+    canUse: !id || !!(u16(rom, at + 8) & (1 << member)),
+    equipped: id > 0 && slots.includes(id),
+    slot: "",
+    replaces: [],
+    changes: [],
+    best: false,
+  };
+  if (!row.canUse) return row;
+  const { target, clear } = fits(rom, slots, id ? rom[at + 10] : 0);
+  const after = next ?? slots.map((piece, i) => (i === target ? id : i === clear ? 0 : piece));
+  const moved = [0, 1, 2, 3].filter((i) => after[i] !== slots[i]);
+  const put = id ? (moved.find((i) => after[i] === id) ?? target) : (moved[0] ?? 0);
+  row.slot = put < 2 && id && [3, 4].includes(rom[at + 10]) ? "Both hands" : ["Right", "Left", "Head", "Body"][put];
+  row.replaces = [put, ...moved.filter((i) => i !== put)].filter((i) => slots[i]).map((i) => itemName(rom, slots[i]));
+  if (!row.replaces.length) row.replaces.push("Empty");
+  const before = figures(rom, ram, base, slots);
+  figures(rom, ram, base, [...after]).forEach((value, i) => {
+    const difference = value - before[i];
+    if (difference) row.changes.push({ stat: stats[i], now: before[i], after: value, difference });
+  });
+  return row;
+}
+
+/** Marks who gains most. A comparison hint, not a game rule. Doesn't count a strength bonus twice. */
+export function markBest(members: Comparison[]): void {
+  const gain = (m: Comparison) => m.changes.reduce((sum, c) => sum + (["ATK", "DEF", "MDF"].includes(c.stat) ? c.difference : 0), 0);
+  const best = Math.max(0, ...members.map(gain));
+  for (const m of members) m.best = best > 0 && gain(m) === best;
+}
+
 export function shopView(ram: Uint8Array, rom: Uint8Array | null): ShopView | null {
   const cursor = shopCursor(ram);
   // Check the cartridge revision and the two LEA operands in the price list code.
@@ -190,39 +243,15 @@ export function shopView(ram: Uint8Array, rom: Uint8Array | null): ShopView | nu
     const slots = Array.from(ram.subarray(base + 0x4c, base + 0x50));
     worn += slots.filter((piece) => piece === id).length;
     if (!gear) continue;
-    const canUse = !!(u16(rom, at + 8) & (1 << member));
-    const row: Comparison = {
-      name: memberName(ram, member),
-      canUse,
-      equipped: slots.includes(id),
-      slot: "",
-      replaces: [],
-      changes: [],
-      best: false,
-    };
+    const row = compareGear(rom, ram, member, id);
+    if (selling) {
+      row.replaces = [];
+      row.changes = [];
+      row.slot = "";
+    }
     members.push(row);
-    if (!canUse || selling) continue;
-    // Equip from the bag targets the right hand, even when two weapons are worn.
-    const target = type === 7 ? 3 : type === 6 ? 2 : type === 5 ? 1 : 0;
-    const two = (kind: number) => kind === 3 || kind === 4;
-    const clear = two(type) ? 1 : type === 5 && slots[0] && two(rom[record(slots[0]) + 10]) ? 0 : -1;
-    const next = slots.slice();
-    if (clear >= 0) next[clear] = 0;
-    next[target] = id;
-    row.slot = two(type) ? "Both hands" : ["Right", "Left", "Head", "Body"][target];
-    row.replaces = [target, clear].filter((i) => i >= 0 && (slots[i] || clear < 0)).map((i) => itemName(rom, slots[i]));
-    if (!row.replaces.length) row.replaces.push("Empty");
-    const before = figures(rom, ram, base, slots);
-    const after = figures(rom, ram, base, next);
-    before.forEach((now, i) => {
-      const difference = after[i] - now;
-      if (difference) row.changes.push({ stat: stats[i], now, after: after[i], difference });
-    });
   }
-  // A comparison hint, not a game rule. Don't count a strength bonus twice.
-  const gain = (m: Comparison) => m.changes.reduce((sum, c) => sum + (["ATK", "DEF", "MDF"].includes(c.stat) ? c.difference : 0), 0);
-  const best = Math.max(0, ...members.map(gain));
-  for (const m of members) m.best = best > 0 && gain(m) === best;
+  markBest(members);
   const carried = ram.subarray(BAG, BAG + 40).filter((piece) => piece === id).length;
   return {
     id,
@@ -235,6 +264,7 @@ export function shopView(ram: Uint8Array, rom: Uint8Array | null): ShopView | nu
     worn,
     selling,
     effect: selling ? (type === 9 || !price ? "Cannot sell" : "Lose one from the bag") : gear ? "" : (effects[id] ?? ""),
+    ...(gear && gearTraits(itemAt(rom, id)) ? { traits: gearTraits(itemAt(rom, id)) } : {}),
     members,
   };
 }

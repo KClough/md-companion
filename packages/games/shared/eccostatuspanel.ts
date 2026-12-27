@@ -109,6 +109,7 @@ const statusPanel: PagePanel<EccoViews> = {
 class EccoObserver implements PageObserver<EccoViews> {
   private ram: Uint8Array | null = null;
   private style: GameStyleView | null = null;
+  private styles = 0;
   private readonly map: PageObserver<EccoMapView>;
   private readonly read: EccoStatusReader;
   private readonly rom: Uint8Array;
@@ -122,18 +123,22 @@ class EccoObserver implements PageObserver<EccoViews> {
     if (ram) this.ram = ram;
     for (const ev of events) {
       const s = gameStyleFromEvent(ev);
-      if (s) this.style = s;
+      if (!s) continue;
+      this.style = s;
+      this.styles++;
     }
   }
   version(): string {
-    const base = this.map.version?.() ?? "";
-    return this.style ? `${base}|${this.style.back}:${this.style.text}:${this.style.glyphs.length}` : base;
+    return `${this.map.version?.() ?? ""}|${this.styles}|${JSON.stringify(this.status(this.map.views()))}`;
+  }
+  private status(map: EccoMapView): EccoViews["status"] {
+    return map.on && this.ram ? this.read(this.ram, this.rom) : null;
   }
   views(): EccoViews {
     const map = this.map.views();
     return {
       map,
-      status: map.on && this.ram ? this.read(this.ram, this.rom) : null,
+      status: this.status(map),
       ...(this.style ? { gameStyle: this.style } : {}),
     };
   }

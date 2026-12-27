@@ -99,7 +99,6 @@ for (const [id, name] of [
               touch: true,
               count: panels.panels.length + 1,
               picture: { left, right: 1920 - left, gamePx },
-              inset: 0,
               ...panels.oneScreenTabs,
             })!;
             assert.ok(left + right * gamePx > tabs.x, "without clearance the squares cover the unit box");

@@ -4,8 +4,9 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { MAX_LOOK_BYTES, MAX_ROMS_LOOKED, romFromArchive, romsFromArchive, romsFromArchiveSync, romFiles } from "../index.ts";
+import { MAX_LOOK_BYTES, MAX_ROMS_LOOKED, filesOfSize, romFromArchive, romsFromArchive, romsFromArchiveSync, romFiles } from "../index.ts";
 import { inflateRawNodeSync } from "../node.ts";
+import { crc32 } from "../zip.ts";
 import { list7z, unpack7zEntries, unpack7zEntry } from "../sevenzip.ts";
 import { bestPerGame, chooseRom, takenLine } from "../choose.ts";
 import type { Judged } from "../choose.ts";
@@ -40,6 +41,21 @@ test("several ROMs: every ROM of a zip and a 7z with 1, 3 and 10 ROMs is unpacke
   }
   // One ROM: the same answer as romFromArchive.
   assert.deepEqual((await romsFromArchive(seven("one"), "one.7z")).roms[0], await romFromArchive(seven("one"), "one.7z"));
+});
+
+test("one ROM of an archive by its size and CRC-32: that file alone; by its size where the list does not name it", async () => {
+  const rest = async () => {};
+  for (const [name, bytes] of [
+    ["ten.zip", zipOf("ten")],
+    ["ten.7z", seven("ten")],
+  ] as const) {
+    for (const f of files.ten.filter((f) => /gen|md|bin/.test(f.name))) {
+      const got = await filesOfSize(bytes, name, [f.data.length], rest, crc32(f.data));
+      assert.deepEqual(got, [f.data], `${name} ${f.name}`);
+      const some = await filesOfSize(bytes, name, [f.data.length], rest, 1);
+      assert.ok(some.some((s) => Buffer.from(s).equals(f.data)));
+    }
+  }
 });
 
 test("several ROMs: a solid 7z's files come out of one pass, the same bytes as one by one", () => {

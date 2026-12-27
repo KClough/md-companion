@@ -2,11 +2,13 @@
 // work-RAM snapshot and the ROM:
 // - Ecco's record is at $FFA9D4: health the word at +$42 ($FFAA16), full at $38 (ROM $9BB2E adds one
 //   at a time up to that), and air the word at +$44 ($FFAA18), full at $380 (the meter routine
-//   fills it to that, ROM $90058). The game's hidden cheat writes one more to each ($39, $381);
+//   fills it to that, ROM $90058). The game's hidden cheat writes one more to each ($39, $381).
+//   Both are signed: when he dies his health may pass below nothing (seen: -3);
 // - the level's number is the byte at $FFA7D0, and the long at $FFA7D2 points at the level's record
 //   in the ROM, whose name is a string at +$20, mostly lower case ("crystal springs"). The bay after
 //   the title, where a new game or a password is chosen, is level 8 and reads "selection scr".
 
+import { s16 } from "../shared/bytes.ts";
 import type { EccoStatus } from "../shared/eccostatuspanel.ts";
 
 export const LEVEL = 0xa7d0;
@@ -23,7 +25,6 @@ const SHOWN: Record<string, string> = { "selection scr": "Opening bay" };
 /** Words kept lower case inside a name. */
 const SMALL = new Set(["of", "to", "the"]);
 
-const word = (ram: Uint8Array, at: number) => (ram[at] << 8) | ram[at + 1];
 const part = (v: number, full: number) => Math.max(0, Math.min(1, v / full));
 
 /** The level's name from its ROM record, in title case; "" when the pointer or text is not a name. */
@@ -48,7 +49,7 @@ export function statusOf(ram: Uint8Array, rom: Uint8Array): EccoStatus {
   return {
     level: ram[LEVEL],
     name: levelName(rom, record),
-    air: part(word(ram, AIR), AIR_FULL),
-    health: part(word(ram, HEALTH), HEALTH_FULL),
+    air: part(s16(ram, AIR), AIR_FULL),
+    health: part(s16(ram, HEALTH), HEALTH_FULL),
   };
 }

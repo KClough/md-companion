@@ -51,7 +51,7 @@ const haveStates = !!found && existsSync(join(states, "outside-wyclif.state"));
 
 const ALL_PATCHES: RomPatch[] = [FEWER_FIGHTS, NO_FIGHTS, CAVES_LIT, DOUBLE_BOTH, DOUBLE_EXP, DOUBLE_KIMS];
 
-test("the module is the catalogue line with three Tweaks and the Map and Party panels", () => {
+test("the module is the catalogue line with three Tweaks and its panels", () => {
   assert.equal(game.id, swordOfVermilion.id);
   assert.equal(game.title, swordOfVermilion.title);
   assert.equal(game.wideView, undefined);
@@ -66,7 +66,7 @@ test("the module is the catalogue line with three Tweaks and the Map and Party p
   const known = GAMES.find((g) => g.game === game)!;
   assert.deepEqual(
     known.pagePanels!.panels.map((p) => p.id),
-    ["map", "party"],
+    ["map", "party", "goals", "fight", "towns"],
   );
   assert.equal(known.pagePanels!.quick?.panel, "map");
 });
@@ -149,7 +149,7 @@ test("what the hero sees: 3 x 3 on the overworld, revealed sectors whole, a dark
   assert.equal(map.rows[13].slice(6, 9), "#X#");
   assert.equal(seen.count(caveMap(0)), 9);
   assert.equal(seen.count(OVERWORLD_MAP), 9);
-  assert.ok(mapLine(map).includes("9 squares seen"));
+  assert.equal(mapLine(map), "Facing south");
 });
 
 test("the party: level from 0, BCD kims and experience, worn kit and lists by name", () => {

@@ -5,14 +5,17 @@
 //   sorcerer's 48 then the cleric's 48, by level). Nothing of the game's text is kept here.
 // - Costs, when each may be cast, and where the unknown ones are sold: the public spell list
 //   (dungeoncrawl-classics.com, MM2 spells database, written for the PC game), as numbers and
-//   our own short words. No cost table was found in the ROM (a stride search for the gem costs
-//   found none), so these are the PC figures.
+//   our own short words. The costs and when each may be cast were then set beside this game's own table
+//   (ROM $BF842, two bytes a spell): 94 agree, and the two that differ are given as this game has them.
+// - What each does (DOES, STRIKES): read in this game's own spell code, in our own words.
+// - The spells a member is taught free when training brings a new spell level: ROM $BF74B and $BF76B.
 // - The level needed: spell level N at character level 2N - 1 for a cleric or sorcerer, and
 //   2N + 5 (levels 1 to 7 only) for a paladin or archer, as every row of the public list agrees.
 // - Where the map bans Teleport, Etherealize or Surface: the public map list (places.ts, bansOf).
 
 import { isSector } from "./places.ts";
 import { textBlock } from "./foes.ts";
+import type { Odds } from "./foes.ts";
 
 const BLOCK_SPELL_NAMES = 0x395;
 
@@ -71,7 +74,7 @@ export const SORCERER: SpellRule[] = [
   r(2, 2, 0, "peace", "any", "not sold"),
   r(2, 2, 0, "peace", "any", "not sold"),
   r(2, 2, 1, "peace", "any", "found in Corak's Cave (Lloyd waits at 7,11)"),
-  r(2, lv(1), 2, "any", "any", "Sandsobar mage guild (6,7), 400 gold"),
+  r(2, lv(1), 1, "any", "any", "Sandsobar mage guild (6,7), 400 gold"),
   r(3, lv(1), 2, "fight", "any", "Sandsobar mage guild (6,7), 200 gold"),
   r(3, 3, 0, "peace", "out", "not sold"),
   r(3, 3, 0, "fight", "any", "not sold"),
@@ -186,8 +189,183 @@ export function highestLevel(job: number, level: number): number {
 export function spCost(rule: SpellRule, level: number): { points: number; text: string } {
   if (rule.per === "lv") return { points: rule.sp * level, text: String(rule.sp * level) };
   if (rule.per === "foes") return { points: rule.sp, text: `${rule.sp} + 1 a foe` };
-  if (rule.per === "bonus") return { points: rule.sp, text: `${rule.sp} a point of bonus` };
+  if (rule.per === "bonus") return { points: rule.sp, text: `${rule.sp} + the item's bonus` };
   return { points: rule.sp, text: String(rule.sp) };
+}
+
+/** The spells that come free with a new spell level at the training ground, by place in each list. */
+const TAUGHT = {
+  sorcerer: [1, 3, 4, 5, 8, 10, 11, 15, 16, 18, 23, 24, 25, 29, 30, 32, 34, 38, 39, 40, 43],
+  cleric: [2, 3, 4, 6, 7, 10, 12, 15, 16, 17, 20, 22, 24, 27, 29, 32, 33, 38, 39, 43],
+};
+
+/** What each spell does in this game, as its own code has it. */
+const DOES: Record<"sorcerer" | "cleric", string[]> = {
+  sorcerer: [
+    "wakes everybody who sleeps",
+    "shows the bonus and the charges of what the caster carries",
+    "2-6 damage a level to one foe",
+    "4-8 fire damage to one foe",
+    "one step of light",
+    "tells the square the party is on",
+    "puts foes to sleep: 4 and the caster's level, ten at most",
+    "a view from above for 5 steps a level",
+    "8-16 electric damage to one foe",
+    "tells about one foe",
+    "jumps two squares ahead",
+    "the party floats above the ground",
+    "marks a square, and brings the party back to it",
+    "adds the caster's level and 10 to the party's guard against magic",
+    "4-8 acid damage a level to one foe",
+    "flies the party to another sector",
+    "nothing found: this game's fight code never asks for it",
+    "2-6 electric damage a level to each of 4 foes",
+    "holds foes in a web: 4 and the caster's level, ten at most",
+    "a view of the walls around for 5 steps a level",
+    "6 cold damage a level to one foe",
+    "takes the wits of 5 foes",
+    "2-6 fire damage a level to each of 6 foes",
+    "keeps the party from being taken by surprise",
+    "halves the blows struck close by, for this fight",
+    "leaves the fight at once",
+    "100 damage to one foe",
+    "kills 3 foes outright",
+    "2-8 damage a level to each of 10 foes",
+    "one rest without an ambush",
+    "moves the party up to 9 squares",
+    "destroys 3 foes; one that withstands it takes 50 damage",
+    "weak foes cannot run away",
+    "10 cold damage a level to each of 3 foes",
+    "gives an item 1 to 6 charges more",
+    "20 electric damage a level to one foe",
+    "2-12 damage a level to each of 10 foes",
+    "makes a second of an item in the backpack, but not of the rarest",
+    "walks the party through one wall",
+    "strikes 10 foes with something different each time",
+    "20-40 fire damage a level to one foe",
+    "8-16 electric damage a level to each of 10 foes",
+    "25-45 damage to every foe",
+    "halves all that hits the party, for this fight",
+    "1000 damage to one foe",
+    "5-20 fire damage a level to each of 10 foes",
+    "40-200 damage to every foe",
+    "adds 1 to an item's bonus",
+  ],
+  cleric: [
+    "frightens 10 foes",
+    "wakes everybody who sleeps",
+    "the whole party hits more often, for this fight",
+    "heals 8 hit points",
+    "one step of light",
+    "heals 1-10 hit points a level",
+    "destroys the undead, stronger ones from a higher level",
+    "heals 15 hit points",
+    "one member fights as if 6 levels higher, for this fight",
+    "opens a way to another sector, by the day",
+    "4-15 damage to one foe",
+    "adds to the party's guard against fire, cold, electricity and acid",
+    "silences foes: 4 and the caster's level, ten at most",
+    "weakens 10 foes",
+    "25 cold damage to each of 5 foes",
+    "8 food more for each member with room for it",
+    "cures poison",
+    "holds 5 foes still",
+    "20 steps of light",
+    "the party walks on water",
+    "12-60 acid damage to each of 3 foes",
+    "opens the way to the Plane of Air",
+    "cures disease",
+    "brings a member back to the alignment they were born with",
+    "brings the party out to the surface",
+    "adds half the caster's level to the party's blows, for this fight",
+    "shuts one foe in air",
+    "8-40 damage to each of 10 foes",
+    "one member strikes 10 foes at once, then falls unconscious",
+    "paralyses 10 foes",
+    "cures every condition but death, stone and worse",
+    "opens the way to the Plane of Earth",
+    "makes a member 1 to 10 years younger, now and then older",
+    "turns stone back to flesh",
+    "shuts one foe in water",
+    "opens the way to the Plane of Water",
+    "shuts one foe in earth",
+    "256-655 fire damage to one foe",
+    "10-100 damage to each of 10 foes, and heals each member as much",
+    "raises the dead, 9 times in 10; it costs them a year",
+    "shuts one foe in fire",
+    "opens the way to the Plane of Fire",
+    "halves the hit points of 2 foes",
+    "takes the party to a town",
+    "heals the whole party; the caster ages 5 years; once a fight",
+    "destroys the undead",
+    "brings back even the eradicated; it costs Endurance and 5 years",
+    "frees an item of its curse",
+  ],
+};
+
+/** The spells that take hit points: so much for each level of the caster, or one amount, to so many foes, of a kind a foe may resist. */
+interface Strike {
+  least: number;
+  most: number;
+  foes: number;
+  kind: "Fire" | "Electricity" | "Cold" | "Acid" | "";
+  each: boolean;
+}
+const hit = (least: number, most: number, foes: number, kind: Strike["kind"], each = false): Strike => ({ least, most, foes, kind, each });
+const STRIKES: Record<"sorcerer" | "cleric", Record<number, Strike>> = {
+  sorcerer: {
+    2: hit(2, 6, 1, "", true),
+    3: hit(4, 8, 1, "Fire"),
+    8: hit(8, 16, 1, "Electricity"),
+    14: hit(4, 8, 1, "Acid", true),
+    17: hit(2, 6, 4, "Electricity", true),
+    20: hit(6, 6, 1, "Cold", true),
+    22: hit(2, 6, 6, "Fire", true),
+    26: hit(100, 100, 1, ""),
+    28: hit(2, 8, 10, "", true),
+    33: hit(10, 10, 3, "Cold", true),
+    35: hit(20, 20, 1, "Electricity", true),
+    36: hit(2, 12, 10, "", true),
+    40: hit(20, 40, 1, "Fire", true),
+    41: hit(8, 16, 10, "Electricity", true),
+    42: hit(25, 45, 10, ""),
+    44: hit(1000, 1000, 1, ""),
+    45: hit(5, 20, 10, "Fire", true),
+    46: hit(40, 200, 10, ""),
+  },
+  cleric: {
+    10: hit(4, 15, 1, ""),
+    14: hit(25, 25, 5, "Cold"),
+    20: hit(12, 60, 3, "Acid"),
+    27: hit(8, 40, 10, ""),
+    37: hit(256, 655, 1, "Fire"),
+    38: hit(10, 100, 10, ""),
+  },
+};
+
+const listOf = (id: number) => (id < 48 ? "sorcerer" : "cleric");
+/** One of the ROM's 96 spells: its rule and what it does. */
+export function spellAt(id: number): SpellRule & { does: string } {
+  const list = listOf(id);
+  return { ...(list === "sorcerer" ? SORCERER : CLERIC)[id % 48]!, does: DOES[list][id % 48]! };
+}
+/** As the guilds and temples number them: "S1/3", "C2/1". */
+export function spellTag(id: number): string {
+  const list = id < 48 ? SORCERER : CLERIC;
+  return `${id < 48 ? "S" : "C"}${list[id % 48]!.level}/${numberInLevel(list, id % 48)}`;
+}
+/** Why a member cannot learn a spell now, or "" when they can. */
+export function learnable(m: { name: string; jobNumber: number; spellLevel: number; spells: number[] }, id: number): string {
+  if (casterOf(m.jobNumber)?.list !== listOf(id)) return `not for ${m.name}`;
+  if (m.spells.includes(id % 48)) return `${m.name} knows it`;
+  const { level } = spellAt(id);
+  return m.spellLevel < level ? `${m.name} needs spell level ${level}` : "";
+}
+
+/** Where a spell not known comes from: the training ground, or the shop or place in the rule. */
+export function sourceOf(list: "sorcerer" | "cleric", i: number, needs: number | null): string {
+  const rule = (list === "sorcerer" ? SORCERER : CLERIC)[i]!;
+  return TAUGHT[list].includes(i) ? `free at the training ground with level ${needs ?? "?"}` : rule.sold;
 }
 
 /** The setting "Spell book": off (as the original game), the spells known, or those and where the rest are sold. */
@@ -256,6 +434,8 @@ export interface SpellBookView {
   why: string;
   level: SpellLevel;
   casters: CasterView[];
+  /** The same by class and level, as the Spells page draws it. */
+  parts: BookPart[];
 }
 
 /** The number of each spell within its level (1 to 7), from its place in the list of 48. */
@@ -289,7 +469,7 @@ export function spellBookView(
   level: SpellLevel,
 ): SpellBookView {
   if (level === "off")
-    return { on: false, why: "The spell book is off, as in the original game (the Spell book setting).", level, casters: [] };
+    return { on: false, why: "The spell book is off, as in the original game (the Spell book setting).", level, casters: [], parts: [] };
   const casters: CasterView[] = [];
   for (const m of party) {
     const c = casterOf(m.jobNumber);
@@ -327,7 +507,12 @@ export function spellBookView(
             .map((rule, i) => ({ rule, i }))
             // Up to one level above what the member may cast now, so the list stays short.
             .filter(({ i, rule }) => !m.spells.includes(i) && c.needs(rule.level) !== null && rule.level <= Math.max(highest, 1) + 1)
-            .map(({ rule, i }) => ({ level: rule.level, number: numberInLevel(list, i), name: nameOf(i), sold: rule.sold }))
+            .map(({ rule, i }) => ({
+              level: rule.level,
+              number: numberInLevel(list, i),
+              name: nameOf(i),
+              sold: sourceOf(c.list, i, c.needs(rule.level)),
+            }))
         : [];
     casters.push({
       name: m.name,
@@ -343,7 +528,138 @@ export function spellBookView(
       unknown,
     });
   }
-  return { on: true, why: casters.length ? "" : "Nobody in the party casts spells.", level, casters };
+  return {
+    on: true,
+    why: casters.length ? "" : "Nobody in the party casts spells.",
+    level,
+    casters,
+    parts: bookParts(names, party, here, level),
+  };
+}
+
+/** One spell in the book by class and level. */
+export interface BookSpell {
+  tag: string;
+  name: string;
+  does: string;
+  /** "3 a level, 2 gems". */
+  cost: string;
+  /** Out of a fight, outdoors and so on, or "". */
+  when: string;
+  /** Who knows it: `ok` when they can cast it here and now, else why not. */
+  who: { name: string; ok: boolean; why: string }[];
+  /** With "Where sold", for a caster who lacks it: where it is learnt. */
+  missing: string;
+}
+export interface BookPart {
+  title: string;
+  casters: string[];
+  levels: { level: number; needs: string; spells: BookSpell[] }[];
+}
+
+const cost = (rule: SpellRule): string => {
+  const points = rule.per === "lv" ? `${rule.sp} a level` : spCost(rule, 1).text;
+  return `${points} SP` + (rule.gems ? `, ${rule.gems} ${rule.gems === 1 ? "gem" : "gems"}` : "");
+};
+const whenWords = (rule: SpellRule): string =>
+  [
+    rule.when === "fight" ? "in a fight" : rule.when === "peace" ? "out of a fight" : "",
+    rule.where === "out" ? "outdoors" : rule.where === "in" ? "indoors" : "",
+  ]
+    .filter(Boolean)
+    .join(", ");
+
+type Caster = { name: string; jobNumber: number; level: number; sp: number; gems: number; spells: number[] };
+
+/**
+ * Every spell of the classes in the party, by class and level: what it does, what it costs, who can cast it
+ * now. Known: the levels somebody has reached. Where sold: every level, and where a missing one is learnt.
+ */
+export function bookParts(names: string[] | null, party: Caster[], here: Here | null, level: SpellLevel): BookPart[] {
+  if (level === "off") return [];
+  const out: BookPart[] = [];
+  for (const list of ["sorcerer", "cleric"] as const) {
+    const who = party.filter((m) => casterOf(m.jobNumber)?.list === list);
+    if (!who.length) continue;
+    const rules = list === "sorcerer" ? SORCERER : CLERIC;
+    const offset = list === "sorcerer" ? 0 : 48;
+    const reached = Math.max(
+      1,
+      ...who.map((m) => highestLevel(m.jobNumber, m.level)),
+      ...who.flatMap((m) => m.spells.map((i) => rules[i]?.level ?? 0)),
+    );
+    const levels: BookPart["levels"] = [];
+    for (let n = 1; n <= (level === "where" ? 9 : reached); n++) {
+      const spells = rules.flatMap((rule, i): BookSpell[] => {
+        if (rule.level !== n) return [];
+        const knowing = who.filter((m) => m.spells.includes(i));
+        const lacking = who.find((m) => !m.spells.includes(i));
+        return [
+          {
+            tag: spellTag(offset + i),
+            name: names?.[offset + i] ?? spellTag(offset + i),
+            does: DOES[list][i]!,
+            cost: cost(rule),
+            when: whenWords(rule),
+            who: knowing.map((m) => {
+              const points = spCost(rule, m.level).points;
+              const why =
+                (rule.level > highestLevel(m.jobNumber, m.level)
+                  ? `from level ${casterOf(m.jobNumber)!.needs(n) ?? "?"}`
+                  : notHere(rule, here)) ||
+                (m.sp < points ? `${points - m.sp} SP short` : m.gems < rule.gems ? `${rule.gems - m.gems} gems short` : "");
+              return { name: m.name, ok: !why, why };
+            }),
+            missing: level === "where" && lacking ? sourceOf(list, i, casterOf(lacking.jobNumber)!.needs(n)) : "",
+          },
+        ];
+      });
+      const needs = who
+        .filter((m) => highestLevel(m.jobNumber, m.level) < n)
+        .map((m) => `${m.name} ${casterOf(m.jobNumber)!.needs(n) === null ? "never" : `from level ${casterOf(m.jobNumber)!.needs(n)}`}`)
+        .join(", ");
+      levels.push({ level: n, needs, spells });
+    }
+    out.push({
+      title: list === "sorcerer" ? "Sorcerer spells" : "Cleric spells",
+      casters: who.map((m) => `${m.name}: ${m.sp} SP, ${m.gems} gems`),
+      levels,
+    });
+  }
+  return out;
+}
+
+/**
+ * What the party's known spells would take from a foe now: the hit points at the caster's level, and how
+ * often the spell works. A spell works when the caster's level and a roll of 1 to 90 reach the foe's
+ * resistance to magic and it does not resist the kind; then, the higher the foe's number among the 256
+ * kinds, the more often only a quarter goes through ($1E422).
+ */
+export function spellOdds(names: string[] | null, party: Caster[], foe: Target & { index: number }): Odds[] {
+  const out: Odds[] = [];
+  for (const m of party) {
+    const list = casterOf(m.jobNumber)?.list;
+    if (!list) continue;
+    const rules = list === "sorcerer" ? SORCERER : CLERIC;
+    for (const i of m.spells) {
+      const strike = STRIKES[list][i];
+      const rule = rules[i];
+      if (!strike || !rule || rule.level > highestLevel(m.jobNumber, m.level)) continue;
+      const times = strike.each ? m.level : 1;
+      const [least, most] = [strike.least * times, strike.most * times];
+      const resisted = !!strike.kind && foe.resists.includes(strike.kind);
+      const works = foe.magic ? Math.max(0, Math.min(90, 90 - (foe.magic - m.level) + 1)) / 90 : 1;
+      const whole = works * (1 - Math.min(191, foe.index) / 191);
+      const short = m.sp < spCost(rule, m.level).points ? ", short of SP" : m.gems < rule.gems ? ", short of gems" : "";
+      out.push({
+        name: `${m.name}: ${names?.[(list === "sorcerer" ? 0 : 48) + i] ?? spellTag(i)}`,
+        what: `${least === most ? least : `${least}-${most}`}${strike.foes > 1 ? ` to each of ${strike.foes}` : ""}${short}`,
+        chance: resisted ? "resisted" : `${Math.round(whole * 100)}%`,
+        tone: resisted ? -1 : 0,
+      });
+    }
+  }
+  return out;
 }
 
 /** What a spell does to a foe, as far as its name says so: damage of one kind, sleep, or harm to the undead. */

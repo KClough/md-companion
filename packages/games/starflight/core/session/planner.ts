@@ -297,10 +297,23 @@ export type RouteActionBody =
   | { type: "route_removed"; at: number; x: number; y: number }
   | { type: "route_cleared" }
   | { type: "home_set"; x: number; y: number }
-  | { type: "home_reset" };
+  | { type: "home_reset" }
+  /** The part saved for (goal.ts), and the end of it: bought, or dropped by the player. */
+  | { type: "goal_set"; buy: string }
+  | { type: "goal_bought"; buy: string }
+  | { type: "goal_dropped" };
 export type RouteAction = RouteActionBody & EventContext;
 
-export const ROUTE_ACTIONS = new Set(["route_added", "route_removed", "route_cleared", "home_set", "home_reset"]);
+export const ROUTE_ACTIONS = new Set([
+  "route_added",
+  "route_removed",
+  "route_cleared",
+  "home_set",
+  "home_reset",
+  "goal_set",
+  "goal_bought",
+  "goal_dropped",
+]);
 /** Stops in a route at most: a plan, not a log. */
 export const ROUTE_MAX = 12;
 
@@ -317,6 +330,10 @@ export interface Home {
 export interface Route {
   stops: RouteStop[];
   home: Home;
+  /** The part the player saves for, when there is one. */
+  buy?: string;
+  /** The last one bought, and the game's hour then: going back past it brings the mark back. */
+  bought?: { buy: string; hour: number | null };
 }
 
 /**
@@ -329,10 +346,15 @@ export function deriveRoute(events: Iterable<LoggedEvent>): Route {
   let stops: RouteStop[] = [];
   let chosen: Point | null = null,
     starport: Point | null = null;
-  let n = 0;
+  let n = 0,
+    buy: string | null = null,
+    bought: Route["bought"] | null = null;
   for (const e of events) {
     n++;
-    if (e.type === "launched" && !starport && e.galaxy) starport = e.galaxy;
+    if (e.type === "goal_set") [buy, bought] = [e.buy, null];
+    else if (e.type === "goal_dropped") [buy, bought] = [null, null];
+    else if (e.type === "goal_bought") [buy, bought] = [null, { buy: e.buy, hour: e.hoursElapsed ?? null }];
+    else if (e.type === "launched" && !starport && e.galaxy) starport = e.galaxy;
     else if (e.type === "route_added") {
       if (stops.length < ROUTE_MAX) stops.push({ x: e.x, y: e.y, seq: e.seq ?? n });
     } else if (e.type === "route_removed") {
@@ -352,7 +374,7 @@ export function deriveRoute(events: Iterable<LoggedEvent>): Route {
     : starport
       ? { ...starport, source: "starport" }
       : { ...STARTING_SYSTEM, source: "default" };
-  return { stops: stops.map((s) => ({ ...s })), home };
+  return { stops: stops.map((s) => ({ ...s })), home, ...(buy ? { buy } : {}), ...(bought ? { bought } : {}) };
 }
 
 /** Whole map coordinates inside the galaxy, from a number or a string of digits; null otherwise. */

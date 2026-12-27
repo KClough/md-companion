@@ -11,7 +11,8 @@
 // (shared/gamestyle.ts); again after a loaded position, and with every refresh after that.
 //
 // The hidden console runs a few frames after each live one, so one page's refresh (146 to 222
-// frames) spreads over a little under a second of play, and it draws only the frames it keeps (its
+// frames) spreads over a little under a second of play (one hidden frame for every two live ones when it runs for the
+// look alone and the device already has a look stored), and it draws only the frames it keeps (its
 // picture hook is off otherwise). On a desktop PC, with the game's own frame at 0.34 ms, that costs
 // 0.80 ms a frame on average for A Map and 1.14 ms for C Status.
 //
@@ -24,7 +25,7 @@
 
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis, buttonMask } from "../../machine/src/genesis.ts";
-import { GAME_STYLE_EVENT, readGameStyle } from "../shared/gamestyle.ts";
+import { GAME_STYLE_EVENT, hiddenPace, readGameStyle } from "../shared/gamestyle.ts";
 import { u16 } from "../shared/bytes.ts";
 import { DESERT_STYLE } from "./gamestyle.ts";
 import { DESERT_OBJECTS } from "./objects.ts";
@@ -192,6 +193,7 @@ export function pauseShotsWatch(now: () => number = () => performance.now()) {
     /** The look last sent ("" for none yet), and whether this run is for the look alone. */
     let style = "";
     let styleOnly = false;
+    const pace = hiddenPace(feed, PER_FRAME);
 
     /** A flight is on and the player has not paused it: a copy of the game can open its pause screen. */
     const canOpen = () => u16(machine.ram, STATE) !== 0 && !readGameStyle(DESERT_STYLE, machine.vdp);
@@ -309,10 +311,18 @@ export function pauseShotsWatch(now: () => number = () => performance.now()) {
       if (!look) return;
       const r = m.renderer!;
       const { x, y, width, height } = MISSION_FRAME;
-      for (let row = 0; row < height; row++) {
+      let same = sent !== null;
+      for (let row = 0, i = 0; row < height; row++) {
         const from = (y + row) * r.outWidth + x;
-        frame.set(r.pixels.subarray(from, from + width), row * width);
+        for (let column = 0; column < width; column++, i++) {
+          const dot = r.pixels[from + column]!;
+          if (frame[i] === dot) continue;
+          frame[i] = dot;
+          same = false;
+        }
       }
+      // No pixel changed: nothing to pack.
+      if (same) return;
       const bytes = packPicture(frame, width, height);
       if (!bytes || (sent && bytes.length === sent.length && bytes.every((b, i) => b === sent![i]))) return;
       sent = bytes;
@@ -325,14 +335,16 @@ export function pauseShotsWatch(now: () => number = () => performance.now()) {
         mission(t);
         if (step < 0) {
           const wanted = wants("map", t) || wants("status", t);
-          if (wanted ? t - lastStart < EVERY_MS : style !== "" || t - lastStart < STYLE_EVERY_MS) return;
+          if (wanted ? t - lastStart < EVERY_MS : feed.lookSame || style !== "" || t - lastStart < STYLE_EVERY_MS) return;
           styleOnly = !wanted;
           lastStart = t;
           start(t);
           if (step < 0) return;
         }
+        // A panel waiting for a picture gets it at full pace.
+        const frames = !styleOnly || wants("map", t) || wants("status", t) ? PER_FRAME : pace();
         const m = hidden!;
-        for (let n = 0; n < PER_FRAME && step >= 0; n++) {
+        for (let n = 0; n < frames && step >= 0; n++) {
           const s = steps[step]!;
           // Draw only the frame whose picture is kept.
           m.vdp.onLine = s.send && left === 1 ? draw : null;

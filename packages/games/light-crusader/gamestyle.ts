@@ -18,6 +18,7 @@
 
 import { contrast, gameStyleWatch, isBlueBack } from "../shared/gamestyle.ts";
 import type { GameStyleFacts, GameStyleView } from "../shared/gamestyle.ts";
+import type { Genesis } from "../../machine/src/genesis.ts";
 import { inPlay } from "./panels.ts";
 
 /** Tile before the digit 0: code 1 is "0" at tile $7D4. */
@@ -40,8 +41,8 @@ export const LC_STYLE: GameStyleFacts = {
   shadowColours: [0],
   frameTiles: [0x6c0, 0x6c1, 0x6c0, 0x6c2, 0x6c3, 0x6c2, 0x6c5, 0x6c5, 0x6c5],
   frameLine: 0,
-  // The strip's bevel (gold, orange, red) and the life orbs' sky blue.
-  accents: { gold: [0, 2], orange: [0, 3], red: [0, 4], sky: [0, 5] },
+  // The strip's bevel (gold, orange, red), the life orbs' sky blue, and its lighter blue for a heading's band.
+  accents: { gold: [0, 2], orange: [0, 3], red: [0, 4], sky: [0, 5], band: [0, 7] },
   // Line 0's colours 10 to 14 change with the room; the rest of the screen fades on every door.
   stillLines: [0],
   accept: (look) => lcLookFits(look),
@@ -53,7 +54,38 @@ export function lcLookFits(look: GameStyleView): boolean {
 }
 
 /**
- * The shared watcher, reading only in play: a screen before play holds other tiles in the font's
- * or the strip's place, and would send another look first.
+ * The window people talk in, black in a gold rope: the look of a shop's or a trader's deal. It is drawn
+ * with sprites, so its tiles are named here; they stay in video memory all through play: $798 the
+ * corner, $790 the rope across, $794 the rope down, on palette line 2, whose colour 15 is black. Its
+ * own letters are drawn as pictures, so the panels keep the menu's.
  */
-export const lcStyleWatch = gameStyleWatch(LC_STYLE, (machine) => (inPlay(machine.ram) ? machine.vdp : null));
+export const LC_BOX: GameStyleFacts = {
+  ...LC_STYLE,
+  backColour: 15,
+  frameTiles: [0x798, 0x790, 0xf98, 0x794, 0, 0xf94, 0x1798, 0x1790, 0x1f98],
+  frameLine: 2,
+  accents: { ...LC_STYLE.accents, band: [2, 11] },
+  stillLines: [2],
+  accept: (look) => boxLook(look),
+};
+
+/** Whether a look is the talk window's: white letters on black. */
+export const boxLook = (look: GameStyleView): boolean => look.back === "#000000" && contrast(look.text, look.back) >= 4.5;
+
+/** Read only in play: a screen before play holds other tiles in the font's or the strip's place, and would send another look first. */
+const inPlayOnly = (machine: Genesis) => (inPlay(machine.ram) ? machine.vdp : null);
+const strip = gameStyleWatch(LC_STYLE, inPlayOnly);
+const box = gameStyleWatch(LC_BOX, inPlayOnly);
+
+/** The shared watcher twice: the strip's look, and the talk window's for the shops (companion.ts keeps them apart). */
+export const lcStyleWatch: typeof strip = (machine, feed) => {
+  const both = [strip(machine, feed), box(machine, feed)];
+  return {
+    afterFrame() {
+      for (const w of both) w.afterFrame();
+    },
+    reset() {
+      for (const w of both) w.reset();
+    },
+  };
+};

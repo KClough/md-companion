@@ -393,7 +393,7 @@ export class Buyer {
         // Bought when the HQ starts building; refused when it is busy or the money is short.
         const state = ram[M + PROD_STATE];
         if (state === 1 && word(ram, M + MONEY) < this.money) return this.finish(`Bought: ${this.label}.`, ram);
-        if (state === 0xff) return this.finish(`Not enough money for ${this.label}: the HQ builds it once there is.`, ram);
+        if (state === 0xff) return this.finish(`Not enough money for ${this.label}. Nothing is on order: buy again once you have it.`, ram);
         return this.finish(
           state === 2
             ? "Your HQ has a unit ready: collect it first."

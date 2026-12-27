@@ -5,6 +5,7 @@ import { AUTOSAVE_CHOICES } from "./autosave.ts";
 import { OFF_ON } from "./choices.ts";
 import { savedWhen } from "./menu.ts";
 import type { MenuItem, MenuPage } from "./menu.ts";
+import { OTHER_COPY_PAUSED, OTHER_COPY_TAG } from "./othercopy.ts";
 import { gallerySlots, newestSlot } from "./states.ts";
 import { pageHelpers } from "./pagekit.ts";
 import type { PageView } from "./pagekit.ts";
@@ -18,7 +19,10 @@ export function allStatesPage(id: string, v: PageView): MenuPage {
   const items: MenuItem[] = [];
   for (const n of gallerySlots(slots, Number(settings.slot))) {
     const when = slotWhen(n);
-    const marks = [String(n) === settings.slot ? "Current" : "", n === newest ? "Newest" : ""].filter(Boolean).join(" · ");
+    const other = slots.some((s) => s.slot === n && s.other);
+    const marks = [String(n) === settings.slot ? "Current" : "", n === newest ? "Newest" : "", other ? OTHER_COPY_TAG : ""]
+      .filter(Boolean)
+      .join(" · ");
     items.push({
       id: `slot${n}`,
       label: `Slot ${n}`,
@@ -36,6 +40,7 @@ export function allStatesPage(id: string, v: PageView): MenuPage {
     label: "Exit state",
     kind: "action",
     detail: exitWhen ?? "Empty",
+    tag: exitInfo.other ? OTHER_COPY_TAG : undefined,
     disabled: !exitWhen,
     thumb: !exitWhen ? "none" : exitInfo.thumb ? `/save/exitthumb?t=${exitInfo.savedAt}` : "",
     hint: "Made when you leave the game, if Auto save state on exit is on.",
@@ -103,26 +108,28 @@ export function slotPage(id: string, v: PageView): MenuPage {
 export function autosavesPage(id: string, v: PageView): MenuPage {
   const { autos, autosaveOk } = v;
   const { choice } = pageHelpers(v);
-  // Autosave: apart from the twelve slots. How often, then the autosaves there are, newest first.
-  const items: MenuItem[] = [
-    choice(
-      "autosave",
-      "How often",
-      AUTOSAVE_CHOICES,
-      autosaveOk
-        ? "How often a save state is made while you play. The last 3 are kept; the twelve slots and the game's own saves are untouched."
-        : "How often a save state is made while you play. Off in this test mode (?dev= or ?bg=1): add &autosave=1 to the address to allow it.",
-    ),
-  ];
+  // Autosave: apart from the twelve slots. How often (or that it waits), then the autosaves there are, newest first.
+  const paused = !!v.autosavePaused && v.settings.autosave !== "0";
+  const often = choice(
+    "autosave",
+    "How often",
+    AUTOSAVE_CHOICES,
+    autosaveOk
+      ? "How often a save state is made while you play. The last 3 are kept; the twelve slots and the game's own saves are untouched."
+      : "How often a save state is made while you play. Off in this test mode (?dev= or ?bg=1): add &autosave=1 to the address to allow it.",
+  );
+  const items: MenuItem[] = paused ? [] : [often];
   for (const a of autos) {
     items.push({
       id: `auto${a.auto}`,
       label: "Load autosave",
       kind: "action",
       detail: savedWhen(a.savedAt, new Date()),
+      tag: a.other ? OTHER_COPY_TAG : undefined,
       thumb: a.thumb ? `/save/autothumb${a.auto}?t=${a.savedAt}` : "",
       hint: "Load this autosave. Undo load state takes you back.",
     });
   }
-  return { id, title: "Autosave", body: autos.length ? "" : "<p>No autosave yet.</p>", items };
+  const body = `${paused ? `<p>${OTHER_COPY_PAUSED}</p>` : ""}${autos.length ? "" : "<p>No autosave yet.</p>"}`;
+  return { id, title: "Autosave", body, items };
 }

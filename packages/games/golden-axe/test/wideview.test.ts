@@ -10,6 +10,7 @@ import { ChipMap } from "../../../wideview/chipmap.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
+import { before } from "../../shared/widesize.ts";
 import { game } from "../module.ts";
 import {
   CAM_X,
@@ -97,6 +98,17 @@ test("guard rejects H32 menus, one-screen scenes, and mismatched scroll", () => 
   put16(g.ram, MAP_WIDTH, 20);
   put16(g.ram, MAX_X, 0);
   assert.equal(inPlay(g), false);
+});
+
+test("the wide picture stays inside the stage: the extra width is ahead at its start and behind at its end", () => {
+  // Stage 1 is 1536 pixels long and its camera stops at 1216, where the boss waits.
+  const at = (camera: number) => before(320, 160, 1536, camera);
+  assert.deepEqual([0, 40, 80, 600, 1136, 1176, 1216].map(at), [0, 40, 80, 80, 80, 120, 160]);
+  // Stage 6 is 416 long, narrower than the wide picture: centred, 32 pixels short at each side.
+  assert.deepEqual(
+    [0, 96].map((camera) => before(320, 160, 416, camera)),
+    [32, 128],
+  );
 });
 
 test("the wipe, the continue prompt and a spell are told apart from the counters on plane A", () => {
@@ -211,22 +223,20 @@ function pair(rom: Uint8Array, width = 480, height = 224) {
   return { plain, wide, view, renderer: wideRenderer(wide)!, frame };
 }
 
-/** Lit pixels in both margins of a picture 480 wide. */
-function litMargins(pixels: Uint32Array): number {
+type Renderer = NonNullable<ReturnType<typeof wideRenderer>>;
+
+/** Lit pixels outside the console's picture, in a picture 480 wide. */
+function litMargins({ pixels, left }: Renderer): number {
   let lit = 0;
-  for (let y = 0; y < 224; y++)
-    for (let x = 0; x < 80; x++) {
-      if (pixels[y * 480 + x] & 0xffffff) lit++;
-      if (pixels[y * 480 + 400 + x] & 0xffffff) lit++;
-    }
+  for (let y = 0; y < 224; y++) for (let x = 0; x < 480; x++) if ((x < left || x >= left + 320) && pixels[y * 480 + x] & 0xffffff) lit++;
   return lit;
 }
 
-/** Pixels of the console's picture that the wide picture's middle shows differently, on lines from to to. */
-function middleDiffers(plain: Genesis, pixels: Uint32Array, from: number, to: number): number {
+/** Pixels of the console's picture that the wide picture shows differently in the same place, on lines `from` to `to`. */
+function middleDiffers(plain: Genesis, { pixels, left }: Renderer, from: number, to: number): number {
   const original = plain.renderer!.pixels;
   let bad = 0;
-  for (let y = from; y < to; y++) for (let x = 0; x < 320; x++) if ((original[y * 320 + x] ^ pixels[y * 480 + 80 + x]) & 0xffffff) bad++;
+  for (let y = from; y < to; y++) for (let x = 0; x < 320; x++) if ((original[y * 320 + x] ^ pixels[y * 480 + left + x]) & 0xffffff) bad++;
   return bad;
 }
 
@@ -263,11 +273,11 @@ test("verified ROMs: Stage 1 opens with black margins and the console's own midd
         const ring = (((plain.vdp.vram[0xc000] << 8) | plain.vdp.vram[0xc001]) & 0x7ff) === 0x55e;
         if (ring) {
           wipeFrames++;
-          assert.equal(litMargins(renderer.pixels), 0, `${label}: margins black, wipe frame ${wipeFrames}`);
-          assert.equal(middleDiffers(plain, renderer.pixels, 0, 224), 0, `${label}: middle, wipe frame ${wipeFrames}`);
+          assert.equal(litMargins(renderer), 0, `${label}: margins black, wipe frame ${wipeFrames}`);
+          assert.equal(middleDiffers(plain, renderer, 0, 224), 0, `${label}: middle, wipe frame ${wipeFrames}`);
         } else if (wipeFrames) {
           after++;
-          assert.ok(litMargins(renderer.pixels) > 10000, `${label}: margins drawn as soon as the wipe has gone`);
+          assert.ok(litMargins(renderer) > 10000, `${label}: margins drawn as soon as the wipe has gone`);
         }
       }
       assert.ok(wipeFrames >= 60, `${label}: the whole wipe was seen wide (${wipeFrames} frames)`);
@@ -303,8 +313,8 @@ test("verified ROMs: the continue prompt stays whole while the stage counter is 
     wide.restore(quick.snapshot());
     for (let i = 0; i < 60; i++) frame();
     assert.equal(renderer.mapDrawn, true, `${copy.identity.version}: drawn wide`);
-    assert.equal(middleDiffers(plain, renderer.pixels, 192, 224), 0, `${copy.identity.version}: the prompt is whole`);
-    assert.ok(middleDiffers(plain, renderer.pixels, 24, 32) > 100, `${copy.identity.version}: the stage counter is at the edge`);
+    assert.equal(middleDiffers(plain, renderer, 192, 224), 0, `${copy.identity.version}: the prompt is whole`);
+    assert.ok(middleDiffers(plain, renderer, 24, 32) > 100, `${copy.identity.version}: the stage counter is at the edge`);
   }
 });
 
@@ -337,7 +347,7 @@ test("verified ROMs: a spell stays whole and its shaking leaves no black strip u
         }
       if (fire) {
         spellFrames++;
-        assert.equal(middleDiffers(plain, renderer.pixels, 0, 224), 0, `${copy.identity.version}: the spell is whole, frame ${i}`);
+        assert.equal(middleDiffers(plain, renderer, 0, 224), 0, `${copy.identity.version}: the spell is whole, frame ${i}`);
       }
       if (plain.vdp.vsram[1] === 4) {
         shaken++;

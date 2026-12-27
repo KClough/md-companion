@@ -71,8 +71,9 @@ export const PLACES: Place[] = [
   sector("E4"), // 40
   plane("Plane of Air"),
   plane("Plane of Fire"),
-  plane("Plane of Water"),
+  // By the lords, the shrines and the ways in of the cartridge's own event scripts.
   plane("Plane of Earth"),
+  plane("Plane of Water"),
   dungeon("Castle Hillstone, first level below"), // 45
   dungeon("Castle Hillstone, second level below"),
   dungeon("Castle Woodhaven, first level below"),

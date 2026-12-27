@@ -22,26 +22,13 @@ const result=[];
 for(const size of ["1280x960","800x600"]){
  const feed=new PanelFeed(host,()=>pagePanels,surfaceSize(new URLSearchParams({size}),{},1),{},()=>{});
  for(const [frame,views] of samples.entries()){
- feed.receive({kind:"views",game:"sonic-2",title:"Sonic",frame,views:{act:views,gameStyle:null}});
+ feed.receive({kind:"views",game:"sonic-2",title:"Sonic",frame,views:{act:views,map:null,hunt:null,stage:null,guardian:null,art:"",stored:false,shown:{secrets:false,how:false},gameStyle:null}});
  const body=host.querySelector(".pp-body");
  const fits=el=>el.scrollHeight<=el.clientHeight+1 && el.scrollWidth<=el.clientWidth+1;
  feed.surface.choose("status");
  const status=fits(body)&&fits(body.firstElementChild)&&body.textContent.includes(views.title)
  &&scores(views).every(([label,value])=>body.textContent.includes(label+value));
- feed.surface.choose("map");
- const canvas=body.querySelector("canvas");
- const pixels=canvas?.getContext("2d").getImageData(0,0,canvas.width,canvas.height).data;
- let gold=0,white=0,outline=0,terrain=0;
- if(pixels)for(let i=0;i<pixels.length;i+=4){
- if((pixels[i]===24&&pixels[i+1]===67)||(pixels[i]===34&&pixels[i+1]===101)||(pixels[i]===38&&pixels[i+1]===136)||(pixels[i]===67&&pixels[i+1]===174))terrain++;
- if(pixels[i]===255&&pixels[i+1]===225&&pixels[i+2]===62)gold++;
- if(pixels[i]===255&&pixels[i+1]===255&&pixels[i+2]===255)white++;
- if(pixels[i]===255&&pixels[i+1]===156&&pixels[i+2]===181)outline++;
- }
- const k=canvas.width/144;
- const point=(Math.floor(views.map.v*k)*canvas.width+Math.floor(views.map.u*k))*4;
- const player=pixels[point]===255&&pixels[point+1]===255&&pixels[point+2]===255;
- result.push({size,frame,name:views.title,status,gold,white,outline,player,map:fits(body)&&fits(body.firstElementChild)&&terrain>0&&player&&outline>0&&(!views.map.rings.length||gold>0)});
+ result.push({size,frame,name:views.title,status});
  }
 }
 document.body.textContent="MEASURED"+JSON.stringify(result)+"END";
@@ -80,8 +67,8 @@ try {
   const results = stdout.match(/MEASURED(\[.*?\])END/)?.[1];
   if (!results) throw Error("Browser did not finish the panel checks");
   const rows = JSON.parse(results);
-  const failed = rows.filter((row: { status: boolean; map: boolean }) => !row.status || !row.map);
-  console.log(rows.length, "panel pairs,", failed.length, "failed", failed.slice(0, 4));
+  const failed = rows.filter((row: { status: boolean }) => !row.status);
+  console.log(rows.length, "Status pages,", failed.length, "failed", failed.slice(0, 4));
   if (!samples.length || rows.length !== samples.length * 2 || failed.length) throw Error("Second screen check failed");
 } finally {
   server.close();

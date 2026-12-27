@@ -25,8 +25,10 @@
 // panel with the Saves, Tweaks and this help), opens the same layer as a box the size of the Duo's
 // bottom screen beside the column (1280 by 960 screen pixels where the screen has 1080 rows, else
 // 4:3 at 90% of the height), so the game shows round it. The same square, a tap on the game or B
-// closes it. The squares sit outside the console's own picture, where in the wide view only a game
-// that moves a status display to the right edge draws anything; such a game keeps that edge free.
+// closes it. The squares always stand at the very edge of the screen, outside the console's own picture, where in the
+// wide view only a game that moves a status display there draws anything. They stay clear of such a display by going
+// up or down the edge, or to the left edge, never inwards over the play. With a controller in use they turn faint
+// when nobody has touched the screen for a few seconds.
 // Only games whose status displays were checked against the column have it
 // (PagePanels.oneScreenTabs). They wear the game's look once the panels have shown it. The layer's
 // own panel turns them off; with them off, on a narrower screen or with the on-screen pad, the one
@@ -126,12 +128,18 @@ export function nextShortcut(current: TabChoice, squares: boolean): TabChoice {
 
 /**
  * The squares' letters for panel titles, in order: the first letter or digit, as a capital, and the
- * first two where two titles share the first, so neither looks like the only one.
+ * first two where two titles share the first, so neither looks like the only one. Titles alike in
+ * both (Match, Market) take the first letter that tells them apart instead of the second: MT, MR.
  */
 export function tabLetters(titles: readonly string[]): string[] {
   const chars = titles.map((t) => [...t.toUpperCase()].filter((c) => /[\p{L}\p{N}]/u.test(c)));
   const first = chars.map((c) => c[0] ?? "?");
-  return chars.map((c, i) => (first.filter((f) => f === first[i]).length > 1 ? c.slice(0, 2).join("") : first[i]));
+  const two = chars.map((c, i) => (first.filter((f) => f === first[i]).length > 1 ? c.slice(0, 2).join("") : first[i]));
+  return two.map((t, i) => {
+    const alike = chars.filter((_, j) => two[j] === t);
+    const at = alike.length > 1 ? chars[i].findIndex((_, n) => new Set(alike.map((c) => c[n])).size === alike.length) : -1;
+    return at > 0 ? first[i] + chars[i][at] : t;
+  });
 }
 
 /** True when the squares are offered: on, no second screen showing the panels, no on-screen pad, and a screen wider than 4:3. */
@@ -139,11 +147,20 @@ export function showsTabs(width: number, height: number, flags: { on: boolean; s
   return flags.on && !flags.second && !flags.touchPad && height > 0 && width / height > 4 / 3 + 0.01;
 }
 
-/** The game's picture on the page: its right edge in CSS pixels and one game pixel's width in CSS pixels. */
+/** How long the squares stay plain after a touch or a mouse move, and whether they are faint now: only with a controller in use, and never while the panels are open. */
+const FAINT_AFTER_MS = 3000;
+export const faintTabs = (o: { controller: boolean; open: boolean; quietMs: number }): boolean =>
+  o.controller && !o.open && o.quietMs >= FAINT_AFTER_MS;
+
+/** The game's picture on the page: its left and right edges in CSS pixels and one game pixel's width in CSS pixels. */
 export interface PictureEdge {
   left: number;
   right: number;
   gamePx: number;
+  /** Its top and bottom edges, and one game pixel's height. Absent: the page's height, and square pixels. */
+  top?: number;
+  bottom?: number;
+  rowPx?: number;
 }
 
 /** The column and the box beside it, in CSS pixels; `mm` is the box's CSS pixels per millimetre, as `layerBox`'s. */
@@ -159,8 +176,9 @@ export interface TabLayout {
 /**
  * Where the squares and the box go on a page of `width` by `height` CSS pixels at `dpr` screen
  * pixels each, for `count` squares, or null when they do not fit (the full-screen layer then).
- * The column stands at the right edge, stacked from the bottom (from the top with `top`); where the picture reaches that
- * edge it stays `inset` game pixels in from the picture's edge. The box is 1280 by 960 screen
+ * The column stands at the screen's right edge, stacked from the bottom (from the top with `top`), or at its left edge,
+ * stacked from the top. Where the game has a display at that edge (`clear`) the column starts past it, never further in;
+ * with too little edge left the squares get a little smaller. The box is 1280 by 960 screen
  * pixels on a screen of 1080 rows or more, else 4:3 at 90% of the height, never wider than the
  * room left of the column, and centred top to bottom.
  */
@@ -171,7 +189,11 @@ export function tabLayout(o: {
   touch: boolean;
   count: number;
   picture: PictureEdge | null;
-  inset: number;
+  /**
+   * The rows of the game's picture that its displays take at the column's edge, counted from its top and from its
+   * bottom, in a picture of 224 rows. A taller one keeps its displays further in by the same share, 16 rows in 224.
+   */
+  clear?: { top?: number; bottom?: number };
   /** "left" for a game whose wide view puts a status panel at the right edge. Default "right". */
   side?: "left" | "right";
   /** A right-hand column stacked from the top, for a game with a status display in the bottom-right corner. */
@@ -182,26 +204,25 @@ export function tabLayout(o: {
   if (count < 1 || width <= 0 || height <= 0) return null;
   let side = o.touch ? Math.round(height * TAB_SHARE) : TAB_MOUSE;
   let gap = Math.max(4, Math.round(side * 0.12));
-  const room = height - TAB_TOP - gap;
+  const picture = o.picture;
+  const left = o.side === "left";
+  // The free part of the edge: under the menu's button and any display there, down to the foot or a display there.
+  // A zoom too big for the screen cuts the picture, and its displays step in by the cut: count from what is seen.
+  const seenTop = Math.max(0, picture?.top ?? 0);
+  const seenBottom = Math.min(height, picture?.bottom ?? height);
+  const rowPx = picture?.rowPx ?? picture?.gamePx ?? 1;
+  const taken = (rows: number | undefined) => (rows ? (rows + Math.max(0, (seenBottom - seenTop) / rowPx - 224) / 14) * rowPx : 0);
+  const [above, below] = [taken(o.clear?.top), taken(o.clear?.bottom)];
+  const first = () => Math.ceil(above ? Math.max(TAB_TOP, seenTop + above + gap) : TAB_TOP);
+  const end = () => Math.floor(below ? seenBottom - below - gap : height - gap);
+  const room = end() - first();
   if (count * (side + gap) > room) side = Math.floor(room / count - gap);
   if (side < TAB_LEAST) return null;
   gap = Math.max(4, Math.round(side * 0.12));
-  const picture = o.picture;
-  const left = o.side === "left";
-  let x: number;
-  if (left) {
-    // At the left edge, stacked from the top: the bottom left holds the player's information line.
-    const inBar = !picture || picture.left >= side + 2 * gap;
-    x = Math.round(inBar ? gap : Math.max(gap, picture.left + o.inset * picture.gamePx + gap));
-  } else {
-    // In a black bar wide enough the column stands in it; over the picture it keeps the game's inset.
-    const edge = width - gap;
-    const inBar = !picture || width - picture.right >= side + 2 * gap;
-    const right = inBar ? edge : Math.min(edge, picture.right - o.inset * picture.gamePx - gap);
-    x = Math.round(right - side);
-  }
+  // At the left edge the column is stacked from the top: the bottom left holds the player's information line.
+  const x = Math.round(left ? gap : width - gap - side);
   const ys = Array.from({ length: count }, (_, i) =>
-    left || o.top ? TAB_TOP + i * (side + gap) : height - gap - (count - i) * side - (count - 1 - i) * gap,
+    left || o.top ? first() + i * (side + gap) : end() - (count - i) * side - (count - 1 - i) * gap,
   );
   let h = height * dpr >= 1080 ? 960 / dpr : Math.round(height * 0.9);
   let w = height * dpr >= 1080 ? 1280 / dpr : Math.round((h * 4) / 3);
@@ -376,7 +397,7 @@ export interface OverLayerOptions {
     paused(): boolean;
     /** `by` "panels": this layer holds the pause, so the badge says how to close it. */
     setPaused(on: boolean, by?: "panels"): boolean;
-    machine?(): { renderer: { outWidth: number } | null } | null;
+    machine?(): { renderer: { outWidth: number; outHeight?: number } | null } | null;
   };
   /** True while another screen or the Companion column shows the panels: then no squares. */
   secondScreen?: () => boolean;
@@ -414,8 +435,9 @@ const STYLE = `
   .ov-tabs { position: fixed; inset: 0; z-index: 1051; pointer-events: none; }
   .ov-tabs[hidden] { display: none; }
   .ov-tab { all: unset; box-sizing: border-box; position: absolute; display: grid; place-items: center; pointer-events: auto; cursor: pointer; touch-action: manipulation;
-    border-radius: 10%; background: #0b0d12d9; border: 2px solid #ffffff55; color: #fff; font: 700 var(--tab-font) system-ui, sans-serif; line-height: 1; opacity: 0.8; }
+    border-radius: 10%; background: #0b0d12d9; border: 2px solid #ffffff55; color: #fff; font: 700 var(--tab-font) system-ui, sans-serif; line-height: 1; opacity: 0.8; transition: opacity 0.3s; }
   .ov-tab:hover, .ov-tab.on { opacity: 1; }
+  .ov-tabs.ov-faint .ov-tab { opacity: 0.3; }
   .ov-tab.on { background: #192a44; border-color: #6aa3ff; }
   .ov-tabs.gs .ov-tab { background: var(--gs-back); color: var(--gs-text); border-radius: 0; border: var(--gs-button-fw) solid transparent;
     border-image: var(--gs-button) var(--gs-button-slice) fill / var(--gs-button-fw) round; image-rendering: pixelated; font: normal var(--tab-gs) var(--gs-font), system-ui, sans-serif; font-synthesis: none; }
@@ -770,13 +792,20 @@ export function mountOverLayer(o: OverLayerOptions): {
   column.className = "ov-tabs";
   column.hidden = true;
   document.body.appendChild(column);
-  /** The picture's right edge and game pixel, from the shown canvas and the renderer's width. */
+  /** When the screen was last touched, or the mouse moved, anywhere on the page. */
+  let touchedAt = performance.now();
+  for (const kind of ["pointerdown", "pointermove"])
+    window.addEventListener(kind, () => void (touchedAt = performance.now()), { capture: true, passive: true });
+  /** The picture's edges and game pixel, from the shown canvas and the renderer's size. */
   const pictureEdge = (): PictureEdge | null => {
     const shown = o.playerRoot.querySelector<HTMLElement>("canvas:not([hidden])");
-    const outWidth = o.player.machine?.()?.renderer?.outWidth ?? 0;
-    if (!shown || outWidth <= 0) return null;
+    const renderer = o.player.machine?.()?.renderer;
+    const [outWidth, outHeight] = [renderer?.outWidth ?? 0, renderer?.outHeight ?? 0];
+    if (!shown || outWidth <= 0 || outHeight <= 0) return null;
     const r = shown.getBoundingClientRect();
-    return r.width > 0 ? { left: r.left, right: r.right, gamePx: r.width / outWidth } : null;
+    return r.width > 0
+      ? { left: r.left, right: r.right, gamePx: r.width / outWidth, top: r.top, bottom: r.bottom, rowPx: r.height / outHeight }
+      : null;
   };
   /** Takes the game's look from the panel surface (set there by the panels' own look) onto the squares. */
   const takeLook = () => {
@@ -814,7 +843,7 @@ export function mountOverLayer(o: OverLayerOptions): {
             touch: matchMedia("(pointer: coarse)").matches,
             count: panels.length + 1,
             picture: pictureEdge(),
-            inset: game?.oneScreenTabs?.inset ?? 0,
+            clear: game?.oneScreenTabs?.clear,
             side: game?.oneScreenTabs?.side,
             top: game?.oneScreenTabs?.top,
           })
@@ -1034,9 +1063,14 @@ export function mountOverLayer(o: OverLayerOptions): {
       if (open && current) ensure();
     }
     shoulders = { prev, next };
+    // The player asks something over the game (whether to load a state of another version): the layer makes way.
+    if (open && playerMenuOpen()) close();
     if (!open) placeSoon();
-    if (tabs) column.hidden = playerMenuOpen();
-    else if (now - lookAt > 1000) {
+    column.classList.toggle("ov-faint", faintTabs({ controller: controllerFirst() || connected, open, quietMs: now - touchedAt }));
+    if (tabs) {
+      const covered = playerMenuOpen();
+      if (column.hidden !== covered) column.hidden = covered;
+    } else if (now - lookAt > 1000) {
       lookAt = now;
       takeLook();
     }

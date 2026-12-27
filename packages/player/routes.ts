@@ -20,6 +20,8 @@ import { GAMES } from "../games/index.ts";
 import { byTitle } from "./chooser.ts";
 import type { ChooserEntry } from "./chooser.ts";
 import { featureTag } from "../games/copies.ts";
+import { levelOf } from "../games/levels.ts";
+import { shownCopy } from "../games/shown.ts";
 import { copyLabel, defaultGame, readConfig, withCopy } from "../games/library.ts";
 import { playerGameList, romFileBytes } from "./archives.ts";
 import { ARCHIVE_WORDS } from "../archive/index.ts";
@@ -29,6 +31,7 @@ import { decodeState } from "../machine/src/state.ts";
 import { AUTOSAVE_FILES, SAVE_LIMITS, SMALL_SAVE_FILES, nextAutoFile, viewFile } from "./autosave.ts";
 import { keepFile } from "../companion-kit/src/keep.ts";
 import type { AutoInfo } from "./autosave.ts";
+import { stateOrigin } from "./othercopy.ts";
 
 const ROOT = resolve(import.meta.dirname, "../..");
 const PACKAGES = resolve(ROOT, "packages");
@@ -192,9 +195,9 @@ export function chooserEntries(games: FoundGame[]): ChooserEntry[] {
       g.copies && g.copies.length > 1 ? g.copies.map((c, i) => ({ label: copyLabel(c), href: `/?play=${id}&copy=${i}` })) : undefined;
     return {
       id,
-      title: g.title,
-      note: g.note ?? "",
+      ...shownCopy({ title: g.title, note: g.note ?? "", plain: g.plain, file: g.path }),
       tag: g.plain ? "" : featureTag(g.known, g.extras !== false, true),
+      level: g.plain || g.extras === false ? null : levelOf(id),
       ...(copies ? { copies } : {}),
     };
   });
@@ -242,6 +245,16 @@ function readBody(req: IncomingMessage, limit: number): Promise<Uint8Array> {
 /** A script of the page: any TypeScript file under packages/, by its own path (never tests or command-line tools). */
 const PAGE_SCRIPT = /^\/packages\/((?:[a-z0-9-]+\/)+[a-z0-9-]+\.ts)$/;
 
+/** What a kept state says of its copy of the game (othercopy.ts), for the lists: nothing for no file, or one that is no state. */
+function stateFrom(file: string): { from?: string } {
+  try {
+    const from = existsSync(file) ? stateOrigin(readFileSync(file)) : "";
+    return from ? { from } : {};
+  } catch {
+    return {};
+  }
+}
+
 /** The autosave files and when each was written (null: not there). */
 function listAutos(saveDir: string): AutoInfo[] {
   const out: AutoInfo[] = [];
@@ -252,6 +265,7 @@ function listAutos(saveDir: string): AutoInfo[] {
       auto,
       savedAt: used ? Math.round(statSync(file).mtimeMs) : null,
       thumb: used && existsSync(resolve(saveDir, `autothumb${auto}.png`)),
+      ...stateFrom(file),
     });
   }
   return out;
@@ -337,6 +351,7 @@ export function createPlayRoutes(
           slot,
           savedAt: used ? Math.round(statSync(file).mtimeMs) : null,
           thumb: used && existsSync(resolve(saves(), `thumb${slot}.png`)),
+          ...stateFrom(file),
         });
       }
       send(res, 200, "application/json", JSON.stringify(slots));
@@ -408,10 +423,13 @@ export function createPlayRoutes(
     // The Exit state (saves.ts): when it was saved, for the All states page.
     if (path === "/save/exitinfo") {
       const file = resolve(saves(), "exit.bin");
+      const battery = resolve(saves(), "battery.bin");
       const used = existsSync(file);
       const info = {
         savedAt: used ? Math.round(statSync(file).mtimeMs) : null,
         thumb: used && existsSync(resolve(saves(), "exitthumb.png")),
+        battery: existsSync(battery) ? Math.round(statSync(battery).mtimeMs) : null,
+        ...stateFrom(file),
       };
       send(res, 200, "application/json", JSON.stringify(info));
       return true;

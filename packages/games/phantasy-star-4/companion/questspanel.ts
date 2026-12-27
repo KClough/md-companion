@@ -14,7 +14,7 @@ const row = (q: QuestView, colour = ""): string =>
   `<div class="q-job line apart ${colour}"><span>${esc(q.name)}</span><span class="nowrap">${money(q.reward)}</span></div>`;
 const part = (title: string, colour: string, rows: string[], note = ""): string =>
   rows.length
-    ? `<div class="line apart q-head ${colour}"><span>${title}</span>${note ? `<span class="dim">${note}</span>` : ""}</div>${rows.join("")}`
+    ? `<div class="line apart q-head ${colour}"><span>${title}</span>${note ? `<span>${note}</span>` : ""}</div>${rows.join("")}`
     : "";
 
 /** The jobs to act on first, each under way with its next step; those still to come under what opens them. */

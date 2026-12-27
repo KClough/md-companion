@@ -154,8 +154,7 @@ test("About shows the app name, Android or PC version, GPL version 3 and no-game
 
   // Reachable from both the PC server chooser and the standalone game list (?about=1).
   const chooser = chooserPage([{ id: "a", title: "A", note: "" }]);
-  assert.match(chooser, /data-about="1"/);
-  assert.match(chooser, /Change game comes back here/);
+  assert.ok(chooser.includes("GPLv3") && chooser.includes("No games are included"));
   assert.deepEqual(standalonePageFor("?about=1", []), { kind: "about" });
 });
 
@@ -210,12 +209,12 @@ test("Help and the list of controls describe the fast forward key for the mode c
 });
 
 test("on a device whose controller is part of it, fast forward is described by its button and never by Shift", () => {
-  assert.equal(fastForwardHow(false, "Tab", "the right shoulder"), "hold the right shoulder to run fast");
+  assert.equal(fastForwardHow(false, "Tab", "R1"), "hold R1 to run fast");
   assert.equal(
-    fastForwardHow(true, "Tab", "the right shoulder"),
-    "each press of the right shoulder steps the speed up (2x, 4x, 8x, 16x, then normal); a long press goes back to normal",
+    fastForwardHow(true, "Tab", "R1"),
+    "each press of R1 steps the speed up (2x, 4x, 8x, 16x, then normal); a long press goes back to normal",
   );
-  for (const steps of [false, true]) assert.doesNotMatch(fastForwardHow(steps, "Tab", "the right shoulder"), /Shift|Tab/);
+  for (const steps of [false, true]) assert.doesNotMatch(fastForwardHow(steps, "Tab", "R1"), /Shift|Tab/);
 });
 
 test("on such a device, a cleared fast forward button sends the player to Shortcuts instead of naming a key", () => {
@@ -240,7 +239,6 @@ test("All controls never calls fast forward a hold in Steps mode, and hides both
         keyMap,
         padMap,
         keyOf: () => "Tab",
-        padThe: (x: string) => x,
       };
       const html = controlsListPage("controls-list", view as unknown as PageView).body ?? "";
       const row = html.match(/Fast forward<.*?<\/tr>/)?.[0] ?? "";

@@ -39,6 +39,98 @@ test("the shop cursor and price stay out of the street after a return", () => {
   assert.equal(portrait(ram, 0), "");
 });
 
+/** The return addresses a counter leaves on the stack, for made-up memory: from the way in, or from a clinic's talk. */
+function atCounter(from: "door" | "talk", inner: number): { ram: Uint8Array; v: DataView } {
+  const ram = new Uint8Array(65536),
+    v = new DataView(ram.buffer);
+  v.setUint32(0xfff4, 0x9ac);
+  if (from === "door") v.setUint32(0xffe8, inner);
+  else {
+    v.setUint32(0xffe0, 0xca24);
+    v.setUint32(0xffdc, inner);
+  }
+  ram[0xf0d1] = 1;
+  return { ram, v };
+}
+
+test("every counter is known: from the door, after a talk, and in a Yes or No box", () => {
+  for (const from of ["door", "talk"] as const)
+    for (const inner of [0x56c5a, 0x56d0c]) {
+      const { ram, v } = atCounter(from, inner);
+      const at = (shop: number, kind: number, list: number, row: number) => {
+        ram[0xf0b6] = shop;
+        ram[0xf0b7] = kind;
+        ram[0xf0b8] = list;
+        ram[0xf0d0] = row;
+        const c = readCounter(ram);
+        return c && [c.section, c.row];
+      };
+      // Guns, armour, kit in the game's order; fittings and selling are not stock.
+      assert.deepEqual(at(1, 0xff, 1, 1), [2, 1]);
+      assert.deepEqual(at(1, 0xff, 3, 1), [-1, -1]);
+      assert.deepEqual(at(4, 0, 2, 3), [2, 3]);
+      assert.deepEqual(at(4, 0, 3, 0), [-1, -1]);
+      assert.deepEqual(at(8, 1, 0, 7), [0, 7]);
+      // Decks stand before programs in the catalogue, and after the guns at the Crime Mall.
+      assert.deepEqual(at(6, 2, 3, 2), [0, 2]);
+      assert.deepEqual(at(6, 2, 1, 1), [1, 1]);
+      assert.deepEqual(at(2, 2, 3, 0), [3, 0]);
+      assert.deepEqual(at(2, 2, 0, 0), [4, 0]);
+      assert.deepEqual(at(6, 2, 4, 0), [-1, -1]);
+      // The same leftovers on the street, or in the talk before the counter opens, are no counter.
+      v.setUint32(0xfff4, 0x958);
+      assert.equal(readCounter(ram), null);
+      v.setUint32(0xfff4, 0x9ac);
+      v.setUint32(from === "door" ? 0xffe8 : 0xffdc, 0x1960);
+      assert.equal(readCounter(ram), null);
+    }
+});
+
+test("Little Chiba's counter opens after the talk, holds through its question and is gone on the street", { skip }, () => {
+  const fw = new Follower(startAt(rom!, start!));
+  assert.equal(fw.walk(WAY_IN + 1), "in");
+  fw.wait(100);
+  assert.equal(readCounter(fw.ram), null, "the talk is no counter");
+  for (const key of ["A", "A", "A", "Down", "A"]) fw.tap(key, 100);
+  assert.equal(show(fw), "shops");
+  assert.deepEqual(readCounter(fw.ram), { shop: 8, section: 0, row: 0, quote: 400 });
+  fw.tap("Right");
+  assert.deepEqual(readCounter(fw.ram), { shop: 8, section: 0, row: 1, quote: 3500 });
+  // With no nuyen the shop answers instead of asking: the same place in its code as the Yes or No box.
+  fw.tap("A", 100);
+  assert.deepEqual(readCounter(fw.ram), { shop: 8, section: 0, row: 1, quote: 3500 });
+  fw.tap("A", 100);
+  fw.frame(["Start"]);
+  let left = false;
+  for (let f = 0; f < 600; f++) {
+    fw.frame(f < 3 ? ["Start"] : []);
+    const at = readCounter(fw.ram);
+    if (!at) left = true;
+    else assert.ok(!left, `a counter again ${f} frames after Start`);
+  }
+  assert.ok(left);
+  assert.equal(show(fw), "map");
+});
+
+test("in the Yes or No box the counter and its price stay, and C hands the counter to a hired runner", { skip: !rom || !hired }, () => {
+  const fw = new Follower(startAt(rom!, hired!));
+  assert.equal(fw.walk(WAY_IN + 11), "in");
+  fw.wait(60);
+  for (const key of ["A", "A", "Down", "Right"]) fw.tap(key);
+  const at = { shop: 1, section: 0, row: 1, quote: 300 };
+  assert.deepEqual(readCounter(fw.ram), at);
+  fw.tap("A", 100);
+  assert.equal(u32(fw.ram, 0xffe8), 0x56d0c);
+  assert.deepEqual(readCounter(fw.ram), at);
+  assert.equal(show(fw), "shops");
+  // No is the answer the box opens on.
+  fw.tap("A", 100);
+  assert.equal(fieldGuide(rom!, fw.ram).selected, 0);
+  fw.tap("C", 150);
+  assert.equal(currentScreen(fw.ram), "shop");
+  assert.equal(fieldGuide(rom!, fw.ram).selected, 1);
+});
+
 test("the character screen draws the same 80 tiles in the same palette for both members", { skip: !rom || !hired }, () => {
   for (const slot of [0, 1]) {
     const fw = new Follower(startAt(rom!, hired!));

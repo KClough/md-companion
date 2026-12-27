@@ -21,7 +21,7 @@
 
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis, buttonMask } from "../../machine/src/genesis.ts";
-import { layoutFrame, parseHex, steadyStyleWatch, contrast, readGameStyle } from "../shared/gamestyle.ts";
+import { hiddenPace, layoutFrame, parseHex, steadyStyleWatch, contrast, readGameStyle } from "../shared/gamestyle.ts";
 import type { GameStyleFacts, GameStyleView } from "../shared/gamestyle.ts";
 import { areaLoaded } from "./map.ts";
 
@@ -158,8 +158,9 @@ export function readShadowrunStyle(source: Uint8Array, cram: Uint16Array): GameS
   return look && isGreenText(look.text) && contrast(look.text, look.back) >= 4.5 ? look : null;
 }
 
-const HIDDEN_PER_FRAME = 4;
 const HIDDEN_PRESS_FRAMES = 6;
+/** Hidden frames run per live frame while the device has no look stored (see hiddenPace). */
+const HIDDEN_PER_FRAME = 4;
 const HIDDEN_MAX_FRAMES = 90;
 const MAX_HIDDEN_TRIES = 3;
 
@@ -174,6 +175,7 @@ export function shadowrunStyleWatch(machine: Genesis, feed: WatchFeed): GameWatc
   let hiddenFrames = 0;
   let tries = 0;
   let cooldown = 0;
+  const pace = hiddenPace(feed, HIDDEN_PER_FRAME);
 
   const loaded = () => areaLoaded(machine.ram, machine.rom.length);
   return steadyStyleWatch(machine, feed, readShadowrunStyle, {
@@ -190,25 +192,23 @@ export function shadowrunStyleWatch(machine: Genesis, feed: WatchFeed): GameWatc
       }
       if (!hidden) {
         // Wait until live play has genuinely failed to show the character screen (not in the first second).
-        if (misses < 2 || tries >= MAX_HIDDEN_TRIES || !loaded()) return;
+        if (feed.lookSame || misses < 2 || tries >= MAX_HIDDEN_TRIES || !loaded()) return;
         hidden = new Genesis(machine.rom, { render: false });
         hidden.restore(machine.snapshot());
         hiddenFrames = 0;
         tries++;
       }
 
-      for (let i = 0; i < HIDDEN_PER_FRAME && hidden && hiddenFrames < HIDDEN_MAX_FRAMES; i++) {
+      for (let n = pace(); n > 0 && hidden; n--) {
         hidden.setButtons(0, hiddenFrames < HIDDEN_PRESS_FRAMES ? buttonMask(["Start"]) : 0);
         hidden.runFrame();
         hiddenFrames++;
         if (hiddenFrames >= 24 && hiddenFrames % 10 === 0 && sample(hidden)) {
           hidden = null;
-          return;
+        } else if (hiddenFrames >= HIDDEN_MAX_FRAMES) {
+          hidden = null;
+          cooldown = 120;
         }
-      }
-      if (hidden && hiddenFrames >= HIDDEN_MAX_FRAMES) {
-        hidden = null;
-        cooldown = 120;
       }
     },
   });

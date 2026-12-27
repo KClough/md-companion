@@ -11,7 +11,8 @@ import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { u16 as word, u32 } from "../../shared/bytes.ts";
 import { wideView } from "../wideview.ts";
 import { INFINITE_VITALITY } from "../houserules.ts";
-import { bossMeter, equipment, diceSquare } from "../companion/pagepanels.ts";
+import { bossMeter, equipment } from "../companion/pagepanels.ts";
+import { palace } from "../guardians.ts";
 import { select, enter } from "../bot/opening.ts";
 
 const stage = Number(process.argv[2]),
@@ -182,9 +183,9 @@ while (t < [0, 39500, 29500, 27500, 62000][stage]) {
   const name = marks[stage][t];
   if (name) {
     if (stage === 4 && t >= 9000) {
-      assert.notEqual(diceSquare(r), null);
-      if (name === "no-gun") assert.equal(diceSquare(r), 13);
-      if (name === "black") assert.equal(diceSquare(r), 18);
+      assert.notEqual(palace(r)?.here ?? null, null);
+      if (name === "no-gun") assert.equal(palace(r)?.here ?? null, 13);
+      if (name === "black") assert.equal(palace(r)?.here ?? null, 18);
     }
     const snapshot = m.snapshot();
     if (
@@ -203,7 +204,14 @@ while (t < [0, 39500, 29500, 27500, 62000][stage]) {
     single.clear();
     remaining = 120;
     summary.push(
-      name + " " + word(r, 0xa900) + "," + word(r, 0xa904) + " meter " + bossMeter(r) + (stage === 4 ? " square " + diceSquare(r) : ""),
+      name +
+        " " +
+        word(r, 0xa900) +
+        "," +
+        word(r, 0xa904) +
+        " meter " +
+        bossMeter(r) +
+        (stage === 4 ? " square " + (palace(r)?.here ?? null) : ""),
     );
   }
   const [n, key] = input(t),

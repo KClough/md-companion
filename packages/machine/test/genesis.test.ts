@@ -577,3 +577,47 @@ test("processor speed: more instructions per frame when raised, none of it in sa
   for (let f = 0; f < 10; f++) plain.runFrame();
   assert.deepEqual(plain.snapshot(), one.state);
 });
+
+// Loops at $20C that wait for the vertical interrupt's handler to count $FF8000 up, then count $FF8002 up.
+const START = [0x33fc, 0x8164, 0x00c0, 0x0004, 0x46fc, 0x2000];
+const WAITS: Record<string, number[]> = {
+  // tst.w $8000 ; beq ; clr.w $8000 ; addq.w #1,$8002 ; bra
+  "a byte of work RAM": [0x4a78, 0x8000, 0x67fa, 0x4278, 0x8000, 0x5278, 0x8002, 0x60f0],
+  // The same through a routine: bsr ; beq ; ... ; tst.w $8000 ; rts
+  "a routine": [0x6110, 0x67fc, 0x4278, 0x8000, 0x5278, 0x8002, 0x60f2, 0x4e71, 0x4e71, 0x4a78, 0x8000, 0x4e75],
+  // move.w $C00004,d0 ; btst #3,d0 ; beq : the video chip's own bit, which changes with time
+  "the video chip": [0x3039, 0x00c0, 0x0004, 0x0800, 0x0003, 0x67f4, 0x5278, 0x8002, 0x60ee],
+};
+
+test("a waiting loop passed in one go ends where it ends when every pass is run", () => {
+  for (const [name, loop] of Object.entries(WAITS)) {
+    for (const watched of [false, true]) {
+      const made = [true, false].map((passWaits) => {
+        const rom = cart([...START, ...loop], { 30: 0x300 });
+        rom.set([0x52, 0x78, 0x80, 0x00, 0x4e, 0x73], 0x300); // addq.w #1,$8000 ; rte
+        const m = new Genesis(rom, { sound: true });
+        m.passWaits = passWaits;
+        const seen = { steps: 0, watched: 0 };
+        const step = m.cpu.step.bind(m.cpu);
+        m.cpu.step = () => {
+          seen.steps++;
+          step();
+        };
+        if (watched) m.onExec(0x20c, () => seen.watched++);
+        return { m, seen };
+      });
+      const [a, b] = made;
+      for (let f = 0; f < 12; f++) {
+        for (const { m } of made) {
+          if (f === 6) m.ram[0x8001] = 1; // as a page may, between two frames
+          m.runFrame();
+        }
+        assert.deepEqual(a.m.snapshot(), b.m.snapshot(), `${name}, watched ${watched}, frame ${f}`);
+      }
+      assert.ok(r16(a.m, 0xff8002) > 10, `${name}: the wait ends each frame`);
+      assert.equal(a.seen.watched, b.seen.watched);
+      if (watched || name === "the video chip") assert.equal(a.seen.steps, b.seen.steps, `${name}: every pass is run`);
+      else assert.ok(a.seen.steps < b.seen.steps / 2, `${name}: ${a.seen.steps} of ${b.seen.steps} run`);
+    }
+  }
+});

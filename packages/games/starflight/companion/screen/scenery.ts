@@ -4,7 +4,7 @@
 import type { Globe } from "../../art.ts";
 import { STARPORT_SHAPE } from "../../art.ts";
 import type { Point } from "../../core/session/planner.ts";
-import { INK, moment, place, planetsOf } from "./facts.ts";
+import { INK, moment, place, planetNow, planetsOf } from "./facts.ts";
 import type { Scene } from "./engine.ts";
 import type { Pen } from "./galaxy.ts";
 import { PIXEL_WIDTH, picture, shapeOf } from "./pictures.ts";
@@ -134,7 +134,7 @@ export function drawWindow({ ctx, u, write }: Pen, s: Scene, w: number, h: numbe
     return;
   }
   if (m === "orbit" || m === "surface") {
-    const ref = v.state!.planet ?? v.state!.lastPlanet,
+    const ref = planetNow(v.state!),
       here = ref && planets.find((p) => (ref.index ? p.index === ref.index : Math.hypot(p.x - ref.x, p.y - ref.y) < 250));
     const high = h * 5.2;
     if (here?.globe) globe(ctx, s, here.globe, w / 2, h * 0.28 + high / 2, high, 0.12);

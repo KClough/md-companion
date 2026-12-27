@@ -6,7 +6,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { MENTAL, NAME, PHYSICAL, RECORD, dangerView, low, partyViews } from "../panels.ts";
-import { SHOP_COUNT, SHOP_PLACES, itemList, negotiationOff, shopAt, shopList, shopsView } from "../shops.ts";
+import { SHOP_COUNT, SHOP_PLACES, itemList, negotiationOff, parts, shopAt, shopList, shopsView } from "../shops.ts";
 import { districtName, placeName } from "../names.ts";
 import { dangerText, shopLine, shopPick } from "../companion/shopsdraw.ts";
 import { labelName } from "../companion/draw.ts";
@@ -123,6 +123,20 @@ test("shops in the ROM: 12, each behind the way in of its own name, with stock a
   assert.equal(v.districts.length, 7);
   assert.equal(shops[shopPick(v, -1)].district, 2);
   assert.equal(shopPick(v, 6), 6);
+});
+
+test("a deck on sale carries its own name: the table's first name is the deck no shop sells, its last the dearest", {
+  skip: !rom && "no Shadowrun ROM",
+}, () => {
+  const nameAt = (n: number) => (parts(rom!, 0x1ab100 + n * 24, 24) ?? []).filter(Boolean).join(" ");
+  const sold = shopList(rom!)
+    .flatMap((s) => s.sections.filter((x) => x.title === "Cyberdecks").flatMap((x) => x.items))
+    .sort((x, y) => (x.price ?? 0) - (y.price ?? 0));
+  assert.deepEqual(
+    sold.map((d) => d.name),
+    [1, 2, 3, 4, 5].map(nameAt),
+  );
+  assert.ok(!sold.some((d) => d.name === nameAt(0)));
 });
 
 const o2 = stateFile("sr_o2.state");

@@ -8,7 +8,9 @@
 // Source: the DungeonCrawl-Classics walkthrough checklist for the PC game
 // (https://dungeoncrawl-classics.com/might-and-magic/mm2/might-and-magic-2-walkthrough-checklist/):
 // the steps are chosen and worded here, and the squares are its [x,y] (which agree with the game's
-// own for every square checked). Nothing is the game's text.
+// own for every square checked). The squares, the foes and what sets a member's marks were then read in the
+// Mega Drive cartridge's own event scripts, and what differed is given as this game has it. Nothing is the
+// game's text.
 //
 // How a step is ticked:
 //   square   the journal kept a line on that square (someone spoke, a sign was read, a fight began);
@@ -66,6 +68,11 @@ const item = (group: string, area: number, name: string, what: string, hint: str
   tick: { kind: "item", name },
 });
 
+const flagged = (step: QuestStep, flag: GameFlag): QuestStep => ({ ...step, flag });
+/** The mark a class quest leaves on a member of the class (done, or done and rewarded). */
+const deed = (job: number): GameFlag => ({ kind: "member", at: 0x7e, bits: 3, job });
+const mark = (at: number, bits: number): GameFlag => ({ kind: "member", at, bits });
+
 // Areas by the game's own numbers (places.ts).
 const MIDDLEGATE = 0,
   ATLANTIUM = 1;
@@ -91,8 +98,8 @@ const CORAKS_CAVE = 22,
 const SHERMAN = 16;
 const PLANE_AIR = 41,
   PLANE_FIRE = 42,
-  PLANE_WATER = 43,
-  PLANE_EARTH = 44;
+  PLANE_EARTH = 43,
+  PLANE_WATER = 44;
 const CASTLE_EVIL = 53,
   CASTLE_GOOD = 54,
   HILLSTONE = 55,
@@ -205,6 +212,8 @@ export const QUEST_STEPS: QuestStep[] = [
     "A-1 Todilor",
     "Luxus Palace Royal: pick up the A-1 Todilor (from the way in: west, north, west, west).",
     "The palace holds the fourth device.",
+    0,
+    6,
   ),
   // Class quests: one per class, each worth a mark at Mount Farview; a party made of that class (and robbers) does it.
   sq(
@@ -215,17 +224,26 @@ export const QUEST_STEPS: QuestStep[] = [
     "Mount Farview (south edge of D2, 7,0): the place where finished class quests are counted and members promoted.",
     "Somewhere on the edge of the east, someone keeps count of great deeds.",
   ),
-  sq(CLASS, B3, 5, 14, "Knights: beat the Dread Knight in sector B3 at 5,14.", "A dark knight waits in the middle west of the world."),
-  sq(CLASS, B2, 11, 2, "Archers: beat Baron Winfry in sector B2 at 11,2.", "A baron out west troubles the archers."),
-  sq(
-    CLASS,
-    FORBIDDEN_FOREST,
-    8,
-    8,
-    "Paladins: in the Forbidden Forest Cavern (C3, 15,0), follow the paladins' sign at 8,9 and beat the Frost Dragon at 8,8.",
-    "A dragon of ice lives under the forest in C3.",
+  flagged(
+    sq(CLASS, B3, 5, 14, "Knights: beat the Dread Knight in sector B3 at 5,14.", "A dark knight waits in the middle west of the world."),
+    deed(0),
   ),
-  sq(CLASS, C4, 0, 15, "Barbarians: beat Brutal Bruno in sector C4 at 0,15.", "A brute in the south calls out the barbarians."),
+  flagged(sq(CLASS, B2, 11, 2, "Archers: beat Baron Wilfrey in sector B2 at 11,2.", "A baron out west troubles the archers."), deed(2)),
+  flagged(
+    sq(
+      CLASS,
+      FORBIDDEN_FOREST,
+      8,
+      8,
+      "Paladins: in the Forbidden Forest Cavern (C3, 15,0), follow the paladins' sign at 8,9 and beat the Frost Dragon at 8,8.",
+      "A dragon of ice lives under the forest in C3.",
+    ),
+    deed(1),
+  ),
+  flagged(
+    sq(CLASS, C4, 0, 15, "Barbarians: beat Brutal Bruno in sector C4 at 0,15.", "A brute in the south calls out the barbarians."),
+    deed(7),
+  ),
   item(
     CLASS,
     C1,
@@ -235,13 +253,16 @@ export const QUEST_STEPS: QuestStep[] = [
     10,
     15,
   ),
-  sq(
-    CLASS,
-    CORAKS_CAVE,
-    8,
-    0,
-    "Clerics: take the soul into Corak's Cave (C2, 5,11) and beat the Crypt Fiend at 8,0.",
-    "Corak's Cave, near Middlegate, is where the soul goes.",
+  flagged(
+    sq(
+      CLASS,
+      CORAKS_CAVE,
+      8,
+      0,
+      "Clerics: take the soul into Corak's Cave (C2, 5,11) and beat the Crypt Fiend at 8,0.",
+      "Corak's Cave, near Middlegate, is where the soul goes.",
+    ),
+    deed(3),
   ),
   {
     group: CLASS,
@@ -249,6 +270,7 @@ export const QUEST_STEPS: QuestStep[] = [
     what: "Sorcerers: in the Castle of Evil (B3, 4,4) beat the Iron Wizards, set the two dials and free Ybmug.",
     hint: "Two castles in the west, one of good and one of evil, each hold a prisoner the sorcerers want.",
     tick: { kind: "area" },
+    flag: mark(0x7e, 0x82),
   },
   {
     group: CLASS,
@@ -256,6 +278,7 @@ export const QUEST_STEPS: QuestStep[] = [
     what: "Sorcerers: in the Castle of Good (B4, 4,10) do the same and free Yekop.",
     hint: "The second castle is in the south-west.",
     tick: { kind: "area" },
+    flag: mark(0x7e, 0x42),
   },
   sq(
     CLASS,
@@ -265,13 +288,16 @@ export const QUEST_STEPS: QuestStep[] = [
     "Ninjas: in Murray's Cave (B4, 2,2) agree to Murray's deal (no hirelings, someone with the Hero skill), then leave at once.",
     "A man in a cave in the south-west wants someone dealt with.",
   ),
-  sq(
-    CLASS,
-    DAWNS_CAVERN,
-    8,
-    9,
-    "Ninjas: in Dawn's Cavern (D4, 3,7), from 1,14 go east and beat Dawn at 8,9; then back to Murray for the gold.",
-    "The one Murray wants gone lives in a cavern in the south-east.",
+  flagged(
+    sq(
+      CLASS,
+      DAWNS_CAVERN,
+      8,
+      9,
+      "Ninjas: in Dawn's Cavern (D4, 3,7), from 1,14 go east and beat Dawn at 8,9; then back to Murray for the gold.",
+      "The one Murray wants gone lives in a cavern in the south-east.",
+    ),
+    mark(0x81, 0x20),
   ),
   sq(CLASS, A3, 2, 2, "An all-woman party: beat the Sirens in sector A3 at 2,2.", "Sirens in the west lure men; only women can stop them."),
   // Time travel: Peabody's machine, with Sherman in the party.
@@ -290,22 +316,33 @@ export const QUEST_STEPS: QuestStep[] = [
     hint: "The machine takes you to other centuries.",
     tick: { kind: "century", hundreds: 6 },
   },
-  sq(
-    TIME,
-    A1,
-    11,
-    3,
-    "In the 600s: beat Spaz Twit in sector A1 at 11,3, then rest to come home.",
-    "Something in the far north-west of the old world needs dealing with.",
+  flagged(
+    sq(
+      TIME,
+      A1,
+      11,
+      3,
+      "In the 600s: beat Spaz Twit in sector A1 at 11,3 for the Phaser, then rest to come home.",
+      "Something in the far north-west of the old world needs dealing with.",
+    ),
+    mark(0x7f, 0x80),
   ),
   { group: TIME, area: E2, what: "Go back to the 700s.", hint: "Another century, another task.", tick: { kind: "century", hundreds: 7 } },
   sq(
     TIME,
     E2,
-    5,
     4,
-    "In the 700s: beat The Long One in sector E2 at 5,4, then rest to come home.",
+    5,
+    "In the 700s: beat The Long One in sector E2 at 4,5 for the +7 Loincloth, then rest to come home.",
     "In the east of an older world, something long waits.",
+  ),
+  sq(
+    TIME,
+    A1,
+    5,
+    5,
+    "Bring the Phaser and the +7 Loincloth to Lord Haart in Haart Hold (sector A1, 5,5): 250,000 experience, 50,000 gold and 500 gems.",
+    "A lord in the far north-west misses two things from other centuries.",
   ),
   {
     group: TIME,
@@ -408,21 +445,27 @@ export const QUEST_STEPS: QuestStep[] = [
     10,
     15,
   ),
-  sq(
-    END,
-    C4,
-    14,
-    5,
-    "With the orb, take the machine to the 800s and speak with King Kalohn in sector C4 at 14,5; he gives a word to remember.",
-    "A king of the past must be saved, and knows a word you will need.",
+  flagged(
+    sq(
+      END,
+      C4,
+      14,
+      5,
+      "With the orb and the four talons, take the machine to the 800s and give them to King Kalohn in sector C4 at 14,5.",
+      "A king of the past must be saved, and needs five things from you.",
+    ),
+    mark(0x85, 2),
   ),
-  sq(
-    END,
-    LUXUS,
-    8,
-    13,
-    "Back home, speak with Queen Lamanda and King Kalohn in Luxus Palace Royal (8,13).",
-    "The king and queen meet again in their palace.",
+  flagged(
+    sq(
+      END,
+      LUXUS,
+      8,
+      13,
+      "Back home, speak with Queen Lamanda and King Kalohn in Luxus Palace Royal (8,13): the lake's cave lets only Chosen Ones in.",
+      "The king and queen meet again in their palace.",
+    ),
+    mark(0x85, 1),
   ),
   {
     group: END,
@@ -434,9 +477,12 @@ export const QUEST_STEPS: QuestStep[] = [
   {
     group: END,
     area: SQUARE_LAKE,
-    what: "Beat Sheltem, then enter the king's word and the last code.",
+    x: 0,
+    y: 15,
+    what: "Beat Sheltem, then solve the king's cryptogram and enter the last code at 0,15.",
     hint: "The enemy waits at the end of the lake's road.",
     tick: { kind: "none" },
+    flag: mark(0x85, 8),
   },
 ];
 

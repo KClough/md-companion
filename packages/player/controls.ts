@@ -8,6 +8,8 @@
 // the tables below are the defaults, the mapping itself lives in keymap.ts, which knows nothing
 // of any game.
 
+import type { GameModule } from "../machine/src/game.ts";
+import type { Button } from "../machine/src/genesis.ts";
 import { Keymap, keyLabel, padButtonLabel } from "./keymap.ts";
 import type { Slots } from "./keymap.ts";
 
@@ -44,6 +46,12 @@ export const ACTION_LABELS: Record<string, string> = {
   map: "Map",
   panelPrev: "Panel left",
   panelNext: "Panel right",
+};
+
+/** An action's name on the Controls pages, with what it does in this game (`names`) before a console button's own name. */
+export const actionLabel = (action: string, names: GameModule["buttonNames"] = {}): string => {
+  const does = names[action as Button];
+  return does ? `${does} (${action})` : (ACTION_LABELS[action] ?? action);
 };
 
 /**
@@ -194,16 +202,33 @@ export const SIX_BUTTON_KEY_DEFAULTS: Slots = {
   Z: ["KeyD"],
 };
 
-/** A new keyboard mapping, at the defaults (a six-button game's own when `sixButton`). */
-export function newKeyMap(sixButton = false): Keymap {
-  return new Keymap(sixButton ? SIX_BUTTON_KEY_DEFAULTS : KEY_DEFAULTS, {
-    reserved: KEY_RESERVED,
-    valid: (code) => /^[A-Za-z][A-Za-z0-9]*$/.test(code) && code !== "Unidentified",
-  });
+/** A new keyboard mapping, at the defaults (a six-button game's own when `sixButton`), with `own` in place of them where a game names its own. */
+export function newKeyMap(sixButton = false, own: Slots = {}): Keymap {
+  return new Keymap(
+    { ...(sixButton ? SIX_BUTTON_KEY_DEFAULTS : KEY_DEFAULTS), ...own },
+    {
+      reserved: KEY_RESERVED,
+      valid: (code) => /^[A-Za-z][A-Za-z0-9]*$/.test(code) && code !== "Unidentified",
+    },
+  );
 }
-/** A new controller mapping, at the defaults. */
-export function newPadMap(): Keymap {
-  return new Keymap(PAD_DEFAULTS, { reserved: PAD_RESERVED, valid: (code) => /^(?:[0-9]|[1-2][0-9]|3[01])$/.test(code) });
+/**
+ * Swaps A with B and X with Y in the default buttons for a handheld with A right, B lower, X upper and Y left.
+ * Buttons 0 to 3 are A, B, X, Y: on most pads the lower, right, left and upper one. Such a handheld sends them by
+ * letter and says so (`mdcPadLetters`, set by its bridge), so the swap keeps each default under the same finger.
+ */
+const byPlace = (slots: Slots): Slots =>
+  (globalThis as { mdcPadLetters?: string }).mdcPadLetters === "a-right"
+    ? (Object.fromEntries(
+        Object.entries(slots).map(([action, codes]) => [action, codes.map((c) => ({ "0": "1", "1": "0", "2": "3", "3": "2" })[c] ?? c)]),
+      ) as Slots)
+    : slots;
+/** A new controller mapping, at the defaults, with `own` in place of them where a game names its own. */
+export function newPadMap(own: Slots = {}): Keymap {
+  return new Keymap(byPlace({ ...PAD_DEFAULTS, ...own }), {
+    reserved: PAD_RESERVED,
+    valid: (code) => /^(?:[0-9]|[1-2][0-9]|3[01])$/.test(code),
+  });
 }
 /** The defaults, for whoever is not given a mapping. */
 const DEFAULT_KEYS = newKeyMap();
@@ -414,10 +439,16 @@ export function keyName(action: string, map: Keymap = DEFAULT_KEYS): string {
   return keysFor(action, map)[0] ?? "no key";
 }
 
-/** The controller button of an action, as printed on an Xbox pad, or "" when it has none. */
+/** The controller button of an action, as keymap.ts names it, or "" when it has none. */
 export function padFor(action: string, map: Keymap = DEFAULT_PAD): string {
   const code = map.codes(action)[0];
   return code === undefined ? "" : padButtonLabel(code);
+}
+
+/** The push of the right stick that also gives this console button in the running game (`GameModule.rightStick`), or "". */
+export function stickFor(action: string, stick: GameModule["rightStick"]): string {
+  const way = Object.entries(stick ?? {}).find(([, button]) => button === action)?.[0];
+  return way ? `Right stick ${way}` : "";
 }
 
 /** The title screen's hint: the first key of each button that answers it (no arrows), and, with `withPad`, those buttons' controller buttons. */
@@ -455,7 +486,14 @@ export interface ControlRow {
 }
 
 /** The whole mapping, for the help and welcome pages: first the console's buttons, then the player's own. */
-export function controlsTable(keyMap: Keymap = DEFAULT_KEYS, padMap: Keymap = DEFAULT_PAD): { game: ControlRow[]; player: ControlRow[] } {
+export function controlsTable(
+  keyMap: Keymap = DEFAULT_KEYS,
+  padMap: Keymap = DEFAULT_PAD,
+  names?: GameModule["buttonNames"],
+  /** Whether to name the Guide button as a way to the menu (a handheld has none that reaches the app). */
+  guide = true,
+  stick?: GameModule["rightStick"],
+): { game: ControlRow[]; player: ControlRow[] } {
   const keys = (action: string) => keysFor(action, keyMap);
   const pad = (action: string, none = "in the menu") => padFor(action, padMap) || none;
   const directions = ["Left", "Up", "Down", "Right"];
@@ -466,7 +504,7 @@ export function controlsTable(keyMap: Keymap = DEFAULT_KEYS, padMap: Keymap = DE
   const menuPad = [
     menuButton || "none",
     ...(menuButton === back ? [] : [`${back} with ${padButtonLabel(PAD_START)}`]),
-    padButtonLabel(PAD_GUIDE),
+    ...(guide ? [padButtonLabel(PAD_GUIDE)] : []),
   ].join(", ");
   // The six-button pad's extra buttons are listed only once one has been given a key or button.
   const extras = SIX_BUTTON_EXTRAS.filter((b) => keyMap.codes(b).length || padMap.codes(b).length);
@@ -477,7 +515,11 @@ export function controlsTable(keyMap: Keymap = DEFAULT_KEYS, padMap: Keymap = DE
         keys: directions.map((d) => keys(d)[0] ?? "no key"),
         pad: dpadIsDefault ? "D-pad or left stick" : `${directions.map((d) => pad(d, "none")).join(", ")}, or left stick`,
       },
-      ...["A", "B", "C", "Start", ...extras].map((b) => ({ what: b, keys: keys(b), pad: pad(b, "none") })),
+      ...["A", "B", "C", "Start", ...extras].map((b) => ({
+        what: actionLabel(b, names),
+        keys: keys(b),
+        pad: pad(b, stickFor(b, stick) || "none"),
+      })),
     ],
     player: [
       { what: "Menu", keys: [keyLabel(MENU_KEY)], pad: menuPad },

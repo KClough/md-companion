@@ -1,4 +1,4 @@
-// The five panels drawn on the panel page's surface, through the page's own code: a saved position
+// The seven panels drawn on the panel page's surface, through the page's own code: a saved position
 // is run in the emulator and reported as the game page does (the module's watchers, the kit's feed,
 // a work-RAM snapshot every fourth frame) to the page companion, its views go to PanelSurface with
 // this game's page panels, and every tab is drawn into a small stand-in page (minidom.ts). Needs a
@@ -104,7 +104,7 @@ function drawAll(views: PageViews): Map<string, El> {
   return out;
 }
 
-test("walking in the town: all five panels draw on the surface, the party and the map from the game", { skip }, async () => {
+test("walking in the town: all seven panels draw on the surface, the party and the map from the game", { skip }, async () => {
   const views = await viewsAt("explore_town", 240);
   assert.equal(views.scene, "walking");
   const drawn = drawAll(views);

@@ -15,6 +15,7 @@
 import { AUTOSAVE_FILES, SAVE_LIMITS, SMALL_SAVE_FILES, nextAutoFile, viewFile } from "../player/autosave.ts";
 import { decodeState } from "../machine/src/state.ts";
 import type { AutoInfo } from "../player/autosave.ts";
+import { stateOrigin } from "../player/othercopy.ts";
 import { SAVE_FILE, SLOT_COUNT } from "../player/states.ts";
 import type { HookEvent } from "../companion-kit/src/memory/source.ts";
 import type { PanelStore } from "../companion-kit/src/pagepanels.ts";
@@ -43,10 +44,12 @@ export interface KeyStore {
   /** Every key that starts with `prefix`. */
   keys(prefix: string): Promise<string[]>;
   /**
-   * Only on a store that reads a ROM from the player's own file when it is asked for (the PC
-   * program): whether `key` can be read, answered without reading it.
+   * On a store that can say whether `key` can be read without reading it: one that reads a ROM from the
+   * player's own file when it is asked for (the PC program, the Android app), and the browser's.
    */
   has?(key: string): Promise<boolean>;
+  /** Only on such a store: the file `key` is in, not opened; null when it cannot be read. */
+  raw?(key: string): Promise<{ name: string; bytes: Uint8Array; want?: { crc: number; size: number } } | null>;
 }
 
 /** A key store in memory: for tests, and as the fallback when the browser has no IndexedDB. */
@@ -178,11 +181,17 @@ export async function answer(
     const e = await store.get(save(file));
     return e ? bytes(type, e.bytes) : NOTHING;
   };
+  /** What a kept state says of its copy of the game (othercopy.ts), for the lists. */
+  const from = (e: { bytes: Uint8Array } | null) => {
+    const origin = e ? stateOrigin(e.bytes) : "";
+    return origin ? { from: origin } : {};
+  };
   const listAutos = async (): Promise<AutoInfo[]> => {
     const out: AutoInfo[] = [];
     for (let auto = 0; auto < AUTOSAVE_FILES; auto++) {
       const e = await store.get(save(`auto${auto}.bin`));
-      out.push({ auto, savedAt: e ? Math.round(e.savedAt) : null, thumb: !!e && !!(await store.get(save(`autothumb${auto}.png`))) });
+      const thumb = !!e && !!(await store.get(save(`autothumb${auto}.png`)));
+      out.push({ auto, savedAt: e ? Math.round(e.savedAt) : null, thumb, ...from(e) });
     }
     return out;
   };
@@ -251,7 +260,8 @@ export async function answer(
     const slots = [];
     for (let slot = 0; slot < SLOT_COUNT; slot++) {
       const e = await store.get(save(`state${slot}.bin`));
-      slots.push({ slot, savedAt: e ? Math.round(e.savedAt) : null, thumb: !!e && !!(await store.get(save(`thumb${slot}.png`))) });
+      const thumb = !!e && !!(await store.get(save(`thumb${slot}.png`)));
+      slots.push({ slot, savedAt: e ? Math.round(e.savedAt) : null, thumb, ...from(e) });
     }
     return json(slots);
   }
@@ -292,7 +302,13 @@ export async function answer(
   // The Exit state, in a file of its own (saves.ts): when it was saved, for the All states page.
   if (path === "/save/exitinfo") {
     const e = await store.get(save("exit.bin"));
-    return json({ savedAt: e ? Math.round(e.savedAt) : null, thumb: !!e && !!(await store.get(save("exitthumb.png"))) });
+    const battery = await store.get(save("battery.bin"));
+    return json({
+      savedAt: e ? Math.round(e.savedAt) : null,
+      thumb: !!e && !!(await store.get(save("exitthumb.png"))),
+      battery: battery ? Math.round(battery.savedAt) : null,
+      ...from(e),
+    });
   }
   const slot = SAVE_FILE.exec(path);
   if (slot) {

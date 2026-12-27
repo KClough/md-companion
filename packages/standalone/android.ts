@@ -1,4 +1,4 @@
-// The Android app's hook into the page (apps/android). Plain, tested in Node.
+// The hook of the Android app up to 0.70 into the page. Plain, tested in Node.
 //
 // The app puts a bridge object on the game page's window (MainActivity.Bridge, under BRIDGE). With
 // it, the player's menu gets two rows the app acts on: Display > Second screen > Panels (Auto or Off, Off
@@ -29,6 +29,10 @@ export interface AndroidApp {
   refreshRate?(value: string): void;
   /** What each window asked for and the rate it runs at, for checks. */
   refreshRateStatus?(): string;
+  /** How long the app keeps the screen on (SCREEN_SLEEP). Missing in apps built before it. */
+  screenSleep?(value: string): void;
+  /** Whether a game runs now, or stands still. Missing in apps built before it. */
+  gameRuns?(on: boolean): void;
   appVersion?(): string;
   quitApp?(): void;
 }
@@ -161,7 +165,7 @@ function tell(fn: () => void): void {
   try {
     fn();
   } catch (e) {
-    console.warn(`second screen: the app did not take the setting (${e})`);
+    console.warn(`the app did not take the call (${e})`);
   }
 }
 
@@ -232,4 +236,34 @@ export function refreshRateSettings(app: AndroidApp): ExtraSetting[] {
       changed: (value) => tell(() => app.refreshRate?.(value)),
     },
   ];
+}
+
+export const SCREEN_SLEEP = [
+  { value: "auto", label: "Auto" },
+  { value: "device", label: "Device setting" },
+  { value: "1", label: "1 minute" },
+  ...["3", "5", "10", "15", "30"].map((n) => ({ value: n, label: `${n} minutes` })),
+  { value: "never", label: "Never" },
+];
+
+/** Display "Screen sleep", in an app that offers it: how long the app keeps the screens on (SleepRule.java). */
+export function screenSleepSettings(app: AndroidApp): ExtraSetting[] {
+  if (typeof app.screenSleep !== "function") return [];
+  return [
+    {
+      key: "screenSleep",
+      page: "view",
+      label: "Screen sleep",
+      choices: SCREEN_SLEEP,
+      normal: "auto",
+      hint: () =>
+        "How long the app keeps the screen on after your last press or touch; then your device's own screen time starts. Auto: 10 minutes while a game runs, not at all in the list, in menus or while paused. Device setting: not at all. Never: on as long as the app is in front.",
+      changed: (value) => tell(() => app.screenSleep?.(value)),
+    },
+  ];
+}
+
+/** Tells the app that the game runs or stands still, for Screen sleep's Auto. */
+export function tellPlaying(app: AndroidApp, on: boolean): void {
+  tell(() => app.gameRuns?.(on));
 }

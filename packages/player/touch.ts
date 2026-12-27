@@ -3,21 +3,43 @@
 
 import type { GameModule } from "../machine/src/game.ts";
 import { buttonMask } from "../machine/src/genesis.ts";
+import type { Button } from "../machine/src/genesis.ts";
+import { actionLabel } from "./controls.ts";
 
 /** On-screen buttons are offered except in the PC program (a PC or the Deck), which has keys or a pad. */
 export const touchOffered = () => !("desktop" in globalThis);
 
 type ControllerHint = "controllerPresent" | "builtInController";
 
+/** Each app's answer about its built-in controller. It never changes while a page lives, and asking blocks the page. */
+const builtInSaid = new WeakMap<object, boolean>();
+
 /** A device whose controller is part of it (a Retroid handheld, a page marked as a handheld): its help speaks of buttons, not keys. */
 export const controllerFirst = () =>
   nativeController(globalThis, "builtInController") ||
   (typeof document !== "undefined" && document.documentElement?.dataset?.defaults === "handheld");
 
+/**
+ * A small screen held in the hands where one page point is one pixel: 1280 x 800, as on the Steam Deck. It asks
+ * about the screen the window is on now, so a program moved to a monitor stops matching at once; or about a page of
+ * exactly that size (the Deck test window on a PC). No device is named to the page: only the screen decides.
+ */
+export const HAND_SCREEN =
+  "(max-device-width: 1280px) and (max-device-height: 800px) and (min-width: 900px) and (min-height: 560px) and (max-resolution: 1.1dppx), (width: 1280px) and (height: 800px) and (max-resolution: 1.1dppx)";
+
+/** The controller is all the player has in hand now: a controller-first device, and in the PC program only while it is on such a screen (a monitor may have a keyboard before it). */
+export const controllerOnly = () =>
+  controllerFirst() && (!("desktop" in globalThis) || (typeof matchMedia === "function" && matchMedia(HAND_SCREEN).matches));
+
 export function nativeController(scope: object = globalThis, hint: ControllerHint = "controllerPresent"): boolean {
   const app = (scope as { megadriveApp?: Partial<Record<ControllerHint, () => boolean>> }).megadriveApp;
+  if (!app) return false;
+  const known = hint === "builtInController" ? builtInSaid.get(app) : undefined;
+  if (known !== undefined) return known;
   try {
-    return app?.[hint]?.() === true;
+    const said = app[hint]?.() === true;
+    if (hint === "builtInController") builtInSaid.set(app, said);
+    return said;
   } catch {
     return false;
   }
@@ -48,7 +70,28 @@ export function touchControls({ game, settings, part, root, stage, surface, mark
   const builtInPad = nativeController(globalThis, "builtInController");
   let nativePad = nativeController();
   const fingers = new Map<number, { kind: string; x: number; y: number; el: HTMLElement }>();
-  if (game.sixButton) faceEl.classList.add("sfp-sixpad");
+  /** Whether X, Y and Z are shown: a tweak can bring them and take them away while the game runs. */
+  let six = false;
+  /** Mode, only in a game that says what it does there; elsewhere the page has no such button. */
+  let modeEl: HTMLElement | null = null;
+  if (game.buttonNames?.Mode) {
+    modeEl = document.createElement("button");
+    modeEl.setAttribute("type", "button");
+    modeEl.setAttribute("tabindex", "-1");
+    modeEl.setAttribute("data-touch", "Mode");
+    modeEl.className = "sfp-tbtn";
+    touchEl.append(modeEl);
+  }
+  // The buttons this game names carry its words.
+  for (const [button, does] of Object.entries(game.buttonNames ?? {})) {
+    const el = touchEl.querySelector<HTMLElement>(`.sfp-tbtn[data-touch="${button}"]`);
+    if (!el) continue;
+    const word = game.touchNames?.[button as Button] ?? does;
+    el.textContent = word;
+    el.setAttribute("aria-label", actionLabel(button, game.buttonNames));
+    // Up to three letters fit at the letters' own size.
+    if (word.length > 3) el.classList.add("sfp-tword");
+  }
 
   const coarseScreen = () => navigator.maxTouchPoints > 0 || window.matchMedia("(pointer: coarse)").matches || sawTouch;
   const padConnected = () => {
@@ -113,8 +156,8 @@ export function touchControls({ game, settings, part, root, stage, surface, mark
       return Math.min(want, size);
     };
     const d = fits(gapL, 1, dWant) || dWant;
-    const columns = game.sixButton ? 3 : 1;
-    const rows = game.sixButton ? 2 : 3;
+    const columns = six ? 3 : 1;
+    const rows = six ? 2 : 3;
     const faceBtn = fits(gapR, columns, btn) || btn;
     dpadEl.style.width = `${d}px`;
     dpadEl.style.height = `${d}px`;
@@ -135,6 +178,17 @@ export function touchControls({ game, settings, part, root, stage, surface, mark
       faceEl.style.right = "12px";
       faceEl.style.bottom = "12px";
     }
+    if (modeEl) {
+      // Over the middle of the face buttons; under them where that would reach the menu's row at the top.
+      const right = Number.parseFloat(faceEl.style.right) + (faceW - faceBtn) / 2;
+      const bottom = Number.parseFloat(faceEl.style.bottom);
+      const above = bottom + faceH + 8;
+      const below = bottom - 8 - faceBtn;
+      modeEl.style.width = `${faceBtn}px`;
+      modeEl.style.height = `${faceBtn}px`;
+      modeEl.style.right = `${right}px`;
+      modeEl.style.bottom = `${st.height - above - faceBtn < 62 && below >= 8 ? below : above}px`;
+    }
     const start = touchEl.querySelector(`[data-touch="Start"]`) as HTMLElement;
     start.style.left = "50%";
     start.style.width = `${Math.round(btn * 1.35)}px`;
@@ -150,13 +204,19 @@ export function touchControls({ game, settings, part, root, stage, surface, mark
   const syncTouch = () => {
     const show = touchWanted();
     const was = !touchEl.hidden;
-    touchEl.hidden = !show;
+    if (was !== show) touchEl.hidden = !show; // writing it, even unchanged, makes the browser recompute styles
     root.classList.toggle("sfp-touchon", show);
+    const changed = six !== !!game.sixButton;
+    if (changed) {
+      six = !six;
+      faceEl.classList.toggle("sfp-sixpad", six);
+      releaseTouch(); // the buttons move from under the fingers
+    }
     if (!show) {
       if (touchMask || fingers.size) releaseTouch();
       return;
     }
-    if (!was) placeTouch();
+    if (!was || changed) placeTouch();
   };
   const noteKey = () => {
     if (settings.touch !== "auto" || hideForKey) return;

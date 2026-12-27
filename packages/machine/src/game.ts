@@ -157,6 +157,18 @@ export interface MenuInputSession {
   tap(machine: Genesis, x: number, y: number, picture: MenuPicture | null): boolean;
   /** Optional single-pointer drag or stationary hold, on release in picture pixels. */
   gesture?(machine: Genesis, points: readonly { x: number; y: number }[], picture: MenuPicture, hold: boolean): boolean;
+  /**
+   * Optional, beside `gesture`: the same drag while the finger still moves, from where it began to
+   * where it is now, both held to the picture. `from` is one and the same object for the whole drag.
+   */
+  drag?(machine: Genesis, from: { x: number; y: number }, now: { x: number; y: number }, picture: MenuPicture): boolean;
+  /**
+   * Optional: one finger that rests on the picture is told where it is after a quarter of a second,
+   * while it is still down (no tap follows then; `gesture` still does when it lifts), and `at` is
+   * null once the finger of a hold or a drag is gone, however it went: lifted, cut off by the
+   * system, or joined by a second one.
+   */
+  finger?(machine: Genesis, at: { x: number; y: number } | null, picture: MenuPicture): void;
   /** The key 1 to 9. True when it was taken. */
   key(machine: Genesis, n: number): boolean;
   /**
@@ -192,6 +204,14 @@ export function versionRegister(region: ConsoleRegion | undefined): number {
   return region === "japan" ? 0x20 : region === "europe" ? 0xe0 : 0xa0;
 }
 
+/** How far a controller's two sticks are pushed, -1 to 1 each way (right and down are more than 0); 0 with none. */
+export interface Sticks {
+  x: number;
+  y: number;
+  rightX: number;
+  rightY: number;
+}
+
 export interface GameModule {
   /** Folder-safe name: saves are kept under local/runtime-save/<id>. */
   id: string;
@@ -203,6 +223,19 @@ export interface GameModule {
   cartridge?: CartridgeOverrides;
   /** True when the game wants 6-button pads. Default: 3-button. */
   sixButton?: boolean;
+  /**
+   * This game's own default places for some of the player's actions, in place of the shared ones: `pad` by
+   * controller button number, `keys` by KeyboardEvent.code. An action takes its whole list, with as many
+   * places as the shared table gives it ("" is an empty one), and no code may end up on two actions.
+   */
+  defaultButtons?: { pad?: Record<string, string[]>; keys?: Record<string, string[]> };
+  /** What some of the console's buttons do in this game, in a word or two, for the lists of controls: Y as "Use item" reads "Use item (Y)". */
+  buttonNames?: Partial<Record<Button, string>>;
+  /**
+   * A shorter word for the on-screen button, where the one in `buttonNames` is too long ("Bag" for "Open bag").
+   * Naming Mode in `buttonNames` also puts Mode on the screen, where it otherwise has no button.
+   */
+  touchNames?: Partial<Record<Button, string>>;
   /** Optional console button taps on right-stick flicks, once per return to centre. */
   rightStick?: Partial<Record<"left" | "right" | "up" | "down", Button>>;
   /**
@@ -227,8 +260,10 @@ export interface GameModule {
   /**
    * The buttons to give the game this frame, from those the player holds (a bit mask, see
    * buttonMask). For a game whose screens want a different button from the one players expect.
+   * `sticks` is how far the controller's sticks are pushed: past half way the left one already
+   * counts as a direction in the mask.
    */
-  mapButtons?(machine: Genesis, mask: number): number;
+  mapButtons?(machine: Genesis, mask: number, sticks?: Sticks): number;
   /** One sentence on what the console's buttons do in this game, for the welcome page (HTML written by the module itself). */
   buttonsHelp?: string;
   /**
@@ -243,6 +278,8 @@ export interface GameModule {
    * may change it on the Speed page either way.
    */
   speedSteps?: boolean;
+  /** True for a game whose wide-view rules have `tall`: a device with two screens is then offered the table over both. */
+  tallTable?: boolean;
   /**
    * The game's own starting values for player settings, by the setting's key (for example a game
    * made for the wide view starts at `{ view: "fill", zoom: "4" }`). A value the player has chosen
@@ -288,13 +325,25 @@ export interface HouseRule {
   /** The words for the original game ("Normal") and for the change ("Off", "Fast"). */
   normal: string;
   changed: string;
-  /** One line on what the change does, shown while the row has the focus. Mechanics only. */
+  /** One line on what the change does, shown while the row has the focus. Mechanics only. "{X}" reads as the player's own key or button for the console's X. */
   hint: string;
   /**
    * Offered when the player picks the changed value ("on") from the Tweaks page. Absent: picking
    * it asks nothing. A saved setting and the address never ask.
    */
   suggest?: RuleSuggest;
+  /**
+   * The change needs X, Y or Z: the game has the six-button pad while the rule is on, and the pad
+   * its module asks for (`GameModule.sixButton`) while it is off. X, Y and Z have no key or
+   * controller button by default: name them in `defaultButtons`, or players must assign them first.
+   */
+  sixButton?: boolean;
+  /**
+   * Default places the player has while the rule is on, in the form of `GameModule.defaultButtons`.
+   * Only for actions the game leaves empty, on codes it leaves free. What the player chose or
+   * cleared always wins.
+   */
+  defaultButtons?: GameModule["defaultButtons"];
   /** What is changed in the ROM while the rule is on ("on"). */
   patch: RomPatch;
   /**
@@ -330,13 +379,24 @@ export interface WatchFeed {
    * than a happening may leave it out meanwhile. Absent: never held.
    */
   readonly holding?: boolean;
+  /**
+   * True when this device has already stored the game's look for the panels (letters, colours), so that a watcher may
+   * take its time to find it again. Absent: not known, taken as not stored.
+   */
+  readonly lookKept?: boolean;
+  /**
+   * True when that stored look was read from this same cartridge by this same version of the app, so no hidden
+   * console need search for it again. (A new version searches once more, as its reader may have been corrected.)
+   */
+  readonly lookSame?: boolean;
   /** The playthrough tag in force: what a state saved now carries. Absent: not known. */
   readonly tag?: string;
   /**
    * Gives play from here on another playthrough tag (letters, digits, "-" and "_", 64 at most), so that every
    * state saved and every moment rewound to later names the run it came from. A watcher that wants this
    * calls it in `afterFrame`: a loaded state brings its own tag after `reset`, and would undo it there.
-   * On the title screen it is the game that starts next which gets the tag. Absent: not offered.
+   * Rules of the wide view that keep something for each playthrough (`load` and `save`) go by the tag as well,
+   * and would begin afresh. On the title screen it is the game that starts next which gets the tag. Absent: not offered.
    */
   adopt?(tag: string): void;
 }
@@ -349,11 +409,47 @@ export interface GameWatch {
   reset(): void;
 }
 
+/** Part of the console's picture, drawn by the player at its own size against an edge of the screen. */
+export interface OwnSizePiece {
+  rgba: Uint8ClampedArray<ArrayBuffer>;
+  width: number;
+  height: number;
+  at: "top-left" | "bottom";
+}
+
 /**
  * What a game module's wide view gives the player. Before each frame the player says how big
  * a picture it would like; `beforeFrame` decides, from what the game is doing, how much of that
  * can be filled with something true, and sets the renderer's margins (render.ts) to match.
  */
+/**
+ * A table (pinball) taller than the console's screen, drawn whole: asked for a picture of `view`'s size the rules put
+ * all of it in there, once a frame, and the player may cut it over two stacked screens.
+ */
+export interface TallTable {
+  /** The picture to ask for: the table and some room round it. */
+  view: { width: number; height: number };
+  /** The table's size in game pixels. */
+  width: number;
+  height: number;
+  /** Where the table's top left corner is in the picture just drawn, or null when that does not hold the whole table. */
+  place(): { x: number; y: number } | null;
+  /** The ball's middle on the table in the picture just drawn. */
+  ball(): { x: number; y: number; radius: number } | null;
+  /** Score and the like, to be written beside the table. */
+  words(): { label: string; value: string }[];
+  /** The game's own line of text out of the picture just drawn, without the empty space at its ends; null when it is empty. */
+  line(pixels: Uint32Array, stride: number): TablePicture | null;
+  /** The console's own picture, cut out of the picture just drawn. */
+  consolePicture(drawn: { pixels: Uint32Array; outWidth: number }): TablePicture;
+}
+
+export interface TablePicture {
+  width: number;
+  height: number;
+  pixels: Uint32Array<ArrayBuffer>;
+}
+
 export interface WideViewRules {
   /** The picture size wanted, in game pixels. */
   viewWidth: number;
@@ -362,6 +458,13 @@ export interface WideViewRules {
   panelsAtEdges: boolean;
   /** True for rules that can move status panels to the edges; the player then offers the "Status bars" setting. */
   movesPanels?: boolean;
+  /**
+   * Only for rules whose status display and message boxes can be drawn at a size of their own (the player
+   * then offers "Status and speech size"): the pieces taken out of this frame's picture, for the player to draw.
+   */
+  ownSizePieces?: OwnSizePiece[];
+  /** Set by the player before each frame: true when it draws `ownSizePieces`. Absent or false: they stay in the picture. */
+  drawsOwnSize?: boolean;
   /**
    * Only for rules that can move one status panel to the right edge of a bigger picture: the
    * player then offers "Status panel: Where the game puts it / At the right edge" (where the game
@@ -394,14 +497,26 @@ export interface WideViewRules {
    * A picture aid the player offers on the Tweaks page (off by default, kept as `house.<id>`).
    * It is not a change to the game: the player draws it on its own layer, never into the game's pixels.
    */
-  aid?: { id: string; label: string; normal: string; changed: string; hint: string };
+  aid?: {
+    id: string;
+    label: string;
+    normal: string;
+    changed: string;
+    hint: string;
+    /** Further looks of the same aid, offered after `changed` in its row. */
+    more?: readonly { value: string; label: string }[];
+  };
   /** Set by the player before each frame, from the Tweaks choice. Absent or false: the aid is not drawn. */
   aidOn?: boolean;
+  /** Set with `aidOn`: "off", "on", or the value of one of the aid's `more` looks. */
+  aidChoice?: string;
   /**
    * Targets for `aid`, in game pixels relative to the top-left of the picture now shown.
    * They may lie outside it. Called only while the aid is on.
    */
-  pointer?(): { x: number; y: number; kind: "exit" | "key" }[];
+  pointer?(): { x: number; y: number; kind: "exit" | "key" | "shadow" }[];
+  /** Only for rules that can draw a whole pinball table in one picture. */
+  tall?: TallTable;
   /**
    * Only for rules that remember something that belongs to one moment of play (which parts of
    * each map have been shown so far): `stateSave` gives it as text, with nothing of the game's

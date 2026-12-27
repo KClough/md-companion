@@ -25,8 +25,8 @@
 //   (+$0F), where a real party's are 0, 1, 2 and so on.
 // - Party records: $86 bytes each from $FFCE3C (the offsets are below). The condition is the
 //   byte +$2B: 0 good, $40 once hit points reached 0 in a fight (unconscious), $81 after further
-//   blows (dead; the name turns grey). $44 was also seen on a member at 0 hit points. The other
-//   bits are named by the first game's public layout and were not seen here.
+//   blows (dead; the name turns grey). $44 was also seen on a member at 0 hit points. The names of
+//   the other bits are the game's own list's (conditionOf).
 
 import { isSector, placeName } from "./places.ts";
 import { u16 as word } from "../shared/bytes.ts";
@@ -79,6 +79,12 @@ const GEMS = 0x60;
 const HP = 0x62; // word
 const HP_MAX = 0x64; // word
 const GOLD = 0x6a; // long
+// Experience is a long, as the training code reads it ($1970E).
+const EXPERIENCE = 0x66;
+const SPELL_LEVEL = 0x28;
+const ENDURANCE = 0x2c;
+const INTELLECT = 0x16;
+const PERSONALITY = 0x17;
 // Read by the game's own price routines (ROM $18E14 training, $1B304 and $1B278 the temple; prices.ts).
 const ALIGN_BORN = 0x12; // the alignment the temple's Restore Alignment copies into +$6E ($1AF86); the price is asked when the two differ
 const ALIGN = 0x6e; // the alignment now
@@ -120,6 +126,10 @@ export function isDemo(ram: Uint8Array): boolean {
   }
   return true;
 }
+
+const THRESHOLDS = [4, 6, 9, 13, 15, 17, 19, 22, 26, 30, 45, 60, 75, 90, 105, 120, 135, 150, 175, 200, 225, 250, 255];
+/** What a statistic adds (Might to a blow, Accuracy to hitting, Speed to armour class, Endurance to a level's hit points): ROM $DECE, its table at $BF82A. */
+export const bonusOf = (stat: number): number => THRESHOLDS.filter((t) => t < stat).length - 3;
 
 /** The class numbers of the party the game starts with, in its order. */
 const CLASSES = ["Knight", "Paladin", "Archer", "Cleric", "Sorcerer", "Robber", "Ninja", "Barbarian"];
@@ -180,13 +190,13 @@ export function calendarOf(ram: Uint8Array): { day: number; year: number } | nul
 }
 
 /**
- * The condition byte in words. Seen on the running game: 0, $40 (hit points 0), $44, $81 (dead).
- * The other bits follow the first game's public layout (pc-mm-doc) and were not checked.
+ * The condition byte in words: the bits in the order of the game's own list of them (text block $37E),
+ * which the cures agree with (Awaken clears $10, Cure Disease $04, Cure Poison $08). Equipping a cursed thing sets bit 0.
  */
 export function conditionOf(byte: number): string {
   if (byte === 0) return "Good";
   if (byte & 0x80) return ["Dead", "Dead", "Stone", "Eradicated"][byte & 3];
-  const names = ["Asleep", "Blinded", "Silenced", "Diseased", "Poisoned", "Paralysed", "Unconscious"];
+  const names = ["Cursed", "Silenced", "Diseased", "Poisoned", "Asleep", "Paralysed", "Unconscious"];
   const out: string[] = [];
   for (let bit = 6; bit >= 0; bit--) if (byte & (1 << bit)) out.push(names[bit]);
   return out.join(", ");
@@ -224,6 +234,12 @@ export interface MemberView {
   alignmentBorn: number;
   noFee: number;
   priceFactor: number;
+  experience: number;
+  /** The highest level of spells the member has been trained to (0 for none). */
+  spellLevel: number;
+  endurance: number;
+  intellect: number;
+  personality: number;
 }
 
 /** The party from one work-RAM snapshot: records are read until one has no name. */
@@ -264,6 +280,11 @@ export function partyView(ram: Uint8Array): MemberView[] {
       alignmentBorn: ram[base + ALIGN_BORN],
       noFee: ram[base + NO_FEE],
       priceFactor: ram[base + PRICE_FACTOR],
+      experience: ((word(ram, base + EXPERIENCE) << 16) | word(ram, base + EXPERIENCE + 2)) >>> 0,
+      spellLevel: ram[base + SPELL_LEVEL],
+      endurance: ram[base + ENDURANCE],
+      intellect: ram[base + INTELLECT],
+      personality: ram[base + PERSONALITY],
     });
   }
   return out;

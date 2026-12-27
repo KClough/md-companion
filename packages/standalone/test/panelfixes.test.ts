@@ -5,6 +5,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import type { PanelMessage, ResultMessage, SlotInfo } from "../panelchannel.ts";
+import { whenWhole } from "../panelfeed.ts";
 import { FOLLOW_HOLD_MS, followedPanel, offersTweaks } from "../panelpage.ts";
 import { pictureName, prunePictures, savesIdle, savesLayout, tweaksIdle } from "../kitpanels.ts";
 import { readFileSync } from "node:fs";
@@ -187,4 +188,29 @@ test("a shorter save list gives its pictures more room without losing the select
   assert.ok(short.cell > full.cell);
   assert.ok(short.rows * short.columns >= 6);
   assert.equal(savesLayout(size, false, false, 3, 2).columns, 2);
+});
+
+test("panel page: messages wait, in order, while a game's own script is read, and the next one tries again after a failure", async () => {
+  const asked: { game: string; done: (ok: boolean) => void }[] = [];
+  const got: string[] = [];
+  let failed = 0;
+  const take = whenWhole(
+    (game) => new Promise((yes, no) => asked.push({ game, done: (ok) => (ok ? yes() : no(new Error("no file"))) })),
+    (m) => got.push(`${m.kind} ${"title" in m ? m.title : ""}`.trim()),
+    () => failed++,
+  );
+  const views = (title: string) => take({ kind: "views", game: "a", title, frame: 0, views: null });
+  const later = () => new Promise((r) => setTimeout(r));
+  take({ kind: "hello" });
+  views("1");
+  views("2");
+  assert.deepEqual([got, asked.length], [["hello"], 1]);
+  asked[0].done(false);
+  await later();
+  assert.deepEqual([got, failed, asked.length], [["hello"], 1, 2], "the first is let go, the second asks again");
+  take({ kind: "bye", game: "a" });
+  asked[1].done(true);
+  await later();
+  views("3");
+  assert.deepEqual([got, asked.length], [["hello", "views 2", "bye", "views 3"], 2]);
 });

@@ -24,7 +24,7 @@ export type SceneKind =
   | "conversation" // a text window is open outside battle
   | "scripted" // a scripted scene is moving things about, no text window open
   | "menu" // the field menu and its screens; `detail` says which
-  | "shop" // a shop keeper's menus; `detail` "buy list" while the stock is on screen, "text" while a window is open
+  | "shop" // a shop keeper's menus; `detail` "buy list" or "deals list" while the stock is on screen, "blacksmith" for his, "text" while a window is open
   | "church"
   | "battle-map" // the battlefield; `turn` says whose turn, `detail` what the game waits for
   | "battle-scene" // the side-view scene of an attack, spell or item
@@ -67,7 +67,16 @@ const SHOP: Range = [0x020064, 0x020878]; // seen running at two keepers
 const SHOP_BUY_LIST = 0x0200de;
 /** The rest of buying: who is to have it, and whether to equip it. */
 const SHOP_BUYING: Range = [0x0200e0, 0x0202d0];
+/** The same two for the rare things sold back ("Deals"): from code, the list's memory filled the same way. */
+const SHOP_DEALS_LIST = 0x0205d2;
+const SHOP_DEALS_BUYING: Range = [0x0205d4, 0x0207cc];
 const CHURCH: Range = [0x020a02, 0x021046];
+/** The church's branches for raising and curing, and for promotions. */
+const CHURCH_CARE: Range = [0x020a4c, 0x020d38];
+const CHURCH_PROMOTION: Range = [0x020d42, 0x020fcc];
+/** The list of members on screen, for the shop, the priest and the blacksmith: said behind the detail. */
+const MEMBER_LIST: Range = [0x012fe6, 0x013394];
+const SMITH: Range = [0x021a3a, 0x021fd2]; // from code
 const STORAGE: Range = [0x021fd2, 0x0228a2]; // from public notes
 const YES_NO: Range = [0x015300, 0x015500];
 // Inside the battle loop.
@@ -135,13 +144,28 @@ export function sceneFrom(fullChain: number[], ram: Uint8Array): Scene {
         ? { kind: "transition", detail: "entering", turn: null }
         : unknown("exploring loop with a battle index");
     if (chain.includes(MAP_LOAD)) return { kind: "transition", detail: "map load", turn: null };
+    const who = has(chain, MEMBER_LIST) ? ", member" : "";
     if (has(chain, SHOP))
       return {
         kind: "shop",
-        detail: chain.includes(SHOP_BUY_LIST) ? "buy list" : has(chain, SHOP_BUYING) ? "buying" : textOpen ? "text" : "",
+        detail: chain.includes(SHOP_BUY_LIST)
+          ? "buy list"
+          : chain.includes(SHOP_DEALS_LIST)
+            ? "deals list"
+            : has(chain, SHOP_BUYING) || has(chain, SHOP_DEALS_BUYING)
+              ? `buying${who}`
+              : textOpen
+                ? "text"
+                : "",
         turn: null,
       };
-    if (has(chain, CHURCH)) return { kind: "church", detail: textOpen ? "text" : "menu", turn: null };
+    if (has(chain, CHURCH))
+      return {
+        kind: "church",
+        detail: has(chain, CHURCH_PROMOTION) ? `promotion${who}` : has(chain, CHURCH_CARE) ? "care" : textOpen ? "text" : "menu",
+        turn: null,
+      };
+    if (has(chain, SMITH)) return { kind: "shop", detail: `blacksmith${who}`, turn: null };
     if (has(chain, STORAGE)) return { kind: "menu", detail: "storage", turn: null };
     const menuAt = chain.find((v) => within(v, FIELD_MENU));
     if (menuAt !== undefined) {

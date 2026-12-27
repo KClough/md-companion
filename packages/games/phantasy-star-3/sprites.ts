@@ -212,6 +212,8 @@ export class SpriteProof {
 export class ObjectSprites {
   readonly entries = new Int16Array(MAX_EXTRA * 4);
   count = 0;
+  /** `seen` and `last` below must be updated every frame. */
+  readonly remembers = true;
   private readonly rom: Uint8Array;
   /** Kind-8 slots whose tiles the game has loaded (the buffer has held the object). */
   private readonly seen = new Uint8Array(64);

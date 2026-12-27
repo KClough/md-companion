@@ -8,7 +8,7 @@ import type { PageViews } from "../../views.ts";
 import { drawGear, drawHirelings, drawParty, drawSpells } from "../draw.ts";
 import { el } from "../../../shared/dom.ts";
 import { buildCodex, drawCodexPane } from "./codex.ts";
-import { changed, latest, nextOf, part, setting } from "./shared.ts";
+import { changed, latest, nextOf, part, sayLevel, setting } from "./shared.ts";
 import type { PanelAct } from "./shared.ts";
 
 // Which half of the Party panel shows.
@@ -58,7 +58,7 @@ export function drawPartyPanel(root: HTMLElement, v: PageViews, _size: PanelSize
     });
     tabs.append(level);
     // The Codex setting itself, on the Members half (Off, as the original game).
-    const codexSet = el("button", "codexset wholerow");
+    const codexSet = el("button", "codexset wholerow sharedrow");
     codexSet.addEventListener("click", () => {
       const turningOn = !latest.get(made)!.v.settings.codex;
       if (turningOn) partyTab = "codex";
@@ -100,14 +100,14 @@ export function drawPartyPanel(root: HTMLElement, v: PageViews, _size: PanelSize
   const level = part(box, ".partylevel");
   // On the Codex half the tab says it is on; the setting is turned off from the Members half.
   level.hidden = partyTab === "codex";
-  level.textContent =
-    partyTab === "spells"
-      ? `Spell book: ${SPELL_LEVELS.find((l) => l.value === v.settings.spells)?.label ?? ""}`
-      : partyTab === "hirelings"
-        ? `Hirelings: ${HIRE_LEVELS.find((l) => l.value === v.settings.hirelings)?.label ?? ""}`
-        : partyTab === "codex"
-          ? "Codex: On"
-          : `Item compare: ${v.settings.compare ? "On" : "Off"}`;
+  // With the Codex tab there, the setting goes to a line of its own, where its full words fit.
+  // Beside the tabs only the Spells and Hirelings settings fit; Item compare shares the Codex setting's line.
+  level.classList.toggle("wholerow", partyTab === "members");
+  level.classList.toggle("sharedrow", partyTab === "members");
+  const spellWord = SPELL_LEVELS.find((l) => l.value === v.settings.spells)?.label ?? "";
+  if (partyTab === "spells") sayLevel(level, "Spell book", spellWord, v.settings.codex ? undefined : `Spell: ${spellWord.split(" ")[0]}`);
+  else if (partyTab === "hirelings") sayLevel(level, "Hirelings", HIRE_LEVELS.find((l) => l.value === v.settings.hirelings)?.label ?? "");
+  else sayLevel(level, "Item compare", v.settings.compare ? "On" : "Off");
   level.classList.toggle(
     "on",
     partyTab === "spells"

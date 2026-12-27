@@ -31,6 +31,7 @@ test("Play without saving still feeds live frames to the companion and refuses s
     noSaveEl: {} as HTMLElement,
     logView: { hidden: true } as HTMLElement,
     toastsEl: {} as HTMLElement,
+    messages: () => "all",
     superseded() {},
     withoutSaving() {
       readOnly = true;

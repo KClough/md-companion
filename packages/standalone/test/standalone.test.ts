@@ -4,11 +4,11 @@
 
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { join } from "node:path";
 import { computeChecksum } from "../../machine/src/cartridge.ts";
 import { ALL_GAMES, GAMES } from "../../games/index.ts";
 import { createPlayRoutes, pageFor as serverPageFor, storagePrefix as serverPrefix } from "../../player/routes.ts";
@@ -177,8 +177,8 @@ test("any Mega Drive ROM picked is taken, as on the PC: a game's own copy under 
     // A copy of a known game says which game it is; a cartridge no game knows says only that it plays plainly.
     const note =
       why === "no game here knows it"
-        ? "Plays without wide view or Tweaks"
-        : "Phantasy Star II, a changed copy: plays without wide view or Tweaks";
+        ? "Plays without widescreen or Tweaks"
+        : "Phantasy Star II, a changed copy: plays without widescreen or Tweaks";
     assert.equal(p.game.note, note, why);
     assert.equal(p.game.plain, true, why);
     assert.equal(tagFor(p.game), "", why);
@@ -187,7 +187,7 @@ test("any Mega Drive ROM picked is taken, as on the PC: a game's own copy under 
   assert.ok(ok.ok);
   assert.equal(ok.game.id, "phantasy-star-3");
   assert.equal(ok.game.title, "Phantasy Star III", "the game's proper title, not the header's");
-  assert.equal(ok.game.note, "US version, no wide view or Tweaks");
+  assert.equal(ok.game.note, "US version, no widescreen or Tweaks");
   assert.equal(ok.copy.file, "ps3.gen");
   assert.equal(ok.copy.rom, "rom/phantasy-star-3");
 });
@@ -329,7 +329,7 @@ test("a game kept before copies were kept is looked at again once: its proper ti
   );
   const [game] = await storedGames(store);
   assert.equal(game.title, "Phantasy Star III");
-  assert.equal(game.note, "US version, no wide view or Tweaks");
+  assert.equal(game.note, "US version, no widescreen or Tweaks");
   assert.equal(game.copies!.length, 1);
   assert.equal(
     JSON.parse(new TextDecoder().decode((await store.get("game/phantasy-star-3"))!.bytes)).title,
@@ -359,41 +359,76 @@ test("a handheld starts with the bigger picture, square pixels and Fit scaling, 
   assert.equal(kept.get("sfp.scaling"), "fit");
   assert.deepEqual(written.sort(), [
     "sfp.aerobiz-supersonic.view",
+    "sfp.aerobiz.view",
     "sfp.aladdin.view",
+    "sfp.alex-kidd-enchanted-castle.view",
     "sfp.alien-3.view",
+    "sfp.alien-soldier.view",
+    "sfp.alisia-dragoon.view",
     "sfp.asterix-and-the-great-rescue.view",
     "sfp.bart-vs-the-space-mutants.view",
     "sfp.battletech.view",
     "sfp.beyond-oasis.view",
+    "sfp.bram-stokers-dracula.view",
+    "sfp.bubsy-2.view",
+    "sfp.bubsy.view",
+    "sfp.buck-rogers.view",
+    "sfp.cannon-fodder.view",
     "sfp.castle-of-illusion.view",
     "sfp.castlevania-bloodlines.view",
+    "sfp.chakan.view",
+    "sfp.chuck-rock-2.view",
+    "sfp.chuck-rock.view",
+    "sfp.comix-zone.view",
     "sfp.contra-hard-corps.view",
     "sfp.crack-down.view",
+    "sfp.crue-ball.view",
     "sfp.crusader-of-centy.view",
     "sfp.dd-warriors-eternal-sun.view",
     "sfp.desert-strike.view",
     "sfp.dune.view",
+    "sfp.ecco-jr.view",
     "sfp.ecco-the-dolphin.view",
     "sfp.ecco-tides-of-time.view",
+    "sfp.faery-tale-adventure.view",
+    "sfp.fantasia.view",
     "sfp.fantastic-dizzy.view",
     "sfp.gauntlet-4.view",
+    "sfp.ghouls-n-ghosts.view",
     "sfp.gods.view",
     "sfp.golden-axe-2.view",
     "sfp.golden-axe-3.view",
     "sfp.golden-axe.view",
+    "sfp.greendog.view",
     "sfp.gunstar-heroes.view",
     "sfp.herzog-zwei.view",
+    "sfp.hook.view",
+    "sfp.james-pond-2.view",
     "sfp.jungle-strike.view",
+    "sfp.jurassic-park.view",
     "sfp.kid-chameleon.view",
     "sfp.landstalker.view",
+    "sfp.legend-of-galahad.view",
+    "sfp.lemmings-2.view",
+    "sfp.lemmings.view",
     "sfp.light-crusader.view",
+    "sfp.micro-machines.view",
     "sfp.might-and-magic-2.view",
     "sfp.monster-world-4.view",
+    "sfp.new-zealand-story.view",
     "sfp.phantasy-star-3.view",
     "sfp.quackshot.view",
+    "sfp.ranger-x.view",
+    "sfp.revenge-of-shinobi.view",
     "sfp.rings-of-power.view",
+    "sfp.risky-woods.view",
+    "sfp.ristar.view",
+    "sfp.robocop-versus-the-terminator.view",
+    "sfp.rock-n-roll-racing.view",
+    "sfp.rocket-knight-adventures.view",
     "sfp.rolo-to-the-rescue.view",
     "sfp.scaling",
+    "sfp.shadow-dancer.view",
     "sfp.shadowrun.view",
     "sfp.shining-force-2.view",
     "sfp.shining-force.view",
@@ -402,6 +437,9 @@ test("a handheld starts with the bigger picture, square pixels and Fit scaling, 
     "sfp.sonic-1.view",
     "sfp.sonic-2.view",
     "sfp.sonic-3-and-knuckles.view",
+    "sfp.sonic-spinball.view",
+    "sfp.space-harrier-2.view",
+    "sfp.speedball-2.view",
     "sfp.starflight.view",
     "sfp.streets-of-rage-2.view",
     "sfp.streets-of-rage-3.view",
@@ -409,13 +447,17 @@ test("a handheld starts with the bigger picture, square pixels and Fit scaling, 
     "sfp.strider.view",
     "sfp.sword-of-vermilion.view",
     "sfp.taz-mania.view",
+    "sfp.the-humans.view",
     "sfp.the-lost-vikings.view",
+    "sfp.the-terminator.view",
     "sfp.theme-park.view",
     "sfp.thunder-force-2.view",
     "sfp.thunder-force-3.view",
     "sfp.tiny-toon-busters-hidden-treasure.view",
     "sfp.toejam-and-earl.view",
+    "sfp.vectorman.view",
     "sfp.view",
+    "sfp.wonder-boy-3-monster-lair.view",
     "sfp.wonder-boy-in-monster-world.view",
     "sfp.world-of-illusion.view",
     "sfp.x-men-2.view",
@@ -433,30 +475,23 @@ test("a handheld starts with the bigger picture, square pixels and Fit scaling, 
   assert.deepEqual(HANDHELD_DEFAULTS.map((d) => d.key).sort(), ["scaling", "shape", "view"]);
 });
 
-test("the build is plain JavaScript a web view can show: every import found, no Node, no game data", () => {
+test("the build is plain JavaScript a web view can show: one script and one a game, no Node, no game data", () => {
   const out = mkdtempSync(join(tmpdir(), "psc-build-"));
   try {
-    const { files } = build(out);
+    const { files, modules, parts } = build(out);
     assert.ok(files.includes("index.html"));
     assert.ok(files.includes("LICENSE.txt") && files.includes("THIRD_PARTY.md"), "the licence and notices go with the page");
-    assert.ok(files.includes("packages/standalone/boot.js"));
-    assert.ok(files.includes("packages/player/player.js"));
-    for (const known of GAMES) assert.ok(files.includes(known.path.replace(/\.ts$/, ".js")), known.path);
-    // Only the page, its scripts and the licence notices: no ROM, save, state or anything else.
-    for (const f of files) assert.match(f, /^(index\.html|LICENSE\.txt|THIRD_PARTY\.md|packages\/[a-z0-9/-]+\.js)$/, f);
-    assert.ok(!files.some((f) => /\/(test|cli)\//.test(f)), "no tests or command-line tools");
-    for (const f of files.filter((f) => f.endsWith(".js"))) {
-      const js = readFileSync(join(out, f), "utf8");
-      assert.doesNotMatch(js, /\bfrom\s*["']node:/, f);
-      assert.doesNotMatch(js, /^\s*(export )?interface /m, `${f}: types are stripped`);
-      // Every relative import names a .js file that is in the folder.
-      for (const m of js.matchAll(/(?:\bfrom\s*|\bimport\s*\(\s*|\bimport\s+)["'](\.{1,2}\/[^"'\n]+)["']/g)) {
-        const target = resolve(dirname(join(out, f)), m[1]);
-        if (m[1].endsWith(".ts") && !existsSync(target.replace(/\.ts$/, ".js"))) continue; // a path quoted in a comment
-        assert.match(m[1], /\.js$/, `${f}: ${m[1]}`);
-        assert.ok(existsSync(target), `${f}: ${m[1]}`);
-      }
-    }
+    // Only the page, its script, the games' own (joined.test.ts) and the licence notices: no ROM, save, state or anything else.
+    const scripts = ["packages/standalone/boot.js", ...parts.map((p) => p.file)];
+    assert.deepEqual(files, ["LICENSE.txt", "THIRD_PARTY.md", "index.html", ...scripts].sort());
+    assert.ok(modules.includes("packages/player/player.ts"));
+    for (const known of GAMES) assert.ok(modules.includes(known.path), known.path);
+    assert.ok(![...modules, ...parts.flatMap((p) => p.modules)].some((f) => /\/(test|cli)\//.test(f)), "no tests or command-line tools");
+    const js = scripts.map((f) => readFileSync(join(out, f), "utf8").replace("export default (take)", "(take)")).join("\n");
+    assert.doesNotMatch(js, /\bfrom\s*["']node:/);
+    assert.doesNotMatch(js, /\bnew (Shared)?Worker\(/, "with a thread that loads its own scripts the Android app closed");
+    assert.doesNotMatch(js, /^\s*(export )?interface /m, "types are stripped");
+    assert.doesNotMatch(js, /^(import|export)\b/m, "it asks for no other script");
     const page = readFileSync(join(out, "index.html"), "utf8");
     assert.match(page, /src="\/packages\/standalone\/boot\.js"/);
     assert.match(page, /<html lang="en">/, "the player's own defaults unless asked");
@@ -467,7 +502,7 @@ test("the build is plain JavaScript a web view can show: every import found, no 
   }
 });
 
-test("the chooser lists every game kept, tagging those with a wide view or Tweaks; ?play= opens any", () => {
+test("the chooser lists every game kept, tagging those with widescreen or Tweaks; ?play= opens any", () => {
   const g = (id: string): StoredGame => ({ id, title: id, note: "" });
   const stored = [g("columns"), g("sonic-1"), g("shining-in-the-darkness")];
   const page = pageFor("", stored);
@@ -478,7 +513,7 @@ test("the chooser lists every game kept, tagging those with a wide view or Tweak
       ["columns", "shining-in-the-darkness", "sonic-1"],
       "alphabetical, none hidden",
     );
-  assert.deepEqual(stored.map(tagFor), ["", "Wide view", "Tweaks"]);
+  assert.deepEqual(stored.map(tagFor), ["", "Widescreen + Second screen", "Tweaks + Second screen"]);
   assert.deepEqual(pageFor("?play=columns", stored), { kind: "player", game: g("columns") });
   assert.equal(pageFor("?all=1", stored).kind, "player", "?all=1 means nothing now");
 });

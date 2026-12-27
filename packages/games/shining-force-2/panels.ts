@@ -17,7 +17,8 @@ import type { NameKind } from "./names.ts";
 import { MAP_BLOCKS } from "./map.ts";
 import { decodeSquares, encodeSquares } from "./seen.ts";
 import { portraitMember } from "./portraits.ts";
-import type { Forecast } from "./forecast.ts";
+import type { Forecast, Strike, Threat } from "./forecast.ts";
+import type { Find, Promotion, Smith } from "./guide.ts";
 import type { Chest, ItemInfo, SpellInfo } from "./romdata.ts";
 
 export const VIEW_VERSION = 1;
@@ -153,6 +154,14 @@ export interface PanelView {
   names: Record<NameKind, Record<number, string>>;
   /** What the cartridge says of the items held or offered (by index) and the spells known ("index:level"). Filled in by the host. */
   facts?: { items: Record<number, ItemInfo>; spells: Record<string, SpellInfo> };
+  /** What a promotion makes of each member who has none yet, and what the blacksmith may forge. Filled in by the host. */
+  promotions?: Promotion[];
+  smith?: Smith;
+  /** The battles won as soon as their leader falls. */
+  leaders?: number[];
+  /** The player asked to see what is hidden; only then is where things lie sent along. */
+  secrets?: boolean;
+  finds?: Find[];
   recap: Recap | null;
   /** How many journal lines there are (they travel separately). */
   lineCount: number;
@@ -213,12 +222,19 @@ export interface LiveBattle {
   forecast?: Forecast | null;
   /** While an ally is to act: what its plain attack would do to each enemy. */
   attacks?: Record<number, Forecast> | null;
+  /** While an ally is to act: the enemies it can strike this turn, and those that can strike it where it stands. */
+  strikes?: Strike[] | null;
+  threats?: Threat[] | null;
+  /** Where the unit whose turn it is stands now, while it is being moved too (its record follows later). */
+  stand?: { x: number; y: number } | null;
 }
 
 /** A shop's list on screen: the items, and the one the game's marker stands on. */
 export interface LiveShop {
   items: number[];
   chosen: number | null;
+  /** The rare things sold back, not the shop's own stock. */
+  deals?: boolean;
 }
 
 export interface LiveView {
@@ -230,6 +246,12 @@ export interface LiveView {
   money: number | null;
   battle: LiveBattle | null;
   shop?: LiveShop | null;
+  /** The member the game's list has marked, or had last, while a shop, a priest or the blacksmith asks for one. */
+  marked?: number | null;
+  /** The game's progress flags, 128 bytes in hexadecimal (story.ts reads them). */
+  flags?: string;
+  /** Somebody may be promoted: the priest then brings that page up. */
+  ready?: boolean;
   /** False before a game is under way (power-on, the title screen): the panels then show nothing of the last session. */
   playing?: boolean;
 }
@@ -237,25 +259,25 @@ export interface LiveView {
 /**
  * What the game is doing, for following the game: walking about
  * (and talking or watching a scene there), a battle (its map or an attack's scene), a menu (the
- * field menu or a church), a shop; null between scenes, on the title screens or with no game.
+ * field menu, or a church with nobody to promote), a shop, a priest who may promote; null between scenes, on the title screens or with no game.
  */
-export type PageScene = "walking" | "battle" | "menu" | "shop";
+export type PageScene = "walking" | "battle" | "menu" | "shop" | "priest";
 
 /** The scene from the live view (scene kinds: scene.ts; "battle-map (moving) [ally]" and so on). Pure. */
-export function sceneOf(live: Pick<LiveView, "scene" | "battle"> | null | undefined): PageScene | null {
+export function sceneOf(live: Pick<LiveView, "scene" | "battle" | "ready"> | null | undefined): PageScene | null {
   if (!live) return null;
   const kind = /^[a-z-]*/.exec(typeof live.scene === "string" ? live.scene : "")![0];
   if (kind === "battle-map" || kind === "battle-scene" || live.battle) return "battle";
   if (kind === "shop") return "shop";
+  if (kind === "church" && (live.scene.startsWith("church (promotion") || (live.ready && live.scene !== "church (care)"))) return "priest";
   if (kind === "menu" || kind === "church") return "menu";
   if (kind === "exploring" || kind === "conversation" || kind === "scripted") return "walking";
   return null;
 }
 
-/** The panel that suits a scene: the battle grid in a battle, the map walking, items in a shop, the party in a menu. Pure. */
-export function panelFor(scene: PageScene | null): string | null {
-  return scene === "battle" ? "battle" : scene === "walking" ? "maps" : scene === "shop" ? "items" : scene === "menu" ? "party" : null;
-}
+const PANEL_FOR: Record<PageScene, string> = { battle: "battle", walking: "maps", shop: "items", menu: "party", priest: "promotion" };
+/** The panel that suits a scene: the battle grid in a battle, the map walking, items in a shop, the party in a menu, promotions at the priest. Pure. */
+export const panelFor = (scene: PageScene | null): string | null => scene && PANEL_FOR[scene];
 
 const num = (v: unknown, fallback = 0): number => (typeof v === "number" && Number.isFinite(v) ? v : fallback);
 const str = (v: unknown): string | null => (typeof v === "string" ? v : null);
@@ -291,6 +313,8 @@ export class PanelModel {
   private labels = { map: {} as Record<number, string>, speaker: {} as Record<number, string> };
   readonly journal: JournalLine[] = [];
   private saves: { slot: number; at: string | null }[] = [];
+  /** What is hidden may be shown: the player's own choice, kept with the playthrough. */
+  secrets = false;
   /** What was seen of each map when the game last saved each of its slots (for a load of that slot). */
   private slotSeen = new Map<number, Map<number, Uint8Array>>();
   /** Indexes the records hold, for the names the page may be sent. */
@@ -614,7 +638,8 @@ export class PanelModel {
       case "label_set": {
         const what = e.what === "map" ? "map" : e.what === "speaker" ? "speaker" : e.what === "playthrough" ? "playthrough" : null;
         const label = typeof e.label === "string" ? e.label.slice(0, 80) : "";
-        if (what === "playthrough") this.label = label || this.playthrough;
+        if (e.what === "secrets") this.secrets = label === "on";
+        else if (what === "playthrough") this.label = label || this.playthrough;
         else if (what) {
           const i = num(e.index, -1);
           if (i < 0) throw new Error("bad index");
@@ -699,6 +724,7 @@ export class PanelModel {
         .sort((a, b) => a.map - b.map),
       labels: this.labels,
       names,
+      secrets: this.secrets,
       recap: this.recap(currentSession),
       lineCount: this.journal.length,
       saves: this.saves,

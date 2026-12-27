@@ -1,7 +1,6 @@
 // US status window. The addresses were read in the code that draws it ($BCCC to $BF30) and checked
 // by buttons. The two power
 // meters have twenty segments. Only the player has a fixed health per segment.
-import type { GameStyleView } from "../shared/gamestyle.ts";
 
 const word = (ram: Uint8Array, at: number) => ram[at] * 256 + ram[at + 1];
 const decimal = (value: number) => (value >> 4) * 10 + (value & 15);
@@ -19,7 +18,7 @@ export function enemyMeter(vram: Uint8Array): number {
   return count;
 }
 
-export function status(ram: Uint8Array, enemy = 0, gameStyle?: GameStyleView | null) {
+export function status(ram: Uint8Array, enemy = 0) {
   const stage = word(ram, 0x90ec) + 1;
   const area = (word(ram, 0xfa52) === 0x8502 ? 10 : 0) + word(ram, 0xfa54) - 0x8501;
   const on =
@@ -34,7 +33,6 @@ export function status(ram: Uint8Array, enemy = 0, gameStyle?: GameStyleView | n
     on,
     stage,
     area,
-    gameStyle,
     character: word(ram, 0xfb08) === 1 ? "Eric Lecarde" : "John Morris",
     health: Math.min(80, word(ram, 0x9c10)),
     enemy,

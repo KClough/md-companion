@@ -51,17 +51,59 @@ export function drawMapCopy(
   dark: [number, number, number] = [10, 12, 18],
   roof: RoofOffset | null = null,
 ): Uint8Array | null {
+  return drawMapPart(copy, seen, backdrop, roof, { x0: 0, y0: 0, x1: MAP_BLOCKS - 1, y1: MAP_BLOCKS - 1 }, null, dark)?.rgba ?? null;
+}
+
+/** A drawn rectangle of a map, and the squares that had been seen at the time. */
+export interface MapPart {
+  bounds: { x0: number; y0: number; x1: number; y1: number };
+  width: number;
+  height: number;
+  rgba: Uint8Array<ArrayBuffer>;
+  seen: Uint8Array;
+}
+
+/**
+ * Draws only a rectangle of squares of a copy, with the same pixels as `drawMapCopy`. With `before`, the part last
+ * drawn from the same copy, only the squares it lacks are drawn, as walking shows a few new ones at a time. `before`
+ * may be overwritten and must not be used again.
+ */
+export function drawMapPart(
+  copy: Uint8Array,
+  seen: Uint8Array | null,
+  backdrop: number,
+  roof: RoofOffset | null,
+  bounds: MapPart["bounds"],
+  before: MapPart | null = null,
+  dark: [number, number, number] = [10, 12, 18],
+): MapPart | null {
   if (copy.length !== COPY_BYTES) return null;
-  const size = MAP_PIXELS;
-  const out = new Uint8Array(size * size * 4);
+  const { x0, y0, x1, y1 } = bounds;
+  const width = (x1 - x0 + 1) * BLOCK_PIXELS;
+  const height = (y1 - y0 + 1) * BLOCK_PIXELS;
+  const b = before?.bounds;
+  const same = !!b && b.x0 === x0 && b.y0 === y0 && b.x1 === x1 && b.y1 === y1;
+  const out = same ? before!.rgba : new Uint8Array(width * height * 4);
+  if (b && !same) {
+    const left = Math.max(x0, b.x0);
+    const bytes = (Math.min(x1, b.x1) - left + 1) * BLOCK_PIXELS * 4;
+    if (bytes > 0)
+      for (let y = Math.max(y0, b.y0) * BLOCK_PIXELS; y < (Math.min(y1, b.y1) + 1) * BLOCK_PIXELS; y++) {
+        const from = ((y - b.y0 * BLOCK_PIXELS) * before!.width + (left - b.x0) * BLOCK_PIXELS) * 4;
+        out.set(before!.rgba.subarray(from, from + bytes), ((y - y0 * BLOCK_PIXELS) * width + (left - x0) * BLOCK_PIXELS) * 4);
+      }
+  }
+  const pixels = new Uint32Array(out.buffer);
+  const packed = (r: number, g: number, blue: number) => new Uint32Array(new Uint8Array([r, g, blue, 255]).buffer)[0];
   const vram = LAYOUT_BYTES + BLOCK_BYTES;
   const cramAt = vram + VRAM_BYTES;
   const level = (v: number) => v * 34; // the renderer's levels
-  const colour = (index: number): [number, number, number] => {
-    const c = (copy[cramAt + (index & 63) * 2] << 8) | copy[cramAt + (index & 63) * 2 + 1];
-    return [level((c >> 1) & 7), level((c >> 5) & 7), level((c >> 9) & 7)];
-  };
-  const back = colour(backdrop);
+  const colours = Array.from({ length: 64 }, (_, index) => {
+    const c = (copy[cramAt + index * 2] << 8) | copy[cramAt + index * 2 + 1];
+    return packed(level((c >> 1) & 7), level((c >> 5) & 7), level((c >> 9) & 7));
+  });
+  const back = colours[backdrop & 63];
+  const unseen = packed(...dark);
   const word = (at: number) => (copy[at] << 8) | copy[at + 1];
   const blockAt = (x: number, y: number) => word((y * MAP_BLOCKS + x) * 2) & 0x3ff;
   const tileOf = (block: number, t: number) => word(LAYOUT_BYTES + block * 18 + t * 2);
@@ -72,34 +114,35 @@ export function drawMapCopy(
     const nibble = (copy[vram + ((row + (sx >> 1)) & 0xffff)] >> (sx & 1 ? 0 : 4)) & 15;
     return nibble ? ((tile >> 13) & 3) * 16 + nibble : 0;
   };
-  for (let by = 0; by < MAP_BLOCKS; by++) {
-    for (let bx = 0; bx < MAP_BLOCKS; bx++) {
-      const visible = seen !== null && seen[by * MAP_BLOCKS + bx] === 1;
-      const block = visible ? blockAt(bx, by) : 0;
+  for (let by = y0; by <= y1; by++) {
+    for (let bx = x0; bx <= x1; bx++) {
+      const square = by * MAP_BLOCKS + bx;
+      const visible = seen !== null && seen[square] === 1;
+      const held = !!b && bx >= b.x0 && bx <= b.x1 && by >= b.y0 && by <= b.y1;
+      if (held && (before!.seen[square] === 1) === visible) continue;
+      const corner = (by - y0) * BLOCK_PIXELS * width + (bx - x0) * BLOCK_PIXELS;
+      if (!visible) {
+        for (let y = 0; y < BLOCK_PIXELS; y++) pixels.fill(unseen, corner + y * width, corner + y * width + BLOCK_PIXELS);
+        continue;
+      }
+      const block = blockAt(bx, by);
       const rx = roof ? bx + roof.dx : -1;
       const ry = roof ? by + roof.dy : -1;
-      const top = visible && rx >= 0 && ry >= 0 && rx < MAP_BLOCKS && ry < MAP_BLOCKS ? blockAt(rx, ry) : -1;
+      const top = rx >= 0 && ry >= 0 && rx < MAP_BLOCKS && ry < MAP_BLOCKS ? blockAt(rx, ry) : -1;
       for (let t = 0; t < 9; t++) {
-        const under = visible ? tileOf(block, t) : 0;
+        const under = tileOf(block, t);
         const over = top >= 0 ? tileOf(top, t) : -1;
         for (let py = 0; py < 8; py++) {
+          const o = corner + (Math.floor(t / 3) * 8 + py) * width + (t % 3) * 8;
           for (let px = 0; px < 8; px++) {
-            let rgb = dark;
-            if (visible) {
-              const index = (over >= 0 ? pixel(over, px, py) : 0) || pixel(under, px, py);
-              rgb = index ? colour(index) : back;
-            }
-            const o = ((by * BLOCK_PIXELS + Math.floor(t / 3) * 8 + py) * size + bx * BLOCK_PIXELS + (t % 3) * 8 + px) * 4;
-            out[o] = rgb[0];
-            out[o + 1] = rgb[1];
-            out[o + 2] = rgb[2];
-            out[o + 3] = 255;
+            const index = (over >= 0 ? pixel(over, px, py) : 0) || pixel(under, px, py);
+            pixels[o + px] = index ? colours[index] : back;
           }
         }
       }
     }
   }
-  return out;
+  return { bounds: { x0, y0, x1, y1 }, width, height, rgba: out, seen: seen ? seen.slice() : new Uint8Array(MAP_BLOCKS * MAP_BLOCKS) };
 }
 
 /** Where the roof layer lies in the layout: square (x + dx, y + dy) is the roof over map square (x, y). */

@@ -278,7 +278,7 @@ test("the page host posts Phantasy Star III's views from snapshots", async () =>
   assert.ok(ps3.pagePanels?.observe, "its companion opens in the page and sees every delivery's frame");
   assert.deepEqual(
     ps3.pagePanels.panels.map((p) => p.id),
-    ["map", "party"],
+    ["map", "party", "family", "worlds"],
   );
   const posted: PanelMessage[] = [];
   let clock = 0;

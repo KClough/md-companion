@@ -9,6 +9,7 @@ import { GAMES } from "../../games/index.ts";
 import { MODE, ROUTINE } from "../../games/phantasy-star-4/bot/read.ts";
 import { sceneOf } from "../../games/phantasy-star-4/panels.ts";
 import type { PanelViews } from "../../games/phantasy-star-4/panels.ts";
+import { encodeState } from "../../machine/src/state.ts";
 import { COMMANDS, readCommand, readMessage } from "../panelchannel.ts";
 import type { GameMessage, PanelMessage, ResultMessage, TweakInfo } from "../panelchannel.ts";
 import { FOLLOW_HOLD_MS, followedPanel } from "../panelpage.ts";
@@ -218,6 +219,24 @@ test("the game page says hello back with its slots, pause and Tweaks, and obeys 
   assert.deepEqual(posted, []);
   assert.deepEqual(player.did, []);
   assert.equal(remote.counts.ignored, 1);
+});
+
+test("a state of another copy: the slots say so, and a load from a panel points at the question on the game's screen", async () => {
+  const { store, remote, posted, player } = setup();
+  await store.set(`save/${GAME.id}/state2.bin`, encodeState({ machine: {}, tag: "", copy: "0000AAAA-200" }));
+  await store.set(`save/${GAME.id}/state3.bin`, encodeState({ machine: {}, tag: "", copy: "0000BBBB-200" }));
+  remote.attach({ ...player.target, loadState: async () => false, askingToLoad: () => true, otherCopy: (from) => from === "0000AAAA-200" });
+  await remote.refreshSlots();
+  const state = readMessage(JSON.parse(JSON.stringify(states(posted).at(-1)))) as GameMessage;
+  assert.deepEqual(
+    state.slots.filter((s) => s.savedAt !== null).map((s) => [s.slot, s.other]),
+    [
+      [2, true],
+      [3, undefined],
+    ],
+  );
+  await remote.receive({ kind: "command", session: "s1", id: 1, command: { do: "load", slot: 2 } });
+  assert.equal(results(posted).at(-1)!.text, "Another version's save: answer on the game's screen.");
 });
 
 test("load, save, pause, resume and a Tweak go through the player's own paths and each says what came of it", async () => {

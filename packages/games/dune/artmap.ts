@@ -38,8 +38,12 @@ import type { ArtMapFacts } from "../shared/artmap.ts";
 import { isDark } from "../shared/fog.ts";
 import { gameStyleFromEvent } from "../shared/gamestyle.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import { readFigures } from "./figures.ts";
+import type { Figures } from "./figures.ts";
 import { CameraJumper } from "./jump.ts";
-import { BuildRunner, MENU_CLOSED, playerFactories, readBuildMenu, readCatalogue } from "./build.ts";
+import { GOAL_OFF, WarningWatch, readGoal } from "./mission.ts";
+import type { GoalView, Warning } from "./mission.ts";
+import { BuildRunner, CAMPAIGN, MENU_CLOSED, playerFactories, readBuildMenu, readCatalogue, yardOpens } from "./build.ts";
 import type { BuildAction, BuildMenuView, Catalogue, PlayerBuilding } from "./build.ts";
 import { CAMERA_X, CAMERA_Y, GRID, GRID_SIDE, MAP_OFF, SQUARE_PIXELS, missionBounds, radarOn, readMap } from "./panels.ts";
 import { copiedFrames, encodeUnits, unitsPicture } from "./sprites.ts";
@@ -184,8 +188,21 @@ export interface DuneViews {
   build: DuneBuildView;
   /** The Status panel: credits, power, units and buildings by house, and the quota (status.ts). */
   status: DuneStatusView;
+  /** What the units and buildings do, for the Build panel; null on another cartridge or off the battlefield. */
+  facts?: DuneFacts | null;
+  /** The Goal panel: what the mission asks for, how far it is and what the enemy has (mission.ts). */
+  goal?: GoalView;
+  /** What needs the player now, the most urgent first; the places in the picture's pixels. */
+  warnings?: Warning[];
   /** The game's own look for the panels (gamestyle.ts), once its watcher has sent it. */
   gameStyle?: GameStyleView | null;
+}
+
+export interface DuneFacts extends Figures {
+  /** The campaign's number, 0 on mission 1. */
+  campaign: number;
+  /** What each structure adds to the yard's list once it stands, by structure type. */
+  opens: string[][];
 }
 
 export interface DuneBuildView {
@@ -220,6 +237,11 @@ export class DunePanelObserver implements PageObserver<DuneViews> {
   private status: DuneStatusView = STATUS_OFF;
   private readonly rom: Uint8Array;
   private readonly catalogue: Catalogue | null;
+  private readonly figures: Figures | null;
+  private facts: DuneFacts | null = null;
+  private goal: GoalView = GOAL_OFF;
+  private readonly watch = new WarningWatch();
+  private warnings: Warning[] = [];
   readonly builder = new BuildRunner();
   private menu: BuildMenuView = MENU_CLOSED;
   private factories: PlayerBuilding[] = [];
@@ -229,6 +251,7 @@ export class DunePanelObserver implements PageObserver<DuneViews> {
     this.store = store;
     this.rom = rom;
     this.catalogue = picturesKnown(rom) ? readCatalogue(rom) : null;
+    this.figures = this.catalogue && readFigures(rom, this.catalogue);
   }
 
   take(_frame: number, ram: Uint8Array | null, events: readonly HookEvent[]): void {
@@ -266,6 +289,18 @@ export class DunePanelObserver implements PageObserver<DuneViews> {
     this.status = readStatus(ram, this.map.on);
     this.menu = readBuildMenu(ram, this.catalogue);
     this.factories = !this.menu.open && this.map.on ? playerFactories(ram, this.rom, this.catalogue) : [];
+    const cat = this.catalogue;
+    if (!this.map.on || !cat) {
+      this.goal = GOAL_OFF;
+      this.warnings = [];
+      this.facts = null;
+    } else {
+      this.goal = readGoal(ram, cat);
+      this.warnings = this.watch
+        .update(ram, cat)
+        .map((w) => ({ ...w, x: w.x - this.map.left * SQUARE_PIXELS, y: w.y - this.map.top * SQUARE_PIXELS }));
+      this.facts = { ...this.figures!, campaign: word(ram, CAMPAIGN), opens: yardOpens(ram, this.rom, cat) };
+    }
     if (!this.map.on) {
       this.screen = null;
       return;
@@ -330,6 +365,9 @@ export class DunePanelObserver implements PageObserver<DuneViews> {
         busy: this.builder.busy,
       },
       status: this.status,
+      facts: this.facts,
+      goal: this.goal,
+      warnings: this.warnings,
       gameStyle: this.gameStyle,
     };
   }

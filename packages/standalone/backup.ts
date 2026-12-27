@@ -7,6 +7,8 @@
 // "meta/"): those belong to the device, and the player adds their ROMs again.
 
 import type { KeyStore } from "./routes.ts";
+import { replaceSaves } from "./safeimport.ts";
+import type { SavesFolder } from "./savesfolder.ts";
 import { decodeState, STATE_VERSION } from "../machine/src/state.ts";
 import { crc32 } from "../machine/src/hash.ts";
 
@@ -47,17 +49,46 @@ function fromBase64(text: string): Uint8Array {
   return out;
 }
 
-/** Every kept file of the store and every setting, as one backup. */
-export async function makeBackup(store: KeyStore, settings: Record<string, string>, now = new Date()): Promise<Backup> {
-  const files: Backup["files"] = {};
+/** A kept file that cannot go into a backup: the player is told which one. */
+export class UnreadableSave extends Error {
+  constructor(key: string) {
+    super(`${key} could not be read`);
+  }
+}
+
+/**
+ * Writes every kept file of the store and every setting as one backup file's text, handed to `add`
+ * piece by piece, one save at a time: a full library is far too large to hold at once on a handheld.
+ * The pieces put together are the JSON of a Backup. Resolves with what went in; throws when a save
+ * cannot be read, and then the pieces already given are no backup.
+ */
+export async function writeBackup(
+  store: KeyStore,
+  settings: Record<string, string>,
+  add: (text: string) => void,
+  now = new Date(),
+): Promise<{ files: number; games: number }> {
+  const written: string[] = [];
+  const head = JSON.stringify({ format: BACKUP_FORMAT, version: BACKUP_VERSION, made: now.toISOString() });
+  add(`${head.slice(0, -1)},"files":{`);
   for (const prefix of KEPT) {
     for (const key of await store.keys(prefix)) {
       const entry = await store.get(key);
-      if (!entry || !validSave(key, entry.bytes)) throw new Error("A file could not be read. Please check your saves before exporting.");
-      files[key] = { savedAt: entry.savedAt, data: toBase64(entry.bytes), crc32: crc32(entry.bytes) };
+      if (!entry || !validSave(key, entry.bytes)) throw new UnreadableSave(key);
+      const file: Backup["files"][string] = { savedAt: entry.savedAt, data: toBase64(entry.bytes), crc32: crc32(entry.bytes) };
+      add(`${written.length ? "," : ""}${JSON.stringify(key)}:${JSON.stringify(file)}`);
+      written.push(key);
     }
   }
-  return { format: BACKUP_FORMAT, version: BACKUP_VERSION, made: now.toISOString(), files, settings: { ...settings } };
+  add(`},"settings":${JSON.stringify(settings)}}`);
+  return { files: written.length, games: gamesOf(written).length };
+}
+
+/** A whole backup in memory, read back from its own text: for a small set, as in the tests. */
+export async function makeBackup(store: KeyStore, settings: Record<string, string>, now = new Date()): Promise<Backup> {
+  let text = "";
+  await writeBackup(store, settings, (piece) => (text += piece), now);
+  return JSON.parse(text) as Backup;
 }
 
 /** The file's name: the day it was made, so several can sit side by side. */
@@ -119,9 +150,11 @@ function validEntry(key: string, file: Backup["files"][string]): boolean {
 }
 
 /** The games a backup holds something for, by id ("save/<id>/...", "companion/<id>/..."), in order. */
-export function backupGames(b: Backup): string[] {
+export const backupGames = (b: Backup): string[] => gamesOf(Object.keys(b.files));
+
+function gamesOf(keys: string[]): string[] {
   const ids = new Set<string>();
-  for (const key of Object.keys(b.files)) if (!key.startsWith("log/")) ids.add(key.split("/")[1]);
+  for (const key of keys) if (!key.startsWith("log/")) ids.add(key.split("/")[1]);
   return [...ids].sort();
 }
 
@@ -134,35 +167,25 @@ export async function backupClashes(store: KeyStore, b: Backup): Promise<number>
 
 /**
  * Writes the backup into the store and the settings: a file of the same name is replaced, and
- * anything the backup does not hold is left as it was. Returns what was written and what failed.
+ * anything the backup does not hold is left as it was. Whole or not at all (safeimport.ts): it
+ * throws when it could not be finished, and the saves are then as they were. `store` is the app's
+ * own; `folder`, the saves folder when it is on, gets its copies at the end. Returns what was
+ * written, and what failed: damaged files (then nothing was written), or settings that were refused.
  */
 export async function restoreBackup(
   store: KeyStore,
   b: Backup,
   setSetting: (key: string, value: string) => void,
+  folder: SavesFolder | null = null,
 ): Promise<{ files: number; settings: number; failed: string[] }> {
-  let files = 0;
-  let settings = 0;
-  const failed = Object.entries(b.files)
-    .filter(([key, f]) => !validEntry(key, f))
-    .map(([key]) => key);
-  if (failed.length) return { files, settings, failed };
-  for (const [key, f] of Object.entries(b.files)) {
-    try {
-      const savedAt = typeof f.savedAt === "number" && Number.isFinite(f.savedAt) && f.savedAt > 0 ? Math.round(f.savedAt) : undefined;
-      await store.set(key, fromBase64(f.data), savedAt);
-      files++;
-    } catch {
-      failed.push(key);
-    }
-  }
-  for (const [key, value] of Object.entries(b.settings)) {
-    try {
-      setSetting(key, value);
-      settings++;
-    } catch {
-      failed.push(`setting ${key}`);
-    }
-  }
-  return { files, settings, failed };
+  const entries = Object.entries(b.files);
+  const damaged = entries.filter(([key, f]) => !validEntry(key, f)).map(([key]) => key);
+  if (damaged.length) return { files: 0, settings: 0, failed: damaged };
+  const files = entries.map(([key, f]) => ({
+    key,
+    savedAt: typeof f.savedAt === "number" && Number.isFinite(f.savedAt) && f.savedAt > 0 ? Math.round(f.savedAt) : undefined,
+    bytes: () => fromBase64(f.data),
+  }));
+  const refused = await replaceSaves(store, files, b.settings, setSetting, folder);
+  return { files: files.length, settings: Object.keys(b.settings).length - refused.length, failed: refused.map((key) => `setting ${key}`) };
 }

@@ -1,6 +1,16 @@
 // The optional guide, live inventory, earned spirit controls and room map.
+import { OWN_DRAG_ATTR } from "../../../companion-kit/src/pagepanels.ts";
 import type { PagePanel, PagePanels } from "../../../companion-kit/src/pagepanels.ts";
+import { handsNow } from "../../../player/hands.ts";
+import { attachZoom } from "../../shared/mapzoom.ts";
+import type { MapZoom } from "../../shared/mapzoom.ts";
 import { drewAlready, fitSquares } from "../../shared/panelfit.ts";
+import { penFor } from "../../sword-of-vermilion/companion/pages.ts";
+import type { Pen } from "../../sword-of-vermilion/companion/pages.ts";
+import { buttonWords } from "../../x-men-2/companion/pagepanels.ts";
+import type { AreaView } from "../atlas.ts";
+import { QUIET } from "../guide.ts";
+import type { Guide, WayView } from "../guide.ts";
 import { openCompanion } from "../companion.ts";
 import { roomLabel } from "../panels.ts";
 import type { Held, OasisViews, StatusView } from "../panels.ts";
@@ -8,6 +18,7 @@ import { ROOM_LEGEND, drawRoom } from "./draw.ts";
 import { el } from "../../shared/dom.ts";
 import { INVENTORY_STYLE, drawInventory } from "./inventory.ts";
 import { SPIRIT_STYLE, drawSpirits } from "./spirits.ts";
+import { areaBox, areaPlan, drawArea, drawArms, drawFoes, drawGems, nearZoom } from "./pages.ts";
 import { OASIS_PANEL_STYLE } from "./panelstyle.ts";
 
 /** The gap between a panel's parts, in layout units. */
@@ -31,6 +42,10 @@ export const STYLE = `
   .oasis .cols > span { white-space: nowrap; overflow: hidden; }
   .oasis.map canvas { align-self: center; }
   .oasis [hidden] { display: none !important; }
+  .oasis.page { overflow: hidden; }
+  .oasis.page canvas { flex: 1; min-height: 0; width: 100%; background: none; touch-action: none; }
+  .oasis .buttons { display: flex; gap: calc(var(--mm) * 1.5); }
+  .oasis .buttons button { min-height: calc(var(--mm) * 12); padding: 0 calc(var(--mm) * 2.5); font: inherit; color: #ffffff; background: #2a2614; border: 2px solid var(--gs-gold, #a58b51); border-radius: calc(var(--mm) * 1); cursor: pointer; white-space: nowrap; }
 `;
 
 const held = (h: Held) => (h.count === null ? h.name : `${h.name} ${h.count}`);
@@ -195,6 +210,149 @@ const spiritsPanel: PagePanel<OasisViews> = {
   },
 };
 
+/** A button for something a tap opens or puts away, kept in the companion's record. */
+function guideButton(key: keyof Guide, show: string, hide: string) {
+  const button = el("button");
+  button.type = "button";
+  return Object.assign(button, {
+    set(g: Guide, act?: (a: unknown) => void) {
+      button.textContent = g[key] ? hide : show;
+      button.setAttribute("aria-pressed", String(g[key]));
+      button.onclick = () => act?.({ guide: { [key]: !g[key] } });
+    },
+  });
+}
+type GuideButton = ReturnType<typeof guideButton>;
+
+/** A page drawn on a canvas over its row of buttons. */
+function drawnPage(o: {
+  id: string;
+  title: string;
+  button: (() => GuideButton) | null;
+  of(v: OasisViews): unknown;
+  /** Whether the button has something to open now; it stays away otherwise. */
+  asks?(v: OasisViews): boolean;
+  /** False when something found no room: it is drawn again in smaller letters. */
+  paint(pen: Pen, v: OasisViews, guide: Guide): boolean;
+}): PagePanel<OasisViews> {
+  return {
+    id: o.id,
+    title: o.title,
+    draw(root, views, size, tools) {
+      let box = root.querySelector<HTMLElement>(`.oasis.${o.id}`);
+      if (!box) {
+        box = el("div", `oasis page ${o.id}`);
+        const bar = el("div", "buttons");
+        if (o.button) bar.append(o.button());
+        box.append(el("canvas"), bar);
+        root.replaceChildren(box);
+      }
+      const guide = views.guide ?? QUIET;
+      const bar = box.querySelector<HTMLElement>(".buttons")!;
+      bar.hidden = !o.button || (!!o.asks && !o.asks(views));
+      for (const b of Array.from(bar.children)) (b as GuideButton).set(guide, tools?.act.bind(tools));
+      const shown = o.of(views);
+      if (drewAlready(box, [shown, guide, bar.hidden, handsNow()], size)) return;
+      const pen = penFor(box, box.querySelector("canvas")!, size);
+      if (!pen) return;
+      if (!shown) {
+        pen.para(views.on ? "This page needs one of the six known cartridges." : "Not in play.");
+        return;
+      }
+      for (let p: Pen | null = pen; p && !o.paint(p, views, guide); ) p = p.smaller();
+    },
+  };
+}
+const foesPanel = drawnPage({
+  id: "foes",
+  title: "Foes",
+  button: () => guideButton("boss", "Show how", "Hide how"),
+  of: (v) => v.foes,
+  asks: (v) => !!v.foes?.how,
+  paint: (pen, v, guide) => drawFoes(pen, v.foes!, guide),
+});
+const armsPanel = drawnPage({
+  id: "weapons",
+  title: "Weapons",
+  button: null,
+  of: (v) => v.arms,
+  paint: (pen, v) => drawArms(pen, v.arms!, buttonWords(handsNow())),
+});
+const gemsPanel = drawnPage({
+  id: "gems",
+  title: "Gems",
+  button: () => guideButton("gems", "Show where", "Hide where"),
+  of: (v) => v.gems,
+  paint: (pen, v, guide) => drawGems(pen, v.gems!, guide),
+});
+
+/** The rooms of the island or a dungeon joined. A drag moves it, a pinch or the wheel makes it larger. */
+export function areaPanel(): PagePanel<OasisViews> {
+  /** Undefined until the player has chosen: then the rooms round Ali. */
+  let zoom: MapZoom | null | undefined;
+  type Box = HTMLElement & { again?: () => void; pen?: Pen; seen?: AreaView | null; way?: WayView | null };
+  const planFor = (box: Box) => {
+    const at = areaBox(box.pen!, box.seen!, box.way ?? null).box;
+    return areaPlan(box.seen!, at.w, at.h);
+  };
+  const current = (box: Box) => (zoom === undefined ? nearZoom(planFor(box), box.pen!.w) : zoom);
+  const panel: PagePanel<OasisViews> = {
+    id: "area",
+    title: "Area",
+    draw(root, views, size, tools) {
+      let box = root.querySelector<Box>(".oasis.area");
+      if (!box) {
+        box = el("div", "oasis page area");
+        const canvas = el("canvas");
+        canvas.setAttribute(OWN_DRAG_ATTR, "");
+        const bar = el("div", "buttons");
+        const whole = el("button");
+        whole.type = "button";
+        bar.append(whole, guideButton("signs", "Show signs", "Hide signs"), guideButton("way", "Show way", "Hide way"));
+        box.append(canvas, bar);
+        root.replaceChildren(box);
+        const made = box;
+        attachZoom(canvas, {
+          plan: () => (made.seen && made.pen ? planFor(made) : null),
+          get: () => current(made),
+          set: (z) => (zoom = z),
+          render: () => made.again?.(),
+          ratio: () => globalThis.devicePixelRatio || 1,
+        });
+      }
+      const made = box;
+      made.again = () => panel.draw(root, views, size, tools);
+      const guide = views.guide ?? QUIET;
+      const [whole, ...rest] = Array.from(box.querySelector(".buttons")!.children) as [HTMLButtonElement, ...GuideButton[]];
+      for (const b of rest) b.set(guide, tools?.act.bind(tools));
+      const area = (made.seen = views.area ?? null);
+      made.way = views.way ?? null;
+      const label = () => {
+        if (!made.pen || !area) return;
+        const near = current(made) !== null;
+        whole.textContent = near ? "Whole map" : "Round Ali";
+        whole.onclick = () => {
+          const plan = planFor(made);
+          zoom = near ? null : (nearZoom(plan, made.pen!.w) ?? { cell: Math.ceil(plan(null).cell * 1.5), centre: null });
+          panel.draw(root, views, size, tools);
+        };
+      };
+      label();
+      if (drewAlready(box, [area, made.way, zoom === undefined ? "near" : zoom], size)) return;
+      const pen = penFor(box, box.querySelector("canvas")!, size);
+      if (!pen) return;
+      made.pen = pen;
+      if (!area) {
+        pen.para(views.on ? "This room is on no map." : "Not in play.");
+        return;
+      }
+      label();
+      drawArea(pen, area, made.way, current(made));
+    },
+  };
+  return panel;
+}
+
 const look = OASIS_PANEL_STYLE;
 
 /** The first two are also the PC page's (page.ts): keep their order. */
@@ -203,7 +361,8 @@ export const pagePanels: PagePanels<OasisViews> = {
   open: openCompanion,
   style: STYLE + INVENTORY_STYLE + SPIRIT_STYLE + look.css,
   follow: (views) => (views.inventory?.menu ? "items" : null),
-  panels: [mapPanel, statusPanel, itemsPanel, spiritsPanel].map((p) => look.wrap(p)),
+  panels: [mapPanel, statusPanel, itemsPanel, spiritsPanel, areaPanel(), foesPanel, armsPanel, gemsPanel].map((p) => look.wrap(p)),
+  first: "area",
   displaySettings: [look.display],
   dress: (p) => look.wrap(p),
 };

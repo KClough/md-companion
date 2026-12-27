@@ -27,8 +27,14 @@
 //     $FF173A (3x 5 bytes): 0-terminated character names in the game's custom character table.
 
 import { u16, u32 } from "../shared/bytes.ts";
-import { readGoal } from "./goals.ts";
+import { reached, readGoal } from "./goals.ts";
+import { DISCOVER } from "./options.ts";
+import type { MapChoices } from "./options.ts";
+import type { StoryView } from "./goals.ts";
+import type { AroundView, CasterView, FightView } from "./battle.ts";
+import type { MapMark, OrdersView, WayView } from "./labyrinth.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import type { SitdCompare } from "./compare.ts";
 
 export const GRID_SIZE = 32;
 export const MAX_FLOOR = 12;
@@ -59,23 +65,25 @@ export const NAME_ADDR = 0x173a;
 export type Facing = "N" | "E" | "S" | "W";
 export const FACING_NAMES: readonly Facing[] = ["N", "E", "S", "W"];
 
+/** The whole layout, or only what was found. */
 export type UnexploredMode = "shown" | "hidden";
 
 /**
- * Single-character cell codes for the 32x32 automap grid (row-major y * 32 + x):
- *   " " hidden (fog of war)
- *   "#" wall (tile & 0x40, including $C0 solid walls and $D3/$DB illusion walls)
- *   "." unvisited walkable floor
+ * Single-character cell codes for the 32x32 automap grid (row-major y * 32 + x). What the player has
+ * neither found nor asked for never has a code of its own (`cellOf`):
+ *   " " not known
+ *   "#" wall, and a secret one until it was walked through
+ *   "." a square not walked; whatever stands there and was not met is not told
  *   "," visited walkable floor
  *   "d" unlocked/open door or exit (Floor 0 (16,31) exit opened at $F852, $8B swinging door, $1E/$1F opened)
- *   "l" locked door ($81 bronze / Dwarf's Key, $82 Rune Key, $83 cell / Cell Key)
+ *   "l" shut door ($81 bronze / Dwarf's Key, $82 Rune Key, $83 cell / Cell Key; a swinging one not yet walked through)
  *   "u" stairs up ($84)
  *   "v" stairs down ($85)
  *   "c" closed chest ($86)
  *   "o" opened chest ($8D)
  *   "p" trap floor / open pit ($07, $08 handled at $898E)
  *   "f" fountain ($8F)
- *   "s" other special tile ($90, $92 false wall, $93, $96, $97, $98, $9B, etc.)
+ *   "s" the Gold and Fairy Fountains and the altars ($90, $98, $96)
  */
 export type CellKind = " " | "#" | "." | "," | "d" | "l" | "u" | "v" | "c" | "o" | "p" | "f" | "s";
 
@@ -141,9 +149,27 @@ export interface PartyView {
   on: boolean;
   gold: number;
   members: MemberView[];
-  /** What to do next (goals.ts). */
+  /** What to do next (goals.ts); "" on the page until the player asks for it. */
   goal: string;
 }
+
+/** What the player has opened with a tap; each is kept. */
+export interface Guide {
+  /** On the map: the way back over squares walked. */
+  back: boolean;
+  /** What to do next, on Goals and Party. */
+  goal: boolean;
+  /** How to reach the goal. */
+  how: boolean;
+  /** What is easily missed. */
+  missed: boolean;
+  /** Where MITHRIL ORE lies. */
+  ores: boolean;
+  /** The Spells page: Pyra's in place of Milo's, and the spells that do no harm. */
+  pyra: boolean;
+  others: boolean;
+}
+export const QUIET: Guide = { back: false, goal: false, how: false, missed: false, ores: false, pyra: false, others: false };
 
 export interface SitdViews {
   on: boolean;
@@ -152,6 +178,23 @@ export interface SitdViews {
   unexplored: UnexploredMode;
   /** The game's look, once a window has shown (gamestyle.ts). */
   gameStyle?: GameStyleView | null;
+  /** What the choice on the console's screen changes, a piece found or a level gained (compare.ts); absent otherwise. */
+  compare?: SitdCompare;
+  guide?: Guide;
+  /** The fight on the console's screen (battle.ts); null when none stands. */
+  fight?: FightView | null;
+  /** Out of a fight: the foes that may come here. */
+  around?: AroundView | null;
+  casters?: CasterView[] | null;
+  story?: StoryView | null;
+  orders?: OrdersView | null;
+  /** Only what the player has switched on (options.ts). */
+  marks?: MapMark[];
+  way?: WayView;
+  /** The way back over squares walked, once asked for. */
+  back?: WayView;
+  /** How the map opens (options.ts). */
+  mapView?: MapChoices["view"];
 }
 
 export const OFF_AUTOMAP: AutomapView = {
@@ -164,7 +207,7 @@ export const OFF_AUTOMAP: AutomapView = {
   cells: "",
   party: null,
   visitedCount: 0,
-  unexplored: "shown",
+  unexplored: "hidden",
 };
 
 export const OFF_PARTY: PartyView = {
@@ -178,7 +221,7 @@ export const OFF: SitdViews = {
   on: false,
   automap: OFF_AUTOMAP,
   party: OFF_PARTY,
-  unexplored: "shown",
+  unexplored: "hidden",
 };
 
 /** Name character codes from the tables at $2DC6 and $CAA3 (SITDDISASM). */
@@ -234,6 +277,41 @@ export function classifyTile(byte: number, visited: boolean): CellKind {
   }
 }
 
+/** Squares that look like a wall and let the party through ($D3, $DB with the Orb of Truth, $92). */
+export const SECRET_WALLS: readonly number[] = [0xd3, 0xdb, 0x92];
+/** Squares a foe stands on until it is beaten; the one at $93 is back at the next visit. */
+export const BARRED: readonly number[] = [0x93, 0x97];
+/** What is only told once the party has faced it from beside it: a shut chest, the fountains and the altars. */
+const MET: readonly number[] = [0x86, 0x8f, 0x90, 0x96, 0x98];
+export const isMet = (tile: number): boolean => MET.includes(tile);
+
+/** How much is known of a square: stood on, beside one stood on, faced from there (met.ts). */
+export interface Known {
+  walked: boolean;
+  beside: boolean;
+  met: boolean;
+}
+
+/**
+ * What the map may say of a square. This is the one place that decides it, so that nothing the player has
+ * neither found nor asked for gets as far as the page: such a square is not known, plain floor or wall.
+ */
+export function cellOf(tile: number, { walked, beside, met }: Known, o: Pick<MapChoices, "layout" | "chests">): CellKind {
+  const chest = tile === 0x86 && (met || o.chests !== "off");
+  if (chest) return "c";
+  if (!walked && !beside && !o.layout) return " ";
+  if (SECRET_WALLS.includes(tile)) return walked ? "," : "#";
+  const kind = classifyTile(tile, walked);
+  if (walked) return kind === "s" ? "," : kind;
+  if (tile === 0x86 || BARRED.includes(tile)) return ".";
+  if (isMet(tile)) return met || o.layout ? kind : ".";
+  // The party cannot step on any other such square: a wall, to it.
+  if (kind === "s") return "#";
+  if (o.layout) return kind;
+  // A hole is found by falling, and which way a door swings by going through.
+  return kind === "p" ? "." : tile === 0x8b ? "l" : kind;
+}
+
 /** True when square (x, y) (1..30) is marked in the game's visited bitmap at $FF1900 (updated at $C854). */
 export function isVisited(ram: Uint8Array, floor: number, x: number, y: number): boolean {
   if (floor < 0 || floor > MAX_FLOOR || x < 1 || x > 30 || y < 1 || y > 30) return false;
@@ -270,7 +348,15 @@ export function inDungeon(ram: Uint8Array): boolean {
   return floor <= MAX_FLOOR && x >= 1 && x <= 30 && y >= 1 && y <= 30;
 }
 
-export function readAutomap(ram: Uint8Array, unexplored: UnexploredMode = "shown"): AutomapView {
+/** The floor's name. One cave floor belongs to two caves: only those the party has been in are named. */
+function floorNameOf(ram: Uint8Array, floor: number): string {
+  if (floor === 10 && !(reached(ram, 9) && reached(ram, 11))) return reached(ram, 11) ? "Cave of Courage" : "Cave of Strength";
+  return FLOOR_NAMES[floor] ?? "Cave";
+}
+
+/** The floor as far as the player has found it, and what `o` adds; `met` is what the party has faced (met.ts). */
+export function readAutomap(ram: Uint8Array, o: MapChoices = DISCOVER, met: ReadonlySet<number> = new Set()): AutomapView {
+  const unexplored: UnexploredMode = o.layout ? "shown" : "hidden";
   if (!inDungeon(ram)) return { ...OFF_AUTOMAP, unexplored };
   const floor = ram[FLOOR_ADDR];
   const px = ram[POS_X_ADDR];
@@ -279,36 +365,33 @@ export function readAutomap(ram: Uint8Array, unexplored: UnexploredMode = "shown
 
   const visited = new Uint8Array(GRID_SIZE * GRID_SIZE);
   const visitedCount = readVisited(ram, floor, visited);
+  const stood = (x: number, y: number) =>
+    x >= 0 && x < GRID_SIZE && y >= 0 && y < GRID_SIZE && (visited[y * GRID_SIZE + x] === 1 || (x === px && y === py));
 
   let cells = "";
   for (let y = 0; y < GRID_SIZE; y++) {
     for (let x = 0; x < GRID_SIZE; x++) {
       const idx = y * GRID_SIZE + x;
-      const v = visited[idx] === 1;
-      if (unexplored === "hidden") {
-        const revealed =
-          v ||
-          (x === px && y === py) ||
-          (x > 0 && (visited[idx - 1] === 1 || (x - 1 === px && y === py))) ||
-          (x + 1 < GRID_SIZE && (visited[idx + 1] === 1 || (x + 1 === px && y === py))) ||
-          (y > 0 && (visited[idx - GRID_SIZE] === 1 || (x === px && y - 1 === py))) ||
-          (y + 1 < GRID_SIZE && (visited[idx + GRID_SIZE] === 1 || (x === px && y + 1 === py)));
-        if (!revealed) {
-          cells += " ";
-          continue;
-        }
-      }
       const byte = ram[MAP_RAM + idx];
       // Floor 0 (16, 31) uses tile $81 for the Labyrinth exit, which the exit check at $F852 opens automatically
       // when standing at (16, 30) facing South without a key (replacing it with $1E).
-      cells += floor === 0 && x === 16 && y === 31 && byte === 0x81 ? "d" : classifyTile(byte, v);
+      const tile = floor === 0 && x === 16 && y === 31 && byte === 0x81 ? 0x1e : byte;
+      cells += cellOf(
+        tile,
+        {
+          walked: stood(x, y),
+          beside: stood(x - 1, y) || stood(x + 1, y) || stood(x, y - 1) || stood(x, y + 1),
+          met: met.has(floor * 1024 + idx),
+        },
+        o,
+      );
     }
   }
 
   return {
     on: true,
     floor,
-    floorName: FLOOR_NAMES[floor] ?? "Cave",
+    floorName: floorNameOf(ram, floor),
     floorNumber: FLOOR_NUMBERS[floor] ?? floor + 1,
     width: GRID_SIZE,
     height: GRID_SIZE,

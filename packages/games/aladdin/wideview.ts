@@ -238,6 +238,7 @@ export class AladdinWideView implements WideViewRules, MapSource {
   readonly movesPanels = true;
   forceConsole = false;
   scene = "console";
+  readonly skipsUnseen = true;
   readonly originX = new Int32Array(2);
   readonly originY = new Int32Array(2);
   readonly scrollX = new Int32Array(2);

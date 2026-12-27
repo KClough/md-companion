@@ -37,12 +37,12 @@ function missionRam(): Uint8Array {
 
 const context = { rom: new Uint8Array(0), store: { get: async () => null, set: async () => {}, keys: async () => [] }, now: () => 0 };
 
-test("Dune has three page panels, the map, Build and Status, with their own companion; the Node host stays", () => {
+test("Dune has five page panels, the map, Build, Status, Goal and Rules, with their own companion; the Node host stays", () => {
   const known = GAMES.find((g) => g.game.id === "dune")!;
   assert.ok(known.pagePanels?.observe);
   assert.deepEqual(
     known.pagePanels.panels.map((p) => p.id),
-    ["map", "build", "status"],
+    ["map", "build", "status", "goal", "rules"],
   );
   assert.ok(known.host);
 });

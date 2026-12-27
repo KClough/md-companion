@@ -1,4 +1,6 @@
 import { u16, u32 } from "../shared/bytes.ts";
+import { read, SHEET } from "./facts.ts";
+import { companion } from "./pages.ts";
 import { panel } from "./panel.ts";
 import { MODE_ADDR, MODE_PLAY, PLAYERS_ADDR } from "./wideview.ts";
 export function status(ram: Uint8Array) {
@@ -10,4 +12,4 @@ export function status(ram: Uint8Array) {
     special: ram[0xff21] === 1 ? "1 police call" : ram[0xff21] + " police calls",
   };
 }
-export const pagePanels = panel(status);
+export const pagePanels = companion(panel(status), status, SHEET, () => read);

@@ -1,0 +1,14 @@
+[package]
+name = "mdarchive"
+version = "0.1.0"
+edition = "2021"
+description = "Reads the saves, saved states, records and settings of earlier versions of MD Companion, and never changes them"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[dev-dependencies]
+# Only the tests write databases, with SQLite itself.
+rusqlite = { version = "0.44", features = ["bundled"] }

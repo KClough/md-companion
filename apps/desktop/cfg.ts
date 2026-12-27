@@ -139,10 +139,8 @@ export function folderPath(cfgDir: string, value: string): string {
   return isAbsolute(value) ? value : resolve(cfgDir, value);
 }
 
-/** Portable launchers and AppImages supply the original location in the environment. */
-export function portableDir(env: NodeJS.ProcessEnv, execPath: string): string {
-  if (env.PORTABLE_EXECUTABLE_DIR) return env.PORTABLE_EXECUTABLE_DIR;
-  if (env.APPIMAGE) return resolve(env.APPIMAGE, "..");
+/** The folder that holds everything: where the program itself lies, whatever a frontend that starts it has in its environment. */
+export function portableDir(execPath: string): string {
   // The Windows program runs from an App folder inside the portable one (beside the small
   // MDCompanion.exe that starts it), so its portable folder is App's parent.
   const dir = resolve(execPath, "..");

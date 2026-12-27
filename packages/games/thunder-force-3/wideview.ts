@@ -60,6 +60,10 @@ export const ADDR_CAM_BY = 0xf17c;
 
 export const ADDR_WEAPONS = 0xf2bc;
 
+/** Gorgon's ground fills the map to its last column, and the boss is met 384 pixels short of it. Its last block came once before, three blocks back. */
+const GORGON = 1;
+const GORGON_REPEAT = 3 * 4;
+
 const CELL_MASK = 0x39ff;
 /** The two bits the game asks for in a block's own entry before a shot may clear it. */
 const BREAKABLE = 0xc000;
@@ -221,6 +225,11 @@ class ThunderForce3WideView implements MapSource, WideViewRules {
 
   tile(layer: number, x: number, y: number): number {
     if (layer === 0) {
+      const past = x - MAX_COLS * 4;
+      if (past >= 0 && u16(this.machine.ram, ADDR_STAGE) === GORGON) {
+        // The ground goes on with the blocks that followed its last one there.
+        return cellA(this.machine.ram, MAX_COLS * 4 - GORGON_REPEAT + (past % GORGON_REPEAT), y);
+      }
       // Columns not drawn yet may still carry marks from an earlier flight through the stage.
       const gone = x >= 0 && x < (this.originX[0] >> 3) + HELD_TO && this.shotAway[(x << 6) | (y & 63)] === 1;
       return gone ? 0 : cellA(this.machine.ram, x, y);

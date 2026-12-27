@@ -199,6 +199,13 @@ export function listZip(bytes: Uint8Array): { name: string; size: number; method
   return readEntries(bytes).map(({ name, size, method, encrypted }) => ({ name, size, method, encrypted }));
 }
 
+/** The names of the files whose contents have this CRC-32, by the archive's own list. */
+export function zipNamesOf(bytes: Uint8Array, crc: number): string[] {
+  return readEntries(bytes)
+    .filter((e) => e.crc === crc)
+    .map((e) => e.name);
+}
+
 /** The entry's packed bytes, after every check that does not need unpacking. */
 function packedData(bytes: Uint8Array, name: string): { entry: Entry; data: Uint8Array } {
   const entry = readEntries(bytes).find((e) => e.name === name);

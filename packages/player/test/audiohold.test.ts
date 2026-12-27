@@ -125,7 +125,10 @@ function slow() {
   };
   return out;
 }
-const later = () => new Promise((done) => setTimeout(done, 200));
+/** 200 ms in short steps, so that a stall of a busy computer cannot end the wait before the slow calls above are through. */
+const later = async () => {
+  for (let i = 0; i < 10; i++) await new Promise((done) => setTimeout(done, 20));
+};
 
 test("play goes on before a slow suspend finishes: the sound ends up running", async () => {
   const { audio, ctx, key } = slow();

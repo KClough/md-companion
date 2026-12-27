@@ -165,7 +165,8 @@ export function areasOf(rom: Uint8Array, map: number): { width: number; height: 
 }
 
 const areas = new WeakMap<Uint8Array, Map<number, ReturnType<typeof areasOf>>>();
-function areasKept(rom: Uint8Array, map: number): ReturnType<typeof areasOf> {
+/** `areasOf`, cached for each map: a look asks for it many times a second. */
+export function areasKept(rom: Uint8Array, map: number): ReturnType<typeof areasOf> {
   let maps = areas.get(rom);
   if (!maps) areas.set(rom, (maps = new Map()));
   if (!maps.has(map)) maps.set(map, areasOf(rom, map));

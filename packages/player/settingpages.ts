@@ -1,4 +1,4 @@
-import { CONSOLE_CHOICES, OFF_ON, PANEL_RIGHT, PANELS, SCALING, SPRITES, UNEXPLORED, ZOOM, ZOOM_STEPS } from "./choices.ts";
+import { CONSOLE_CHOICES, MESSAGES, OFF_ON, PANEL_RIGHT, PANELS, SCALING, SPRITES, UNEXPLORED, ZOOM, ZOOM_STEPS } from "./choices.ts";
 import { padFor } from "./controls.ts";
 import {
   effectChoices,
@@ -15,8 +15,8 @@ import { companionChoices, PANELS_PLACE, SECOND_SCREEN_KEY } from "./menu.ts";
 import type { MenuChoice, MenuItem, MenuPage } from "./menu.ts";
 import { REWIND_CHOICES } from "./rewind.ts";
 import { CPU_SPEEDS, FAST_BUTTON, FAST_SPEEDS, GAME_SPEEDS } from "./speed.ts";
-import { controllerFirst } from "./touch.ts";
-import { tweakRows } from "./tweaks.ts";
+import { controllerFirst, touchOffered } from "./touch.ts";
+import { tweakHint, tweakRows } from "./tweaks.ts";
 import { LAYOUT_NAMES } from "./layouts.ts";
 import { shownLayout } from "./layoutpage.ts";
 import { isDocked } from "./layouts.ts";
@@ -24,10 +24,9 @@ import { pageHelpers } from "./pagekit.ts";
 import type { PageView } from "./pagekit.ts";
 
 /**
- * Display: everything about the screens. The Second screen page first (on a handheld with two
- * screens it is what is opened most), Single screen for the overlay, then how much of the world is
- * shown (View, then Zoom: the two rows of the wider picture, together and above the fold on a
- * short screen), how the picture is drawn (Picture), then the game's own rows under its name.
+ * Display: everything about the screens. How much of the world is shown first (View, then Zoom: the
+ * two rows changed most), then the Second screen page, Single screen for the overlay and Layout, how
+ * the picture is drawn (Picture), then the game's own rows under its name.
  */
 export function displayPage(id: string, v: PageView): MenuPage {
   const { settings, presentMode } = v;
@@ -66,7 +65,32 @@ export function displayPage(id: string, v: PageView): MenuPage {
     id,
     title: "Display",
     items: [
-      secondRow(v),
+      ...view.top,
+      // Zoom belongs to the bigger picture, so a game without one has no Zoom row.
+      ...(v.wideAvailable
+        ? [
+            choice(
+              "zoom",
+              "Zoom",
+              ZOOM,
+              settings.view === "fill"
+                ? `How big each game pixel is. Lower shows more of the map. Auto is ${v.autoZoomNow()}x on this screen.`
+                : "How big each game pixel is. Auto fits the screen, as Scaling says.",
+            ),
+          ]
+        : []),
+      // Only for a game whose status display and boxes the player draws itself (WideViewRules.ownSizePieces).
+      ...(v.state.wideView?.ownSizePieces
+        ? [
+            choice(
+              "hudZoom",
+              "Status and speech size",
+              ZOOM,
+              "How big health, money and speech are in widescreen, apart from Zoom. Auto is one step above Zoom's Auto.",
+            ),
+          ]
+        : []),
+      { ...secondRow(v), group: view.top.length ? "Screens and panels" : undefined },
       ...(v.extraSettings.some((e) => e.page === "single")
         ? [
             {
@@ -78,18 +102,6 @@ export function displayPage(id: string, v: PageView): MenuPage {
           ]
         : []),
       ...layoutRow(v),
-      ...view.top,
-      // Zoom belongs to the bigger picture, so a game without one has no Zoom row.
-      ...(v.wideAvailable
-        ? [
-            choice(
-              "zoom",
-              "Zoom",
-              ZOOM,
-              "How big each game pixel is. Lower shows more of the map. Auto picks a whole number with about 270 lines in view (4x at 1080p).",
-            ),
-          ]
-        : []),
       {
         id: "fullscreen",
         label: "Full screen",
@@ -117,6 +129,18 @@ export function displayPage(id: string, v: PageView): MenuPage {
         "Sprite flicker",
         SPRITES,
         "As the console: the original sprite limit, so crowded lines flicker. Show all: removes the per-line sprite limit, which can reduce flicker.",
+      ),
+      choice(
+        "evenScroll",
+        "Even scrolling",
+        OFF_ON,
+        "For small regular jerks when the game scrolls on a 60 Hz screen at 100% speed. A picture may come a few thousandths of a second early. Game speed and sound stay the same.",
+      ),
+      choice(
+        "messages",
+        "On-screen messages",
+        MESSAGES,
+        "The short lines over the game. Only problems and answers leaves out notes such as Autosaved. Problems are always shown.",
       ),
       ...view.own,
     ],
@@ -191,7 +215,7 @@ function viewRows(v: PageView): { top: MenuItem[]; own: MenuItem[] } {
                 "panelright",
                 "Status bars",
                 PANEL_RIGHT,
-                "Where the status bars sit in the wide view. At the right edge: moved aside, with the map drawn where they were.",
+                "Where the status bars sit in widescreen. At the right edge: moved aside, with the map drawn where they were.",
               ),
             ]
           : []),
@@ -210,7 +234,7 @@ function viewRows(v: PageView): { top: MenuItem[]; own: MenuItem[] } {
   // Moving status bars to the edges is offered only by rules that do it.
   const panelRows: MenuItem[] =
     wideAvailable && state.wideView && state.wideView.movesPanels
-      ? [choice("panels", "Status bars", PANELS, "Where the game's status bars and boxes go in the wide view.")]
+      ? [choice("panels", "Status bars", PANELS, "Where the game's status bars and boxes go in widescreen.")]
       : [];
   // A game with no bigger picture shows it as the console did: only its own rows, if any.
   if (!wideAvailable) return { top: [], own: underGame(extra) };
@@ -233,7 +257,14 @@ export function tweaksRow(v: PageView): MenuItem {
 }
 
 export function tweaksPage(id: string, v: PageView): MenuPage {
-  const { state, houseRules, houseRefused } = v;
+  const { state, settings, houseRules, houseRefused, keyMap, padMap } = v;
+  const touch = touchOffered() && settings.touch !== "off" && navigator.maxTouchPoints > 0;
+  const by = controllerFirst() ? "pad" : touch ? "touch" : "keys";
+  // A picture aid is a row too, with no rule of its own.
+  const hintOf = (row: { id: string; hint: string }) => {
+    const rule = houseRules.find((r) => `house.${r.id}` === row.id);
+    return rule ? tweakHint(rule, keyMap, padMap, by) : row.hint;
+  };
   const { choice, underGame } = pageHelpers(v);
   const rows = tweakRows(houseRules, state.wideView?.aid);
   if (!rows.length) return { id, title: "Tweaks", why: "This game has no Tweaks yet.", items: [] };
@@ -255,7 +286,7 @@ export function tweaksPage(id: string, v: PageView): MenuPage {
           row.id,
           row.label,
           row.choices,
-          houseRefused.has(row.id.slice(6)) ? "Not available for this version of the game." : row.hint,
+          houseRefused.has(row.id.slice(6)) ? "Not available for this version of the game." : hintOf(row),
         ),
         disabled: houseRefused.has(row.id.slice(6)),
       })),
@@ -280,11 +311,11 @@ export function speedRow(v: PageView): MenuItem {
 
 /** The Speed and rewind page (one step into Game): the two hold buttons' settings, game speed, skipping the opening. */
 export function speedPage(id: string, v: PageView): MenuPage {
-  const { game, padMap, keyOf, padThe } = v;
+  const { game, padMap, keyOf } = v;
   const { choice } = pageHelpers(v);
   // A handheld names its buttons only: no keys, no Shift.
   const pad = controllerFirst();
-  const button = (action: string) => (padFor(action, padMap) ? padThe(padFor(action, padMap)) : "");
+  const button = (action: string) => padFor(action, padMap);
   const rewindHow = pad
     ? button("rewind")
       ? `Hold ${button("rewind")} to rewind`

@@ -28,8 +28,11 @@ export type RebindResult = { ok: true; changed: boolean; swapped: (Place & { cod
 const copy = (slots: Slots): Slots => Object.fromEntries(Object.entries(slots).map(([action, codes]) => [action, codes.slice()]));
 
 export class Keymap {
-  readonly defaults: Slots;
+  defaults: Slots;
   private slots: Slots;
+  /** The places as last loaded or reset, and the actions that stood in what was loaded: what is still as loaded is the player's choice only if it stood there. */
+  private loaded: Slots;
+  private chosen = new Set<string>();
   private byCode = new Map<string, Place>();
   /** Each action's codes without the empty places, made again on every change (read every frame for the controller). */
   private byAction = new Map<string, readonly string[]>();
@@ -39,6 +42,7 @@ export class Keymap {
   constructor(defaults: Slots, options: KeymapOptions = {}) {
     this.defaults = copy(defaults);
     this.slots = copy(defaults);
+    this.loaded = copy(defaults);
     this.reserved = options.reserved ?? {};
     this.valid = options.valid ?? ((code) => code.length > 0);
     this.index();
@@ -118,6 +122,8 @@ export class Keymap {
   /** Everything back to the defaults. */
   reset(): void {
     this.slots = copy(this.defaults);
+    this.loaded = copy(this.defaults);
+    this.chosen.clear();
     this.index();
   }
 
@@ -125,12 +131,31 @@ export class Keymap {
     return Object.keys(this.differences()).length === 0;
   }
 
-  /** Only the actions whose places differ from the defaults. */
+  /** Puts other places among the defaults (a tweak switched on or off). What the player chose or cleared stays, as if stored and loaded again. */
+  setDefaults(defaults: Slots): void {
+    const chosen = this.save();
+    this.defaults = copy(defaults);
+    this.load(chosen);
+  }
+
+  /** A second mapping with `own` in place of some of these defaults, and the player's same choices. */
+  over(own: Slots): Keymap {
+    const map = new Keymap({ ...this.defaults, ...own }, { reserved: this.reserved, valid: this.valid });
+    map.load(this.save());
+    return map;
+  }
+
+  /**
+   * What the player chose: the actions changed since loading that differ from the defaults, and those
+   * loaded and left alone, even where they equal these defaults. What is stored serves every game, and
+   * another game's defaults may differ. A place that only gave way to a stored one (`load`) is not a choice.
+   */
   differences(): Slots {
     const out: Slots = {};
     for (const action of this.actions()) {
       const now = this.slots[action];
-      if (now.some((code, i) => code !== this.defaults[action][i])) out[action] = now.slice();
+      const differs = (from: Slots) => now.some((code, i) => code !== from[action][i]);
+      if (differs(this.loaded) ? differs(this.defaults) : this.chosen.has(action)) out[action] = now.slice();
     }
     return out;
   }
@@ -166,6 +191,7 @@ export class Keymap {
       const value = given[action];
       if (!Array.isArray(value)) continue;
       touched.push(action);
+      if (value.some(usable)) this.chosen.add(action);
       this.slots[action] = this.defaults[action].map((fallback, i) => (usable(value[i]) ? value[i] : fallback));
     }
     // The stored actions first: they hold what the player chose.
@@ -178,6 +204,7 @@ export class Keymap {
         return code;
       });
     }
+    this.loaded = copy(this.slots);
     this.index();
   }
 }
@@ -233,19 +260,23 @@ export function keyLabel(code: string): string {
   return code;
 }
 
+/**
+ * The one list of what a controller's buttons are called, everywhere in the app: the names that stand on a handheld and on
+ * most pads. (The page does not tell one make of pad from another, so an Xbox pad's View, LB and LT have these names too.)
+ */
 const PAD_NAMES: Record<string, string> = {
   "0": "A",
   "1": "B",
   "2": "X",
   "3": "Y",
-  "4": "Left shoulder",
-  "5": "Right shoulder",
-  "6": "Left trigger",
-  "7": "Right trigger",
-  "8": "View / Back",
+  "4": "L1",
+  "5": "R1",
+  "6": "L2",
+  "7": "R2",
+  "8": "Select",
   "9": "Start",
-  "10": "Left stick press",
-  "11": "Right stick press",
+  "10": "L3",
+  "11": "R3",
   "12": "D-pad up",
   "13": "D-pad down",
   "14": "D-pad left",
@@ -253,7 +284,7 @@ const PAD_NAMES: Record<string, string> = {
   "16": "Guide",
 };
 
-/** A controller button of the browser's standard mapping, by number, named as on an Xbox pad; "" is nothing. */
+/** A controller button of the browser's standard mapping, by number, as PAD_NAMES has it; "" is nothing. */
 export function padButtonLabel(code: string | number): string {
   const key = String(code);
   if (key === "") return "";

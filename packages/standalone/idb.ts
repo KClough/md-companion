@@ -23,8 +23,12 @@ export async function openStore(): Promise<KeyStore> {
       const v = (await done(table("readonly").get(key))) as Entry | undefined;
       return v ? { bytes: new Uint8Array(v.bytes), savedAt: v.savedAt } : null;
     },
+    async has(key: string): Promise<boolean> {
+      return (await done(table("readonly").count(key))) > 0;
+    },
     async set(key: string, bytes: Uint8Array, savedAt?: number): Promise<void> {
-      const tx = db.transaction(TABLE, "readwrite");
+      // What puts an import back (safeimport.ts) must be on the disk itself before a save is replaced.
+      const tx = db.transaction(TABLE, "readwrite", { durability: key.startsWith("import/") ? "strict" : "default" });
       tx.objectStore(TABLE).put({ bytes: bytes.slice(), savedAt: savedAt ?? Date.now() }, key);
       await new Promise<void>((ok, fail) => {
         tx.oncomplete = () => ok();

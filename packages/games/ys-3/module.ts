@@ -6,6 +6,8 @@
 // one Data Crystal names at ROM $A7A (notes page, address only; the bytes below were read from
 // the fan retranslation, which keeps that routine).
 
+import { areasWatch } from "./areas.ts";
+import { ysStyleWatch } from "./gamestyle.ts";
 import { wideView } from "./wideview.ts";
 import type { GameModule } from "../../machine/src/game.ts";
 import { ys3 } from "../catalogue/games.ts";
@@ -28,5 +30,16 @@ const facts: CartridgeFacts = {
 export const game: GameModule = {
   ...ys3,
   wideView,
+  watch: (machine, sink) => {
+    const watches = [ysStyleWatch(machine, sink), areasWatch(machine, sink)];
+    return {
+      reset() {
+        for (const w of watches) w.reset();
+      },
+      afterFrame() {
+        for (const w of watches) w.afterFrame();
+      },
+    };
+  },
   identify: (rom) => identifyCartridge(facts, rom),
 };

@@ -19,8 +19,8 @@ import { HzPanelObserver, watch } from "../artmap.ts";
 import type { HzPageViews } from "../artmap.ts";
 import { statusLayout } from "../companion/pagepanels.ts";
 import { game } from "../module.ts";
-import { MORE_INCOME, MORE_MONEY } from "../houserules.ts";
-import { writePatch } from "../../../machine/src/patch.ts";
+import { HOUSE_RULES, MORE_INCOME, MORE_MONEY } from "../houserules.ts";
+import { patchFits, writePatch } from "../../../machine/src/patch.ts";
 import { u16 } from "../../shared/bytes.ts";
 import { BLOCKS, LAYOUT, MECHS, OFF, POSTS, UNIT_COUNT, WORLD, inBattle, mapCell, readViews } from "../panels.ts";
 
@@ -75,11 +75,13 @@ test("a map cell is its block's name-table word, palette line 0 and no priority"
 });
 
 const NO_TOUCH = { shop: [], busy: false, note: "" };
+const NO_FIGURES = { figures: [], edge: { harm: 1, hq: 1 }, computer: true, purse: false, explain: false };
 
 test("the Status panel's rows: both sides, low bars marked, the carried unit", () => {
-  assert.deepEqual(statusLayout({ ...OFF, art: { on: false, key: "", storeKey: "", storeReady: false }, touch: NO_TOUCH }), {
+  assert.deepEqual(statusLayout({ ...OFF, art: { on: false, key: "", storeKey: "", storeReady: false }, touch: NO_TOUCH, ...NO_FIGURES }), {
     rows: [],
     notes: ["Shown during a battle."],
+    purse: null,
   });
   const side = {
     armour: 256,
@@ -93,12 +95,14 @@ test("the Status panel's rows: both sides, low bars marked, the carried unit", (
     units: 3,
     production: "building" as const,
     building: { type: "TAX-52", order: "Patrol" },
+    seconds: 6,
     last: null,
     x: 0,
     y: 0,
   };
   const view: HzPageViews = {
     ...OFF,
+    ...NO_FIGURES,
     touch: NO_TOUCH,
     on: true,
     sides: [side, { ...side, destroyed: true, armour: 0, production: "none", building: null }],
@@ -111,7 +115,7 @@ test("the Status panel's rows: both sides, low bars marked, the carried unit", (
   assert.deepEqual(row("Armour").low, [false, true]);
   assert.deepEqual(row("Ammo").low, [true, true]);
   assert.deepEqual(row("Money").cells, ["10440G", "10440G"]);
-  assert.deepEqual(row("Building").cells, ["TAX-52", "Nothing"]);
+  assert.deepEqual(row("Building").cells, ["TAX-52, 6s", "Nothing"]);
   assert.deepEqual(l.notes, ["Carrying: AMR-51D (Stand and aim)"]);
 });
 
@@ -124,6 +128,18 @@ const loaded = (name: string) => {
   return m;
 };
 const needs = (name: string) => (!rom ? "no Herzog Zwei ROM" : !existsSync(state(name)) ? `no saved state ${name}` : false);
+
+const japan = findGames()
+  .find((g) => g.known.game.id === game.id)
+  ?.copies?.find((c) => c.version.startsWith("Japan"))?.path;
+test("the Japanese cartridge is known, on its own console, and both Tweaks find their place", {
+  skip: japan ? false : "no Japanese Herzog Zwei",
+}, () => {
+  const own = cartridgeImage(new Uint8Array(readFileSync(japan!)));
+  assert.equal(game.identify(own).support, "supported");
+  assert.equal(game.region?.(own), "japan");
+  for (const rule of HOUSE_RULES) assert.ok(patchFits(own, rule.patchFor?.(own) ?? rule.patch), rule.id);
+});
 
 test("the bot reaches a one-player battle from power-on by buttons", { skip: !rom ? "no Herzog Zwei ROM" : false }, () => {
   const m = new Genesis(rom!, { sound: true });

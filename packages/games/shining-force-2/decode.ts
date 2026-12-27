@@ -239,7 +239,7 @@ export function party(ram: Uint8Array): Member[] {
 }
 
 /** An entity's map square (with fractions while it moves), or null when it is parked off the map. */
-function entitySquare(ram: Uint8Array, entity: number): { x: number; y: number } | null {
+export function entitySquare(ram: Uint8Array, entity: number): { x: number; y: number } | null {
   const a = entity === ENTITY_COUNT ? MAP.cursor.addr : MAP.entities.addr + entity * ENTITY_SIZE;
   const x = u16(ram, a + ENTITY.x) / UNITS_PER_BLOCK;
   const y = u16(ram, a + ENTITY.y) / UNITS_PER_BLOCK;

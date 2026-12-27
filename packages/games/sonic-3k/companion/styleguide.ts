@@ -11,7 +11,7 @@ export const STYLE_GUIDE: StyleGuideData = {
   presses: [[120, ""]],
   roles: {
     body: { scale: "body", where: "Counter labels", sample: [["RINGS"], ["LIVES"]] },
-    small: { scale: "small", where: "The map's key", sample: [["WHITE: YOU  GOLD: RINGS"]] },
+    small: { scale: "body", where: "The map's key", sample: [["WHITE: YOU  GOLD: RINGS"]] },
     heading: { scale: "head", where: "The act's name", sample: [["ANGEL ISLAND ACT 1"]] },
     figures: { scale: "large", where: "Counter figures", sample: [["1:05"], ["42"]] },
     tab: { scale: "body", where: "Panel names", sample: [["STATUS"]] },

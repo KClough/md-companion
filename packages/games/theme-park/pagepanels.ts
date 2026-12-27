@@ -5,15 +5,18 @@ import { el } from "../shared/dom.ts";
 import { drewAlready } from "../shared/panelfit.ts";
 import { park, type Park } from "./park.ts";
 import { look } from "./companion/panelstyle.ts";
+import { follow, guidePanels, guideStyle } from "./guidepanels.ts";
 
 const style =
   mapStyle +
+  guideStyle +
   `
 .tp-board{height:100%;box-sizing:border-box;overflow:auto;line-height:1.3;font-size:calc(var(--mm)*4.5);font-variant-numeric:tabular-nums}
 .tp-board h3{margin:0 0 .4em;color:#f6ce67;font-size:1.25em}
 .tp-row{display:flex;gap:.25em 1em;justify-content:space-between;flex-wrap:wrap;padding:.24em .1em;border-bottom:1px solid #ffffff26}
 .tp-row span{color:#bbc9db}
 .tp-row b{color:#92e4ca}
+.tp-wear{flex-basis:100%}
 .tp-board p{margin:.65em 0;color:#bbc9db;font-size:.92em}
 .tp-board.tp-small{font-size:calc(var(--mm)*4)}
 .tp-small .tp-row{display:grid;gap:0}
@@ -60,11 +63,18 @@ function panel(id: string, title: string): PagePanel<TpViews> {
       }
       const rides = id === "rides";
       const bank = id === "bank";
+      const wear = rides ? (views.guide?.rides ?? []) : [];
       const rows = p ? (rides ? rideRows(p) : bank ? bankRows(p) : figures(p)) : [];
       if (p && id === "park") rows.push(["Admissions", number(p.admissions)], ["Staff", number(p.staff)]);
       const map = id === "park" && !!box.dataset.map && !!p;
       box.classList.toggle("tp-overview", map);
-      if (drewAlready(box, [p?.open, rows, rides || map ? p?.cursor : null, map ? [p?.plan, p?.canPan, box.dataset.hidden] : null], size))
+      if (
+        drewAlready(
+          box,
+          [p?.open, rows, wear, rides || map ? p?.cursor : null, map ? [p?.plan, p?.canPan, box.dataset.hidden] : null],
+          size,
+        )
+      )
         return;
       if (map) {
         drawParkMap(box, p, size, tools);
@@ -79,9 +89,18 @@ function panel(id: string, title: string): PagePanel<TpViews> {
       const title = el("h3", "", heading);
       if (id === "park") toggleMap(box, title, tools);
       box.replaceChildren(title);
-      for (const [label, value] of rows) {
+      for (const [i, [label, value]] of rows.entries()) {
         const line = el("div", "tp-row");
         line.append(el("span", "", label), el("b", "", value));
+        const w = wear[i];
+        if (w)
+          line.append(
+            el(
+              "div",
+              `tp-wear${w.left <= 6 && !w.mending ? " tg-bad" : ""}`,
+              `Wear ${w.wear} of ${w.end}. ${w.mending ? "A mechanic is on it." : `About ${w.left} ${w.left === 1 ? "turn" : "turns"} until it blows up.`}`,
+            ),
+          );
         box.append(line);
       }
       if (!small && !bank) {
@@ -100,7 +119,8 @@ export const pagePanels: PagePanels<TpViews> = {
   views: () => (r) => ({ park: park(r) }),
   oneScreenTabs: {},
   style: style + look.css,
-  panels: [panel("park", "Park"), panel("rides", "Rides"), panel("bank", "Bank")].map((p) => look.wrap(p)),
+  panels: [panel("park", "Park"), panel("rides", "Rides"), panel("bank", "Bank"), ...guidePanels].map((p) => look.wrap(p)),
+  follow,
   margin: look.wrap(panel("dashboard", "Dashboard")),
   dress: (p) => look.wrap(p),
   displaySettings: [look.display],

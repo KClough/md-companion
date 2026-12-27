@@ -7,6 +7,9 @@
 // no ROM bytes, no save contents and no folder paths (a path in a log line keeps only its file
 // name). Its cost: one call a second (`second`), a line per event, nothing per frame.
 
+import { LONG_GAP_MS, perSecond } from "./speed.ts";
+import type { Pictures } from "./speed.ts";
+
 /** At most this many events are kept; the oldest go first, and are counted. */
 export const MAX_EVENTS = 200;
 /** At most this many (game, view, zoom, picture size) buckets; seconds past that are counted under "other". */
@@ -21,6 +24,8 @@ export const LOG_LINES = 100;
 export const MAX_REPORT = 32 * 1024;
 /** The renderer is timed on one frame in this many, so timing it costs next to nothing. */
 export const RENDER_SAMPLE_EVERY = 30;
+/** The GPU is waited for on one frame in this many. Seldom, as the whole wait falls in that one frame. */
+export const WAIT_SAMPLE_EVERY = 600;
 
 /** What the player measured over one second of play. */
 export interface SecondSample {
@@ -45,6 +50,10 @@ export interface SecondSample {
   frame: number;
   /** Where the game was, as the page can tell cheaply (scene, scroll values); "" if nothing. */
   place: string;
+  /** Pictures shown, held and skipped in that second, and its real length. */
+  pictures: Pictures;
+  /** The Even scrolling setting: seconds with it and without it go to separate buckets. */
+  even: boolean;
   /** True when the game stood still for part of the second (paused, menu, hidden page): not counted as slow. */
   stood: boolean;
 }
@@ -53,7 +62,7 @@ interface Bucket {
   key: string;
   seconds: number;
   frames: number;
-  /** The fewest frames in one counted second. */
+  /** The lowest rate in one counted second, in whole frames. */
   worstFps: number;
   workMs: number;
   drawMs: number;
@@ -61,6 +70,7 @@ interface Bucket {
   renderMs: number;
   renderFrames: number;
   worstMs: number;
+  pictures: Pictures;
 }
 
 interface Mark {
@@ -86,20 +96,29 @@ export function errorLine(message: string, stack?: string | null): string {
       }
     }
   }
-  return clip(where ? `${first} | ${scrubPaths(where)}` : first, 240);
+  return clip(scrubPaths(where ? `${first} | ${where}` : first), 240);
 }
 
-/** A line with every folder path cut down to its last part (a file name stays, its folders go). */
+/**
+ * A line without folder names: a path is cut down to its file name, and to nothing where its end is not
+ * plainly a file (a folder may be named after a person). A path may hold spaces, so everything up to the
+ * last slash before a `"`, `|`, `<`, `>` or the line's end goes with it: too much rather than too little.
+ * Web addresses and this app's own `/save/...` ones stay.
+ */
 export function scrubPaths(line: string): string {
-  return line
-    .replace(/\b[A-Za-z]:[\\/][^\s"'|()<>]*/g, (path) => `…/${lastPart(path)}`)
-    .replace(
-      /(^|[\s"'(=])(?:file:\/\/)?\/(?:storage|sdcard|home|Users|data|mnt|tmp|var)\/[^\s"'|()<>]*/g,
-      (match, lead: string) => `${lead}…/${lastPart(match)}`,
-    );
+  return line.replace(FOLDER_PATH, (all, lead: string, path: string) => {
+    if (APP_ADDRESS.test(path)) return all;
+    const [, name = "", rest] =
+      /^.*[\\/]([^\s\\/'()]+\.(?:[cm]?js|ts|json|html|css|png|bin|cfg|txt|log|md|gen|smd|sgd|68k|zip|7z|exe)(?![A-Za-z0-9]))?(.*)$/i.exec(
+        path,
+      )!;
+    return `${lead}…${name ? `/${name}${scrubPaths(rest)}` : /\s*$/.exec(path)![0]}`;
+  });
 }
 
-const lastPart = (path: string): string => path.split(/[\\/]/).filter(Boolean).pop() ?? "";
+// A drive letter, a network share, file://, or a slash that starts a word.
+const FOLDER_PATH = /(^|[^A-Za-z0-9/\\.…])((?:file:\/\/|[A-Za-z]:[\\/]|\\\\[^\s\\]|\/[^\s/])[^"|<>\r\n]*)/g;
+const APP_ADDRESS = /^\/(?:log|rom|save(?:\/[a-z]+\d*)?|companion\/[a-z]+)(?:[\s,)][^\\/]*)?$/;
 const clip = (text: string, most: number): string => (text.length > most ? `${text.slice(0, most - 1)}…` : text);
 const fixed = (n: number, places = 2): string => (Number.isFinite(n) ? n.toFixed(places) : "-");
 
@@ -161,12 +180,15 @@ export class TestReport {
   /** One second of play: added to its bucket, and to the ring that marks copy. */
   second(s: SecondSample): void {
     const perFrame = s.frames ? (s.workMs + s.drawMs) / s.frames : 0;
-    const line = `f${s.frame} ${s.frames} fps, mean ${fixed(perFrame)} ms, worst ${fixed(s.worstMs)} ms${s.stood ? " (stood still part of it)" : ""} | ${s.view} ${s.zoom} ${s.size}${s.place ? ` | ${s.place}` : ""}`;
+    const p = s.pictures;
+    // Around a pause the count covers only part of the second, so the number of frames is given as it is.
+    const fps = s.stood ? s.frames : Math.round(perSecond(s.frames, p.lengthMs));
+    const line = `f${s.frame} ${fps} fps, held ${p.held}, skipped ${p.skipped} + ${p.skippedLong}, longest gap ${fixed(p.longestGap, 0)} ms, mean ${fixed(perFrame)} ms, worst ${fixed(s.worstMs)} ms${s.stood ? " (stood still part of it)" : ""} | ${s.view} ${s.zoom} ${s.size}${s.place ? ` | ${s.place}` : ""}`;
     this.ring[this.ringAt] = line;
     this.ringAt = (this.ringAt + 1) % MARK_SECONDS;
     if (this.ringFilled < MARK_SECONDS) this.ringFilled++;
     if (s.stood || s.frames === 0) return; // a paused or hidden second says nothing of speed
-    const key = `${s.game} | ${s.view} | zoom ${s.zoom} | ${s.size}`;
+    const key = `${s.game} | ${s.view} | zoom ${s.zoom} | ${s.size}${s.even ? " | even scrolling" : ""}`;
     let b = this.buckets.get(key);
     if (!b) {
       if (this.buckets.size >= MAX_BUCKETS) b = this.other ??= TestReport.bucket("(other buckets)");
@@ -177,17 +199,37 @@ export class TestReport {
     }
     b.seconds++;
     b.frames += s.frames;
-    b.worstFps = Math.min(b.worstFps, s.frames);
+    b.worstFps = Math.min(b.worstFps, fps);
     b.workMs += s.workMs;
     b.drawMs += s.drawMs;
     b.draws += s.draws;
     b.renderMs += s.renderMs;
     b.renderFrames += s.renderFrames;
     b.worstMs = Math.max(b.worstMs, s.worstMs);
+    b.pictures.lengthMs += p.lengthMs;
+    b.pictures.ticks += p.ticks;
+    b.pictures.shown += p.shown;
+    b.pictures.held += p.held;
+    b.pictures.skipped += p.skipped;
+    b.pictures.skippedLong += p.skippedLong;
+    b.pictures.longestGap = Math.max(b.pictures.longestGap, p.longestGap);
   }
 
   private static bucket(key: string): Bucket {
-    return { key, seconds: 0, frames: 0, worstFps: Infinity, workMs: 0, drawMs: 0, draws: 0, renderMs: 0, renderFrames: 0, worstMs: 0 };
+    const pictures = { lengthMs: 0, ticks: 0, game: 0, shown: 0, held: 0, skipped: 0, skippedLong: 0, longestGap: 0 };
+    return {
+      key,
+      seconds: 0,
+      frames: 0,
+      worstFps: Infinity,
+      workMs: 0,
+      drawMs: 0,
+      draws: 0,
+      renderMs: 0,
+      renderFrames: 0,
+      worstMs: 0,
+      pictures,
+    };
   }
 
   /**
@@ -229,7 +271,8 @@ export class TestReport {
     const lines: string[] = [];
     lines.push(
       "MD COMPANION TEST REPORT",
-      `Saved: ${when.toString()}`,
+      // The clock's time without its zone, which would tell where the player lives.
+      `Saved: ${new Date(when.getTime() - when.getTimezoneOffset() * 60_000).toISOString().slice(0, 19).replace("T", " ")}`,
       `Covers: ${fixed((this.now() - this.started) / 1000, 0)} s since the page started`,
       "",
     );
@@ -243,12 +286,24 @@ export class TestReport {
     const all = [...this.buckets.values(), ...(this.other ? [this.other] : [])];
     if (!all.length) lines.push("(no counted seconds yet)");
     for (const b of all) {
-      const fps = b.seconds ? b.frames / b.seconds : 0;
+      const fps = perSecond(b.frames, b.pictures.lengthMs);
       const work = b.frames ? b.workMs / b.frames : 0;
       const draw = b.draws ? b.drawMs / b.draws : 0;
       const rend = b.renderFrames ? fixed(b.renderMs / b.renderFrames) : "-";
       lines.push(
         `${b.seconds} | ${fixed(fps, 1)} / ${b.worstFps === Infinity ? "-" : b.worstFps} | ${fixed(work)}, ${fixed(draw)}, ${rend} | ${fixed(b.worstMs, 1)} | ${b.key}`,
+      );
+    }
+    lines.push("");
+    lines.push("== Pictures by setting (a row for each row above, in the same order)");
+    lines.push("Held and skipped are normal for a 50 Hz game or a screen above 60 Hz.");
+    lines.push(
+      `refreshes a second | shown a second | held | skipped: at an ordinary refresh, after a gap of ${LONG_GAP_MS} ms or more | longest gap ms`,
+    );
+    if (!all.length) lines.push("(no counted seconds yet)");
+    for (const { pictures: p } of all) {
+      lines.push(
+        `${fixed(perSecond(p.ticks, p.lengthMs), 1)} | ${fixed(perSecond(p.shown, p.lengthMs), 1)} | ${p.held} | ${p.skipped}, ${p.skippedLong} | ${fixed(p.longestGap, 0)}`,
       );
     }
     lines.push("");
@@ -275,7 +330,7 @@ export class TestReport {
   }
 }
 
-/** What the Android app's bridge may offer for the report (apps/android MainActivity.Bridge); every part optional. */
+/** What the Android app's bridge may offer for the report ; every part optional. */
 export interface ReportBridge {
   saveTextFile?(name: string, text: string): void;
   appVersion?(): string;

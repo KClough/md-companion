@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 import { layerSettings } from "../../standalone/overlayer.ts";
 import { ALL_GAMES } from "../index.ts";
 import {
+  footKeys,
   isSection,
   MenuNav,
   OVER_PAUSE_KEY,
@@ -20,9 +21,12 @@ import {
   SUBPAGES,
 } from "../../player/menu.ts";
 import type { MenuPage } from "../../player/menu.ts";
+import { controlsBinding } from "../../player/bindings.ts";
+import { newKeyMap, newPadMap } from "../../player/controls.ts";
 import { menuControl } from "../../player/menucontrol.ts";
+import { newInputState } from "../../player/state.ts";
+import { STYLE } from "../../player/style.ts";
 import type { MenuItem } from "../../player/menu.ts";
-import { readFileSync } from "node:fs";
 import { menuPage } from "../../player/pages.ts";
 import type { PageView } from "../../player/pages.ts";
 import { playerSettings } from "../../player/settings.ts";
@@ -67,6 +71,7 @@ function viewOf(game: GameModule, extra: ExtraSetting[] = [], wideView: object |
     quickView: null,
     present: null,
     presentMode: () => "css",
+    autoZoomNow: () => 4,
     report: {},
     asking: null,
     atTitle: () => false,
@@ -80,7 +85,6 @@ function viewOf(game: GameModule, extra: ExtraSetting[] = [], wideView: object |
     keyMap: new Keymap({}),
     padMap: new Keymap({}),
     keyOf: () => "F5",
-    padThe: (label: string) => label,
     bindRow: () => ({ id: "", label: "", kind: "action" }),
   } as unknown as PageView;
 }
@@ -133,13 +137,14 @@ test("four sections in a fixed order, stepped round the ends; Save states and Tw
 function gameFit(items: MenuItem[], width: number, height: number): { rows: number; room: number } {
   const line = 1.33;
   if (height <= 520) {
-    // Font 15 px. Rows 2.1em; a choice row's arrows 38 px tall (max(38px, 1.7em)) plus 3 px padding and
-    // a 1 px border each side; a picture 2.5em; headings and the list of buttons not shown.
-    const font = 15;
-    const row = (i: MenuItem) => Math.max(2.1 * font, (i.kind === "choice" ? 38 : i.thumb !== undefined ? 2.5 * font : line * font) + 8);
-    const hint = 2 + Math.max(2.6 * 0.85 * font, 2 * line * 0.85 * font + 3);
-    // Card padding 4 and border 1 (each side), head 36 (tabs and close 2.1em, padding 2 + 2), bar 3 + 2.1em.
-    const room = height - (8 + 2 + 36 + hint + 3 + 2.1 * font);
+    // A handheld (.sfp-held): font 4.16% of the height. Rows 1.9em; a choice row's arrows 38 px tall plus 2 px
+    // padding and a 1 px border each side; a picture 2.5em; headings not shown, the list of buttons beside the leaving buttons.
+    const font = Math.max(15, 0.0416 * height);
+    const row = (i: MenuItem) =>
+      Math.max(1.9 * font, Math.max(i.kind === "choice" ? 38 : 0, i.thumb !== undefined ? 2.5 * font : 0, line * font) + 6);
+    const hint = 2 + Math.max(2.6 * font, 2 * 1.2 * font + 3);
+    // Card padding 4 and border 1 (each side), head 1.9em and padding 2 + 2, bar 3 + 1.9em.
+    const room = height - (8 + 2 + 1.9 * font + 4 + hint + 3 + 1.9 * font);
     return { rows: items.reduce((sum, i) => sum + row(i), 0), room };
   }
   // A 720-line window: font 16 px (clamp(16px, 1.55vmin, 22px)), rows max(40px, 2.5em), headings
@@ -153,28 +158,32 @@ function gameFit(items: MenuItem[], width: number, height: number): { rows: numb
     );
   const heading = 0.78 * font * (0.6 + 0.2 + line);
   const hint = 8 + Math.max(2.6 * 0.85 * font, 2 * line * 0.85 * font + 9);
-  // The list of buttons: one line of keys, 0.78em, padding 6 + 4, a key 0.86em high plus 3 px of border.
-  const legend = 10 + Math.max(line * 0.78 * font, line * 0.86 * 0.78 * font + 3);
-  // Overlay padding 12 and card padding 10 and border 1 (each side), head max(48, 40 + 10), bar 8 + 40.
-  const room = height - (24 + 20 + 2 + Math.max(48, 40 + 10) + hint + 48 + legend);
+  // Overlay padding 12 and card padding 10 and border 1 (each side), head max(48, 40 + 10), bar 8 + 40 (the list of buttons is in it).
+  const room = height - (24 + 20 + 2 + Math.max(48, 40 + 10) + hint + 48);
   return { rows: items.reduce((sum, i) => sum + row(i) + (i.group ? heading : 0), 0), room };
 }
 
-test("the Game page shows Resume to Tweaks without scrolling on the Duo's top screen (833 x 469) and in a 1280 x 720 window", (t) => {
-  const css = readFileSync(new URL("../../player/style.ts", import.meta.url), "utf8");
+test("the Game page shows Resume to All states and the Undo row on the Duo's top screen (833 x 469), and all to Tweaks in a 1280 x 720 window, without scrolling", (t) => {
+  const css = STYLE;
   for (const rule of [
     ".sfp-card { font-size: clamp(16px, 1.55vmin, 22px);",
     ".sfp-item { display: flex; align-items: center; gap: 10px; min-height: max(46px, 2.9em); padding: 3px 12px; border-radius: 9px; border: 1px solid transparent;",
     ".sfp-arrow { width: max(36px, 1.6em); height: max(38px, 1.7em);",
     ".sfp-thumb { width: 4em; height: 2.5em;",
-    ".sfp-hintline { min-height: 3.4em; padding: 8px 12px 0; margin-top: 8px; border-top: 1px solid #232838; color: #8f97a8; font-size: 0.85em; }",
+    ".sfp-hintline { min-height: 3.4em; padding: 8px 12px 0; margin-top: 8px; border-top: 1px solid #232838; color: #d5d9e2; font-size: 0.85em; }",
     ".sfp-group { display: flex; align-items: flex-end; gap: 10px; padding: 0.9em 12px 0.2em; color: #7f8799; font-size: 0.78em;",
-    ".sfp-legend { display: flex; flex-wrap: wrap; gap: 4px 16px; padding: 6px 12px 4px; color: #7f8799; font-size: 0.78em; }",
+    ".sfp-held.sfp-card { font-size: max(15px, 4.16vh); }",
+    ".sfp-card.sfp-card { font-size: 24px; }",
+    ".sfp-held.sfp-paged { width: min(45em, 100%); height: 100%; }",
+    ".sfp-held .sfp-item { min-height: 1.9em; padding: 2px 12px; }",
+    ".sfp-held .sfp-tab, .sfp-held .sfp-leavebtn { min-height: 1.9em; }",
+    ".sfp-held .sfp-arrow { height: 38px; }",
+    ".sfp-held .sfp-hintline { font-size: 1em; line-height: 1.2; min-height: 2.6em; }",
     ".sfp-head { display: flex; align-items: center; gap: 4px; padding: 2px 4px 8px; min-height: 48px; }",
     ".sfp-leave { flex: none; display: flex; gap: 8px; padding-top: 8px; }",
     ".sfp-overlay { position: fixed; inset: 0; z-index: 1000; background: #05070cc4; display: flex; align-items: center; justify-content: center; padding: 12px; }",
     "@media (max-height: 800px) { .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: max(40px, 2.5em); } .sfp-group { padding-top: 0.6em; } .sfp-hintline { min-height: 2.6em; } }",
-    "@media (max-height: 520px) { .sfp-overlay { padding: 0 6px; } .sfp-card { font-size: 15px; padding: 4px; } .sfp-head { min-height: 36px; padding-bottom: 2px; } .sfp-back { width: 2.1em; height: 2.1em; } .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: 2.1em; } .sfp-leave { padding-top: 3px; } .sfp-hintline { min-height: 2.6em; padding-top: 2px; margin-top: 2px; } .sfp-group:not(.sfp-bindgroup), .sfp-legend { display: none; } }",
+    "@media (max-height: 520px) { .sfp-overlay { padding: 0 6px; } .sfp-card { font-size: 15px; padding: 4px; } .sfp-head { min-height: 36px; padding-bottom: 2px; } .sfp-back { width: 2.1em; height: 2.1em; } .sfp-item, .sfp-tab, .sfp-leavebtn { min-height: 2.1em; } .sfp-leave { padding-top: 3px; } .sfp-hintline { min-height: 2.6em; padding-top: 2px; margin-top: 2px; } .sfp-group:not(.sfp-bindgroup) { display: none; } }",
   ])
     assert.ok(css.includes(rule), `style.ts no longer has: ${rule}`);
   // The most the page holds above the leaving bar in play: an Undo row, a Tweaks row, the game's own row after it.
@@ -195,10 +204,78 @@ test("the Game page shows Resume to Tweaks without scrolling on the Duo's top sc
     [833, 469],
     [1280, 720],
   ]) {
-    const fit = gameFit(upToTweaks, w, h);
-    t.diagnostic(`${w} x ${h}: Resume to Tweaks ${fit.rows.toFixed(1)} px of ${fit.room.toFixed(1)}`);
-    assert.ok(fit.rows <= fit.room, `${w} x ${h}: Resume to Tweaks needs ${fit.rows.toFixed(1)} px, the list has ${fit.room.toFixed(1)}`);
+    const rows = h <= 520 ? upToTweaks.slice(0, 6) : upToTweaks;
+    const what = `${w} x ${h}: Resume to ${rows.at(-1)!.label}`;
+    const fit = gameFit(rows, w, h);
+    t.diagnostic(`${what} ${fit.rows.toFixed(1)} px of ${fit.room.toFixed(1)}`);
+    assert.ok(fit.rows <= fit.room, `${what} needs ${fit.rows.toFixed(1)} px, the list has ${fit.room.toFixed(1)}`);
   }
+});
+
+test("Zoom is the second row of Display, and every setting is still on the page it was on, under its name", () => {
+  const game = { id: "x", title: "Some Game", houseRules: [{ id: "a", label: "A", hint: "" }] } as unknown as GameModule;
+  const v = { ...viewOf(game, [choice("x.single", "single")], {}, true), presentMode: () => "gl" } as unknown as PageView;
+  const labels = (id: string) => menuPage(id, v).items.map((i) => i.label);
+  assert.deepEqual(labels("display").slice(0, 2), ["View", "Zoom"]);
+  v.settings.view = "fill";
+  assert.match(menuPage("display", v).items[1].hint ?? "", /Auto is 4x on this screen\.$/);
+  const were: Record<string, string[]> = {
+    game: ["Resume", "Save state", "Load state", "State slot", "All states", "Speed and rewind", "Volume", "Reset game", "Tweaks"],
+    display: [
+      ...["Second screen", "Single screen", "View", "Zoom", "Full screen", "Scaling", "Pixel shape", "Filter", "Screen effect"],
+      ...["Effect strength", "Sprite flicker"],
+    ],
+    controls: ["Touch buttons", "Game buttons", "Shortcuts", "Reset to defaults", "All controls"],
+  };
+  for (const [id, names] of Object.entries(were)) for (const name of names) assert.ok(labels(id).includes(name), `${name} is on ${id}`);
+});
+
+test("on a handheld Game buttons is the controller alone: what does something first, the right stick named, directions last", (t) => {
+  const scope = globalThis as { document?: unknown };
+  const was = scope.document;
+  scope.document = { fullscreenElement: null, documentElement: { dataset: { defaults: "handheld" } } };
+  t.after(() => {
+    scope.document = was;
+  });
+  const { game } = ALL_GAMES.find((g) => g.game.id === "the-lost-vikings")!;
+  const input = newInputState();
+  const keyMap = newKeyMap(true, game.defaultButtons?.keys);
+  const padMap = newPadMap(game.defaultButtons?.pad);
+  const { bindRow } = controlsBinding({ game, input, keyMap, padMap, keepMaps: () => {}, renderMenu: () => {}, log: () => {} });
+  const v = { ...viewOf(game), keyMap, padMap, bindRow } as PageView;
+  const rows = menuPage("controls-game", v).items.slice(0, -1);
+  assert.deepEqual(
+    rows.map((r) => `${r.label}: ${r.cells?.map((c) => `${c.column} ${c.text}`).join()}`),
+    [
+      ...["Charge, bow or shield (A): pad X", "Jump, sword or shield (B): pad A", "Use machine or hint (C): pad B"],
+      ...["Pause, or give up (Start): pad Start", "Previous Viking (X): pad Right stick left", "Use item (Y): pad Y"],
+      ...["Next Viking (Z): pad Right stick right", "Open bag (Mode): pad L3"],
+      ...["Up: pad D-pad up", "Down: pad D-pad down", "Left: pad D-pad left", "Right: pad D-pad right"],
+    ],
+  );
+  assert.equal(rows[0].hint, "Press A, then the button you want for this. Y takes its button away.");
+  // Shortcuts is the controller alone too, with the same sentence; Full screen still says where it is.
+  const shortcuts = menuPage("controls-player", v).items.slice(0, -1);
+  assert.ok(shortcuts.every((r) => r.cells?.length === 1 && r.cells[0].column === "pad"));
+  assert.equal(shortcuts[0].cells?.[0].text, "Select");
+  assert.match(shortcuts[0].hint ?? "", /Press A, then the button you want for this\. Y takes its button away\.$/);
+  assert.equal(shortcuts.find((r) => r.id === "bind-fullscreen")?.cells?.[0].text, "in the menu");
+  // The same words under Controls; a game without them has no such list.
+  assert.match(menuPage("controls", v).below ?? "", /<kbd>Right stick left<\/kbd><span>Previous Viking<\/span>/);
+  assert.equal(menuPage("controls", viewOf({ id: "x", title: "X" } as GameModule)).below, "");
+});
+
+test("the foot says what the buttons do on the row in focus", () => {
+  const said = (o: Partial<Parameters<typeof footKeys>[0]>) =>
+    footKeys({ device: "pad", zone: "rows", top: true, ...o }).map(([keys, does]) => `${keys.join(" ")}: ${does}`);
+  const row = (kind: MenuItem["kind"], cells?: MenuItem["cells"]) => ({ id: "x", label: "X", kind, cells }) as MenuItem;
+  const pad = { column: "pad" as const, slot: 0, text: "A" };
+  assert.deepEqual(said({ item: row("choice") }), ["‹ ›: Change", "B: Back to the game"]);
+  assert.deepEqual(said({ item: row("page") }), ["A: Open", "B: Back to the game"]);
+  assert.deepEqual(said({ item: row("bind", [pad]), top: false }), ["A: Change", "Y: Clear", "B: Back"]);
+  assert.deepEqual(said({ item: row("bind", [pad]), top: false, waiting: true }), ["Select: Cancel"]);
+  assert.deepEqual(said({ item: row("action"), device: "keys", top: false }), ["Enter: Choose", "Esc: Back"]);
+  assert.deepEqual(said({ item: row("action"), device: "pointer" }), []);
 });
 
 test("old page ids still land where their rows are now", () => {
@@ -315,7 +392,7 @@ test("the leaving bar: Change game, and Quit app where the app can close, on eve
   } finally {
     delete scope.megadriveApp;
   }
-  assert.equal(menuPage("welcome", v).leave, undefined, "the welcome has only Start playing");
+  assert.equal(menuPage("welcome", v).leave, undefined, "the page of buttons has only the way back to the game");
   // No list of games and no way to close (a page with one game in a browser): no bar.
   assert.deepEqual(menuPage("game", { ...v, place: { canChangeGame: false } } as PageView).leave, []);
   // Leaving is in no section's rows.
@@ -340,6 +417,7 @@ function workedMenu(extra: ExtraSetting[] = []) {
     }) as unknown as HTMLElement;
   const nav = new MenuNav();
   const ran: string[] = [];
+  const autosaves: string[] = [];
   const control: ReturnType<typeof menuControl> = menuControl({
     game,
     place: v.place,
@@ -362,6 +440,8 @@ function workedMenu(extra: ExtraSetting[] = []) {
       ran.push(id);
       // As the player does: these close the menu and go back to the game.
       if (id === "resume" || id === "load" || id === "save") control.closeMenu();
+      else if (id === "cancel") control.menuBack();
+      else if (id === "yes") control.confirmYes();
     },
     setSetting: (key, value) => {
       v.settings[key] = value;
@@ -370,7 +450,7 @@ function workedMenu(extra: ExtraSetting[] = []) {
       v.settings.slot = slot;
     },
     finishRewind: () => {},
-    autosave: () => {},
+    autosave: () => void autosaves.push("menu"),
     atTitle: () => false,
     autos: () => [],
     refreshSlots: async () => {},
@@ -397,7 +477,7 @@ function workedMenu(extra: ExtraSetting[] = []) {
     return `${nav.page}:${nav.depth}:${focused()}`;
   };
   const tap = (index: number) => click({ target: { closest: (s: string) => (s === ".sfp-item" ? { dataset: { index } } : null) } });
-  return { nav, ran, press, open, focused, control, tap, settings: v.settings };
+  return { nav, ran, autosaves, press, open, focused, control, tap, settings: v.settings };
 }
 
 test("the menu opens on Game at its top with Resume in focus, whatever was open before", () => {
@@ -429,6 +509,41 @@ test("the menu opens on Game at its top with Resume in focus, whatever was open 
   assert.equal(m.open(), "game:1:resume", "after the leaving bar");
 });
 
+test("a question over the game: it waits with the no in focus, and keys, controller and touch can answer it", () => {
+  const ask = () => {
+    const m = workedMenu();
+    let loaded = 0;
+    m.control.askInGame({ title: "Load?", body: "It may break.", yes: "Load anyway", no: "Don't load" }, () => {
+      assert.equal(m.nav.isOpen, false, "the menu is closed before the state goes in");
+      loaded++;
+    });
+    // An open menu holds the game still (frameloop.ts); opening it for a question writes no autosave.
+    assert.deepEqual([m.nav.page, m.nav.depth, m.control.isAsking(), m.autosaves.length], ["confirm", 1, true, 0]);
+    return { ...m, loaded: () => loaded };
+  };
+  const answers: [string, (m: ReturnType<typeof ask>) => void, number][] = [
+    ["A or Enter: the no", (m) => m.press("choose"), 0],
+    ["B or Esc", (m) => m.press("back"), 0],
+    ["the shoulders do nothing, then down and A: the yes", (m) => m.press("prev", "next", "down", "choose"), 1],
+    ["a tap on the no", (m) => m.tap(0), 0],
+    ["a tap on the yes", (m) => m.tap(1), 1],
+  ];
+  for (const [how, press, loads] of answers) {
+    const m = ask();
+    press(m);
+    assert.deepEqual([m.loaded(), m.nav.isOpen, m.control.isAsking()], [loads, false, false], how);
+    assert.equal(m.open(), "game:1:resume", "the menu is itself again");
+  }
+  // From a panel while the game's own menu is open: the question takes its place.
+  const m = workedMenu();
+  m.open();
+  let loaded = false;
+  m.control.askInGame({ title: "Load?", body: "", yes: "Yes", no: "No" }, () => (loaded = true));
+  assert.equal(`${m.nav.page}:${m.nav.depth}`, "confirm:1");
+  m.press("choose");
+  assert.deepEqual([loaded, m.nav.isOpen], [false, false]);
+});
+
 test("keys and pad: up from Resume to the tabs, round to the leaving bar; B goes up one level and closes from the top", () => {
   const m = workedMenu();
   m.open();
@@ -450,7 +565,7 @@ test("keys and pad: up from Resume to the tabs, round to the leaving bar; B goes
   m.press("prev");
   assert.equal(`${m.nav.page}:${m.focused()}`, "info:help");
   m.press("next", "next");
-  assert.equal(`${m.nav.page}:${m.focused()}`, "display:second");
+  assert.equal(`${m.nav.page}:${m.focused()}`, "display:second", "a game without the wider view has no View or Zoom row");
   // B from a section's rows closes the menu.
   m.press("back");
   assert.equal(m.nav.isOpen, false);
@@ -497,18 +612,18 @@ test("every game's own rows land in one page, under the game's name", () => {
   }
 });
 
-test("Display: the Second screen row first, then View and Zoom together, the picture, then the wide view's own rows under the game's name", () => {
+test("Display: View and Zoom first, then the Second screen row, the picture, then the wide view's own rows under the game's name", () => {
   const game = { id: "x", title: "Some Game" } as GameModule;
   const flags = { showUnexplored: true, panelAtRight: false, movesPanels: true, onWorldMap: false };
   const view = menuPage("display", viewOf(game, [choice("x.dash", "view")], flags));
-  const picture = ["fullscreen", "scaling", "shape", "filter", "sprites"];
+  const picture = ["fullscreen", "scaling", "shape", "filter", "sprites", "evenScroll", "messages"];
   assert.deepEqual(
     view.items.map((i) => i.id),
-    ["second", "view", "zoom", ...picture, "unexplored", "panelright", "worldZoom", "worldZoomLevel", "panels", "x.dash"],
+    ["view", "zoom", "second", ...picture, "unexplored", "panelright", "worldZoom", "worldZoomLevel", "panels", "x.dash"],
   );
   assert.deepEqual(
     view.items.filter((i) => i.group).map((i) => `${i.id}:${i.group}`),
-    ["view:How much you see", "fullscreen:Picture", "unexplored:Some Game"],
+    ["view:How much you see", "second:Screens and panels", "fullscreen:Picture", "unexplored:Some Game"],
   );
   assert.deepEqual(
     view.items.filter((i) => i.label === "Status bars").map((i) => i.id),

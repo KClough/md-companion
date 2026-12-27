@@ -36,6 +36,10 @@ export function movedCounters(machine: Genesis, map: CounterMap): void {
   const lines = map.topPanel;
   const held = new Uint32Array(lines * SCREEN_WIDTH);
   r.renderLine = (y) => {
+    if (r.unseen) {
+      draw(y);
+      return;
+    }
     const moves = r.map === map && map.panelsAtEdges && r.left > 0 && r.right > 0;
     if (!moves || y < r.pictureHeight - 1) {
       draw(y);

@@ -26,6 +26,12 @@ import {
   validateObjectives,
   viewObjectives,
 } from "./core/index.ts";
+import { ChoiceReader } from "./choice.ts";
+import { readColony } from "./colony.ts";
+import { readAim } from "./fight.ts";
+import { perilsOf } from "./perils.ts";
+import type { Perils } from "./perils.ts";
+import type { Goal } from "./goal.ts";
 import { identify } from "./module.ts";
 import type {
   EventContext,
@@ -61,6 +67,9 @@ export const PLAN_INPUTS = new Set([
   "route_removed",
   "route_cleared",
   "home_set",
+  "goal_set",
+  "goal_bought",
+  "goal_dropped",
   "home_reset",
   "launched",
   "docked",
@@ -327,12 +336,18 @@ export interface StatusView {
   jumps?: number;
 }
 
+const ROOM_SCREENS = { yard: "starport.shipConstruction", people: "starport.personnel", depot: "starport.tradeDepot" } as const;
+
 /** Everything the panels draw from: the game now, the playthrough on show, and the star table. */
 export interface SessionView {
   status: StatusView;
   state: TrackedState | null;
   campaign: CampaignView;
   stars: readonly { x: number; y: number; starClass: number }[];
+  /** The part the player saves for, as the ship stands now (goal.ts). */
+  goal?: Goal | null;
+  /** Which planets cost the ship (perils.ts); null when the cartridge cannot say. */
+  perils?: Perils | null;
   /** The touch bridge and "Fly here" (pilot.ts), added by the page that owns the player; absent where nothing can press the game's buttons. */
   pilot?: PilotView;
   /** On a planet's surface: the game's own map's things (surfacemap.ts), its picture kept in storage; added by the page companion. */
@@ -397,6 +412,12 @@ export class StarflightSession {
   private readonly keepSplits: ((s: Record<string, number>) => void) | null;
   private readonly logs = new Map<string, PlayLog>();
   private store: PlayLog | null = null;
+  private readonly choices: ChoiceReader;
+  private readonly rom: Uint8Array;
+  /** A state was loaded or time went back: the room it was in is told by its buttons, until it is left. */
+  private roomUnseen = true;
+  /** The same, until the part saved for has been looked at again. */
+  private wentBack = true;
   private stateNow: TrackedState | null = null;
   private stateJson = "";
   private lastFrame = 0;
@@ -417,6 +438,8 @@ export class StarflightSession {
     const rom = gameImage(romFile);
     this.stars = findStarTable(rom)?.stars ?? [];
     this.tracker = new SessionTracker(rom);
+    this.choices = new ChoiceReader(rom);
+    this.rom = rom;
     this.shelf = shelf;
     this.now = options.now ?? (() => Date.now());
     this.session = options.session ?? new Date(this.now()).toISOString();
@@ -516,6 +539,41 @@ export class StarflightSession {
       );
   }
 
+  /** What the player stands at in the starport; and which room it is, when it was not seen being entered. */
+  private readChoice(next: TrackedState, ram: Uint8Array): void {
+    if (next.location.class !== "starport") {
+      // Out there nothing is chosen, but what is aboard and paid for is still seen.
+      if (next.ship) this.choices.read(ram, false);
+      return;
+    }
+    const room = !!next.location.screen?.startsWith("starport.") && next.location.screen !== "starport.corridor";
+    if (next.location.screen !== "starport.room") this.roomUnseen = false;
+    else if (this.roomUnseen) {
+      const at = this.choices.room(ram);
+      if (at) next.location.screen = ROOM_SCREENS[at];
+    }
+    next.choice = this.choices.read(ram, room);
+  }
+
+  /**
+   * The part saved for: the mark ends when it is aboard and no list is open to take it back, and stands again
+   * when time went back to before that.
+   */
+  private followGoal(s: TrackedState): void {
+    const plan = this.store?.plan();
+    if (!plan || !s.ship || s.location.class === "title") return;
+    const settled = s.location.class !== "starport" || s.location.screen === "starport.corridor" || this.choices.settled;
+    const at = { ...this.contextNow(), hoursElapsed: s.stardate?.hoursElapsed ?? null };
+    if (plan.buy) {
+      if (settled && this.choices.goal(plan.buy)?.done) this.record([{ type: "goal_bought", buy: plan.buy, ...at } as LogInput]);
+    } else if (this.wentBack && plan.bought) {
+      const { buy, hour } = plan.bought,
+        before = hour == null || at.hoursElapsed == null || at.hoursElapsed <= hour;
+      if (before && this.choices.goal(buy)?.done === false) this.record([{ type: "goal_set", buy, ...at } as LogInput]);
+    }
+    if (settled) this.wentBack = false;
+  }
+
   /** One work-RAM snapshot (64 KB), in order. */
   snapshot(frame: number, ram: Uint8Array): void {
     this.snapshots++;
@@ -523,10 +581,19 @@ export class StarflightSession {
     const { state: next, events } = this.tracker.onSnapshot(frame, ram);
     this.lastFrame = frame;
     const jumped = events.some((e) => e.type === "state_discontinuity");
-    if (jumped) this.jumps++;
+    if (jumped) {
+      this.jumps++;
+      this.roomUnseen = true;
+      this.choices.forget();
+    }
+    this.readChoice(next, ram);
+    next.colony = next.location.inOrbit ? readColony(this.rom, ram) : null;
+    if (next.combat) next.combat.aim = readAim(this.rom, ram, next.combat);
     this.useCampaign(next);
     this.record(events);
     this.checkLeadsPassed(next);
+    this.wentBack ||= jumped;
+    this.followGoal(next);
     // Landed, but this session never saw the orbit: the planet from the log (the last one orbited).
     const store = this.store;
     if (next.location.class === "surface" && !next.lastPlanet && store?.lastOrbitedKey) {
@@ -572,6 +639,7 @@ export class StarflightSession {
             ? objectiveActionFromRequest(action.body, store.objectives())
             : { error: "unknown request" };
     if ("error" in out) return out;
+    if (out.action.type === "goal_set" && !this.choices.goal(out.action.buy)) return { error: "no such part" };
     this.record([{ ...out.action, ...this.contextNow() } as LogInput]);
     return { ok: true };
   }
@@ -627,6 +695,15 @@ export class StarflightSession {
   }
 
   view(): SessionView {
-    return { status: this.status(), state: this.stateNow, campaign: this.campaign(), stars: this.stars };
+    const buy = this.stateNow?.ship && this.store?.plan().buy,
+      goal = buy ? this.choices.goal(buy) : null;
+    return {
+      status: this.status(),
+      state: this.stateNow,
+      campaign: this.campaign(),
+      stars: this.stars,
+      goal: goal && !goal.done ? goal : null,
+      perils: perilsOf(this.rom),
+    };
   }
 }

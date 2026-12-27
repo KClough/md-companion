@@ -7,7 +7,7 @@
 // the em is 1000 (10 pixels), so an 8 x 8 cell sits inside the em with the baseline under its 7th
 // row: capitals are 0.7 em tall, about the cap height of an ordinary sans-serif face. Letters are
 // proportional (each one's own width plus one pixel) so they fit where the plain font fitted; every
-// digit is as wide as the widest one so numbers keep the same width.
+// digit is as wide as the widest one so numbers keep the same width, unless asked otherwise (Digits).
 
 /**
  * One character: its Unicode code point and its 8 rows, bit 7 the leftmost pixel. A letter two tiles
@@ -18,6 +18,14 @@ export interface PixelGlyph {
   char: number;
   rows: ArrayLike<number>;
 }
+
+/**
+ * How digits stand. "cell": each where it is in its tile, all as wide as the widest. "close": each its
+ * own width, as letters, so a narrow 1 leaves no gap in a number (with a dot more after it, or two
+ * of them would run together). "columns": all as wide as the widest
+ * without the blank columns they share on the left, for numbers under each other.
+ */
+export type Digits = "cell" | "close" | "columns";
 
 const PX = 100;
 const EM = 1000;
@@ -53,7 +61,7 @@ interface Outline {
   advance: number;
 }
 
-function outline(rows: ArrayLike<number>, digitAdvance: number | null): Outline {
+function outline(rows: ArrayLike<number>, digitAdvance: number | null, digitShift = 0): Outline {
   const contours: number[][][] = [];
   let left = 8,
     right = -1,
@@ -88,7 +96,7 @@ function outline(rows: ArrayLike<number>, digitAdvance: number | null): Outline 
   if (right < 0) return { contours, xMin: 0, xMax: 0, yMin: 0, yMax: 0, advance: digitAdvance ?? SPACE_ADVANCE };
   // Letters start at their first lit column (a tile's blank left columns would open gaps); digits
   // keep their place in the cell, so every digit is the same width as on the game's screen.
-  const shift = digitAdvance === null ? left : 0;
+  const shift = digitAdvance === null ? left : digitShift;
   for (const c of contours) for (const p of c) p[0]! -= shift * PX;
   return {
     contours,
@@ -154,17 +162,23 @@ export const FALLBACK_MARKS: Record<string, number[]> = {
 };
 
 /** The font file for these glyphs (a space is added; the first glyph of a character wins; marks it lacks come from FALLBACK_MARKS). */
-export function buildPixelFont(family: string, given: readonly PixelGlyph[]): Uint8Array<ArrayBuffer> {
+export function buildPixelFont(family: string, given: readonly PixelGlyph[], digitsAs: Digits = "cell"): Uint8Array<ArrayBuffer> {
   const byChar = new Map<number, PixelGlyph>();
   for (const g of given) if (g.char > 32 && g.char < 0xffff && !byChar.has(g.char)) byChar.set(g.char, g);
   for (const [mark, rows] of Object.entries(FALLBACK_MARKS))
     if (!byChar.has(mark.charCodeAt(0))) byChar.set(mark.charCodeAt(0), { char: mark.charCodeAt(0), rows });
   const glyphs = [...byChar.values()].sort((a, b) => a.char - b.char);
-  const digits = glyphs.filter((g) => g.char >= 48 && g.char <= 57).map((g) => outline(g.rows, 0).xMax + PX);
-  const digitAdvance = digits.length ? Math.max(...digits) : null;
+  const digits = glyphs.filter((g) => g.char >= 48 && g.char <= 57).map((g) => outline(g.rows, 0));
+  const shift = digitsAs === "columns" && digits.length ? Math.min(...digits.map((o) => o.xMin)) / PX : 0;
+  const digitAdvance = digits.length && digitsAs !== "close" ? Math.max(...digits.map((o) => o.xMax)) + PX - shift * PX : null;
   // Glyph 0 is .notdef (empty), glyph 1 the space, then the given characters in code order.
   const outlines: Outline[] = [outline([], null), outline([], null)];
-  for (const g of glyphs) outlines.push(outline(g.rows, g.char >= 48 && g.char <= 57 ? digitAdvance : null));
+  for (const g of glyphs) {
+    const digit = g.char >= 48 && g.char <= 57;
+    const o = outline(g.rows, digit ? digitAdvance : null, shift);
+    if (digit && digitsAs === "close" && o.xMax <= 4 * PX) o.advance += PX;
+    outlines.push(o);
+  }
   const chars = [32, ...glyphs.map((g) => g.char)];
   const n = outlines.length;
 

@@ -55,9 +55,13 @@ function vdpWith(box: "field" | "battle" | "none") {
 }
 
 test("Phantasy Star III's style: ASCII letters, digits and marks; the field's box found by its mirrored corner", () => {
-  assert.equal(readGameStyle(ps3Style({ vdp: vdpWith("none") } as never), vdpWith("none")), null, "no box on screen: no style");
+  assert.equal(
+    readGameStyle(ps3Style({ vdp: vdpWith("none"), ram: new Uint8Array(0x10000) } as never), vdpWith("none")),
+    null,
+    "no box on screen: no style",
+  );
   const vdp = vdpWith("field");
-  const facts = ps3Style({ vdp } as never);
+  const facts = ps3Style({ vdp, ram: new Uint8Array(0x10000) } as never);
   assert.equal(facts, PS3_STYLE);
   const style = readGameStyle(facts, vdp);
   assert.ok(style);
@@ -70,7 +74,7 @@ test("Phantasy Star III's style: ASCII letters, digits and marks; the field's bo
 
 test("Phantasy Star III's style: in battle the box is found on the window plane by its named tiles", () => {
   const vdp = vdpWith("battle");
-  const facts = ps3Style({ vdp } as never);
+  const facts = ps3Style({ vdp, ram: new Uint8Array(0x10000) } as never);
   assert.equal(facts, PS3_BATTLE_STYLE);
   const style = readGameStyle(facts, vdp);
   assert.ok(style);

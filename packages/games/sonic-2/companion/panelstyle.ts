@@ -8,7 +8,6 @@ export const text: PanelStyleText = {
   bodyMm: 5.2,
   headMm: 6.4,
   heads: [".s2-run h3"],
-  small: [".s2-run .key"],
   muted: [],
   buttons: [],
   backAccent: "blue",
@@ -25,6 +24,11 @@ export const text: PanelStyleText = {
  ${on} .s2-run .scores .empty {color:#ff956e}
  ${on} .s2-run .air {font-size:var(--gs-body)}
  ${on} .s2-run .air.low {font-weight:normal}
+ ${on} .s2-run .s2-top, ${on} .s2-run .s2-tap, ${on} .s2-run .s2-key, ${on} .s2-run p {font-size:var(--gs-body);line-height:1.2}
+ ${on} .s2-run .s2-tap {font-family:inherit;border-color:var(--gs-sky,var(--gs-text))}
+ ${on} .s2-run .s2-tap[aria-pressed="true"] {border-color:#5dff8a}
+ ${on} .s2-run .huge {font-size:calc(var(--gs-body)*3);line-height:1}
+ ${on} .s2-run .scores .good {color:#5dff8a}
  `,
 };
 

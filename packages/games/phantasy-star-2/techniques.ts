@@ -5,6 +5,7 @@
 import { u16, u32 } from "../shared/bytes.ts";
 import { PARTY_IDS, RECORDS, RECORD_BYTES } from "./panels.ts";
 import type { MemberView } from "../phantasy-star-4/panels.ts";
+import { techniqueReach } from "./battle.ts";
 
 const effects = [
   "",
@@ -62,7 +63,12 @@ const effects = [
   "Uses your companions' HP to attack all enemies.",
 ];
 
-export function techniqueView(ram: Uint8Array, rom: Uint8Array | null, party: MemberView[]) {
+export function techniqueView(
+  ram: Uint8Array,
+  rom: Uint8Array | null,
+  party: MemberView[],
+  foeName: ((id: number) => string) | null = null,
+) {
   // The selection byte for the spell itself is updated only on confirmation.
   // While browsing, use the same paged list and red cursor as the game.
   const window = u16(ram, 0xde54);
@@ -122,6 +128,8 @@ export function techniqueView(ram: Uint8Array, rom: Uint8Array | null, party: Me
     effect: effects[id],
     danger: sacrifice || id === 52,
     targets,
+    /** In battle, for one that harms: what it would take from each group of foes. */
+    reach: battle ? techniqueReach(ram, rom, id, caster, foeName) : [],
   };
 }
 export type TechniqueView = NonNullable<ReturnType<typeof techniqueView>>;

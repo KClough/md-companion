@@ -58,8 +58,10 @@ test("both Strike games have page panels: the level overview, and the status wit
     // Both games' object records are known, so both list their missions and the map's key too.
     assert.deepEqual(
       known.pagePanels.panels.map((p) => p.id),
-      // Desert Strike also shows its own pause screen's three pages.
-      id === "desert-strike" ? ["level", "status", "pause-map", "pause-mission", "pause-status"] : ["level", "status"],
+      // Desert Strike also shows its own pause screen's three pages; both have three from the game's tables.
+      id === "desert-strike"
+        ? ["level", "status", "pause-map", "pause-mission", "pause-status", "weapons", "plan", "crew"]
+        : ["level", "status", "weapons", "plan", "crew"],
       id,
     );
     assert.ok(known.host, "the Node host stays");
@@ -167,7 +169,14 @@ for (const [id, flight, make] of [
     assert.equal(v.map.on, true);
     assert.equal(v.map.squares.length, v.map.width * v.map.height);
     assert.ok(v.map.at, "the place on screen");
-    assert.deepEqual(await nodeViews(make, rom, ram), v);
+    // What the page host adds to them from the game's tables.
+    const { tactics, plan, codes, extras, ...both } = v as typeof v & Record<string, unknown>;
+    assert.equal(!!tactics && plan === false && Array.isArray(codes) && !!extras, true);
+    // The Node host gives the level's picture at once; the page host makes it in small steps, after this first view.
+    const node = await nodeViews(make, rom, ram);
+    const { art, ...map } = node.map as typeof node.map & { art?: { width: number; height: number } };
+    assert.deepEqual([art?.width, art?.height], [map.width * 16, map.height * 16], "the level's picture");
+    assert.deepEqual({ ...node, map }, both);
     // Power cycle: frame goes back to 0 and work RAM is zeroed — the level view drops back to LEVEL_OFF.
     const posted: ViewsMessage[] = [];
     const known = GAMES.find((g) => g.game.id === id)!;
@@ -211,6 +220,21 @@ test("after a power cycle, strikeLogic drops the kept game style and pause shots
   assert.equal(reset.gameStyle, undefined, "game style cleared on power cycle");
   assert.equal(reset.pauseShots, undefined, "pause shots cleared on power cycle");
   assert.equal(reset.missionShot, undefined, "and the Mission frame's picture");
+});
+
+test("the same pause pictures again are not written again; other ones, or the same after a power cycle, are", () => {
+  let writes = 0;
+  const logic = strikeLogic({ rom: null, kept: {}, keep: () => writes++ }, DESERT_STATUS, DESERT_LEVEL);
+  const shot = (dot: number) =>
+    logic.event({ frame: 100, kind: PAUSE_SHOTS_EVENT, fields: { pages: "map", sizes: "4" }, data: new Uint8Array([1, 2, 3, dot]) });
+  shot(4);
+  shot(4);
+  assert.equal(writes, 1);
+  shot(5);
+  assert.equal(writes, 2);
+  logic.observe(new Uint8Array(0x10000), 0);
+  shot(5);
+  assert.equal(writes, 3);
 });
 
 test("a touch on the Mission picture steps the hidden console's target: a tap to its own side, a drag as a page turns", () => {

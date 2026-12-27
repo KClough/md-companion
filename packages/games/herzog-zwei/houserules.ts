@@ -10,6 +10,7 @@
 // on together.
 
 import type { HouseRule } from "../../machine/src/game.ts";
+import { type RomPatch, patchFits } from "../../machine/src/patch.ts";
 import { balancer } from "../shared/balanced.ts";
 import { bytes } from "../shared/relocate.ts";
 
@@ -19,11 +20,12 @@ const balancedWords = balancer(2, 0xffff);
  * Starting money. Player one's mech is set up by its own routine (from $2D00; the other side's from
  * $2DD0), which ends `move.w #$03E8,$54(a0)`: 1000, shown as 10000G. The value becomes $07D0.
  */
-export const MORE_MONEY = balancedWords(
-  "start-money",
-  [{ at: 0x2db2, expect: bytes("317c 03e8 0054"), put: bytes("317c 07d0 0054") }],
-  0x9f00,
-);
+const moreMoney = (at: number) =>
+  balancedWords("start-money", [{ at, expect: bytes("317c 03e8 0054"), put: bytes("317c 07d0 0054") }], 0x9f00);
+export const MORE_MONEY = moreMoney(0x2db2);
+/** The Japanese cartridge: the same routine, $30 earlier. The income's code and the filler are where they are here. */
+export const MORE_MONEY_JAPAN = moreMoney(0x2d82);
+const fitting = (patch: RomPatch) => (rom: Uint8Array) => (patchFits(rom, patch) ? patch : null);
 
 /**
  * Income. Once a second the game adds each side's income in its own branch: player one's at $82E,
@@ -41,6 +43,7 @@ export const HOUSE_RULES: HouseRule[] = [
     changed: "20000G",
     hint: "You start each battle with twice the money. The other side starts as normal.",
     patch: MORE_MONEY,
+    patchFor: fitting(MORE_MONEY_JAPAN),
   },
   {
     id: "income",

@@ -76,7 +76,7 @@ const TABS_MM = 9.5;
 const MARGIN_MM = 1.6;
 
 /** The line the panel page shows when no game page is sending. */
-export const NOBODY_SENDING = "No game is sending to this panel: start a game in the other window.";
+export const NOBODY_SENDING = "No game is running. Choose one on the main screen.";
 /** After this long with no message from the game page, the panel page says so. */
 export const QUIET_MS = 3000;
 /** After a tab is picked by hand, following the game waits this long. */
@@ -159,7 +159,7 @@ export function surfaceSize(query: URLSearchParams, viewport: { width: number; h
 const STYLE = `
   .pp-surface { position: relative; box-sizing: border-box; display: flex; flex-direction: column; overflow: hidden; background: #10131a; color: #dfe4ec; font: calc(var(--mm) * 4.5) / calc(var(--mm) * 6) system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; -webkit-font-smoothing: antialiased; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
   .pp-body { --pad: calc(var(--mm) * ${MARGIN_MM}); flex: 1; min-height: 0; padding: var(--pad); overflow: hidden; touch-action: pan-y pinch-zoom; }
-  .pp-line { color: #9aa3b5; }
+  .pp-line { color: #e6e9f2; font-size: 1.3em; }
   .pp-idle { display: flex; flex-direction: column; align-items: flex-start; gap: calc(var(--mm) * 2.5); }
   .pp-back-game { min-height: calc(var(--mm) * 9.5); padding: 0 calc(var(--mm) * 3); border: 1px solid #6aa3ff; border-radius: calc(var(--mm) * 1.4); background: #192a44; color: #fff; font: inherit; cursor: pointer; }
   .pp-nav button.pp-back-nav { flex: none; padding: 0 calc(var(--mm) * 2); font-size: calc(var(--mm) * 3.8); color: #dfe4ec; }
@@ -216,7 +216,7 @@ export interface SurfaceOptions {
   remember?: string;
   /** The row along the bottom: "row" (chevrons, the name, the list) or "tabs" (one per panel, the default). */
   nav?: "row" | "tabs";
-  /** Shown as a visible "Back to the game" button when idle (and used by Escape on panel-only views). */
+  /** Shown as a visible "Back to the game" button when idle: only where this page stands in the game's place (a panel-only view). */
   onBack?: () => void;
 }
 
@@ -278,7 +278,11 @@ export class PanelSurface {
         const active = { ...this.scene, id: slot };
         return { ...group, panels: group.panels.map((p) => (p.id === slot ? active : p)) };
       }
-      return group && this.temporary && id === this.game ? { ...group, panels: [...group.panels, this.temporary] } : group;
+      const temporary = id === this.game ? this.temporary : null;
+      // One of the game's own panels may be the temporary one: it is brought forward, not listed twice.
+      return group && temporary && !group.panels.some((p) => p.id === temporary.id)
+        ? { ...group, panels: [...group.panels, temporary] }
+        : group;
     };
     this.size = size;
     this.chosen = options.show ?? null;
@@ -461,6 +465,8 @@ export class PanelSurface {
     const changedGame = message.game !== this.game;
     const changedTab = temporary?.id !== this.temporary?.id || (changedGame && !!temporary);
     if (changedGame && this.game) this.reset(true);
+    // What came forward by itself makes way for the panel the player had picked.
+    if (this.temporary && this.temporary.id !== temporary?.id && this.chosen === this.temporary.id) this.chosen = null;
     this.temporary = temporary;
     if (group) this.game = message.game;
     // A question in the changing slot must keep its own buttons until it is answered.
@@ -649,7 +655,7 @@ export class PanelSurface {
     this.tabs.replaceChildren();
     this.list.hidden = true;
     const primary = cycle(panels);
-    const initial = remembered(this.memory, this.game, { panels: primary }) ?? panels.panels[0]?.id ?? null;
+    const initial = remembered(this.memory, this.game, { panels: primary, first: panels.first }) ?? panels.panels[0]?.id ?? null;
     const selected = panels.panels.find((p) => p.id === this.chosen);
     if (!selected) this.chosen = initial;
     if (!selected?.menuOnly) this.returnTo = null;
@@ -774,6 +780,28 @@ export class PanelSurface {
     this.draw();
   }
 
+  /**
+   * The tab row's height in CSS pixels, and what it was measured for. Kept because measuring makes the browser lay
+   * the page out, and panels draw many times a second.
+   */
+  private tabRow = { key: "", height: 0 };
+
+  private tabRowHeight(): number {
+    const root = this.root;
+    // All that can wrap the row or change its height: its text, its font and its width.
+    const key = [
+      this.size.width,
+      this.size.mm,
+      root.dataset?.gsScale,
+      root.style.getPropertyValue?.("--gs-font"),
+      this.tabs.className,
+      this.chosen,
+      this.tabs.textContent,
+    ].join("|");
+    if (key !== this.tabRow.key || !this.tabRow.height) this.tabRow = { key, height: this.tabs.getBoundingClientRect?.().height ?? 0 };
+    return this.tabRow.height;
+  }
+
   private draw(): void {
     const message = this.last;
     if (!message || this.idleText !== null || this.size.width <= 0 || this.size.height <= 0) return;
@@ -793,12 +821,7 @@ export class PanelSurface {
     const mm = panelUiMm(this.size.mm);
     const inner: PanelSize = {
       width: Math.max(0, this.size.width - 2 * MARGIN_MM * mm),
-      height: Math.max(
-        0,
-        this.size.height -
-          2 * MARGIN_MM * mm -
-          (this.tabs.hidden ? 0 : Math.max(TABS_MM * mm, this.tabs.getBoundingClientRect?.().height ?? 0)),
-      ),
+      height: Math.max(0, this.size.height - 2 * MARGIN_MM * mm - (this.tabs.hidden ? 0 : Math.max(TABS_MM * mm, this.tabRowHeight()))),
       mm,
     };
     try {
@@ -849,13 +872,21 @@ export function edgeCheckLine(sizes: {
 
 const tabKey = (memory: string, game: string) => `psc.${memory}.${game}`;
 
-function remembered(memory: string, game: string, panels: PagePanels): string | null {
+/** The panel to open on: the one the player last picked in this game, else the game's own first page, else the first in the list. */
+export function openingPanel(picked: string | null, panels: Pick<PagePanels, "panels" | "first">): string | null {
+  const has = (id: string | null | undefined) => panels.panels.some((p) => p.id === id);
+  if (has(picked)) return picked;
+  return has(panels.first) ? panels.first! : (panels.panels[0]?.id ?? null);
+}
+
+function remembered(memory: string, game: string, panels: Pick<PagePanels, "panels" | "first">): string | null {
+  let picked: string | null = null;
   try {
-    const id = localStorage.getItem(tabKey(memory, game));
-    return panels.panels.some((p) => p.id === id) ? id : (panels.panels[0]?.id ?? null);
+    picked = localStorage.getItem(tabKey(memory, game));
   } catch {
-    return panels.panels[0]?.id ?? null;
+    // nothing kept: the game's first page
   }
+  return openingPanel(picked, panels);
 }
 
 function remember(memory: string, game: string, id: string): void {

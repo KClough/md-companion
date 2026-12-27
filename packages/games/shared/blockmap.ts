@@ -47,6 +47,8 @@ export interface BlockMapLayout {
 export interface ExtraSprites {
   readonly entries: Int16Array;
   count: number;
+  /** True when the rule depends on earlier frames, so that it must also run for frames drawn at the console's size. */
+  readonly remembers?: boolean;
   take(ram: Uint8Array, cameraX: number, cameraY: number): void;
 }
 
@@ -122,6 +124,7 @@ export class BlockMapWideView implements WideViewRules, MapSource {
   readonly scrollX = new Int32Array(2);
   readonly scrollY = new Int32Array(2);
   primary = 1;
+  readonly skipsUnseen = true;
   readonly coverRgb = new Uint8Array(9);
   maskLeft = 0;
   parkedY = -1;
@@ -289,7 +292,6 @@ export class BlockMapWideView implements WideViewRules, MapSource {
     }
     this.fog.beforeFrame(jumped, first, expected);
     this.taken.take(m.ram);
-    if (this.extra) this.extra.take(m.ram, this.taken.cameraX[0], this.taken.cameraY[0]);
     if (jumped) {
       this.pending = true;
       this.settle(renderer);
@@ -299,6 +301,9 @@ export class BlockMapWideView implements WideViewRules, MapSource {
     const onMap = this.taken.valid && this.taken.onMap;
     const want: SizeClass = !onMap ? "console" : this.matched ? "wide" : dark ? "console" : this.size.current;
     const size = this.size.step(want, dark, jumped);
+    // The console's own size has no margins, so no extra sprites are needed.
+    const wider = size !== "console" && !this.forceConsole && (this.viewWidth > 320 || this.viewHeight > SCREEN_HEIGHT);
+    if (this.extra && (wider || this.extra.remembers)) this.extra.take(m.ram, this.taken.cameraX[0], this.taken.cameraY[0]);
     if (this.worldMap) this.onWorldMap = size === "wide" && onMap && this.worldMap(m.ram);
     this.pending = true;
     this.settledOk = false;

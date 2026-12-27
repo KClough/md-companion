@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { stripStyle, stripWatch, styleFacts } from "../gamestyle.ts";
 import { open, pagePanels } from "../companion/pagepanels.ts";
 import { styleScales } from "../../shared/panelstyle.ts";
-import { text } from "../companion/panelstyle.ts";
+import { letters, text } from "../companion/panelstyle.ts";
 import { contrast } from "../../shared/gamestyle.ts";
 import type { Genesis } from "../../../machine/src/genesis.ts";
 
@@ -45,6 +45,8 @@ test("the strip needs a complete alphabet and matching edges", () => {
   assert.equal(styleFacts.charOf(26), "Z");
   assert.equal(styleFacts.charOf(27), "0");
   assert.equal(styleFacts.charOf(36), "9");
+  // The pages take the letters, and no figure.
+  assert.deepEqual([26, 27, 36, 37].map(letters.charOf), ["Z", "", "", "?"]);
   v.vram[32] = 0x99;
   assert.equal(stripStyle(v), null);
   v.vram[32] = 0xb9;
@@ -57,7 +59,7 @@ test("the strip needs a complete alphabet and matching edges", () => {
 
 test("wait for a stable legible strip, ignore cycling colours and send it again on reload", () => {
   const v = example(),
-    logic = open(),
+    logic = open({ rom: null, kept: {}, keep() {}, store: null }),
     ram = new Uint8Array(65536);
   let count = 0;
   const watch = stripWatch({ vdp: v } as Genesis, {

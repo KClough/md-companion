@@ -1,15 +1,15 @@
 // Shinobi III (Sega Genesis): what is true of this game only. Pure.
 //
-// Identification and a wide view that continues the scroll planes sideways as far as the game keeps
-// them true (wideview.ts). The standalone panels read the running round and recent movement.
+// Identification, a wide view of every scene from the game's own map of it (wideview.ts), and the
+// panels: the running round, the map of the scene with recent movement, the weapons and the moves.
 // The catalogue also has a line for this game (id "shinobi-3"); this module is asked first.
 
 import type { GameIdentity, GameModule } from "../../machine/src/game.ts";
 import { identifyCartridge } from "../identify.ts";
 import type { CartridgeFacts } from "../identify.ts";
-import { foreground } from "./foreground.ts";
-import { s16 } from "../shared/bytes.ts";
 import { stripWatch } from "./gamestyle.ts";
+import { sameCode } from "./level.ts";
+import { groundWatch } from "./status.ts";
 import { wideView } from "./wideview.ts";
 
 /**
@@ -32,28 +32,22 @@ export const game: GameModule = {
   id: "shinobi-iii",
   title: FACTS.title,
   identify,
-  // The planes continued left and right while a round is in play (wideview.ts).
-  wideView,
+  // A, B and C with the control type the game starts with.
+  buttonNames: { A: "Ninjitsu", B: "Attack", C: "Jump" },
+  touchNames: { A: "Ninjitsu", B: "Attack", C: "Jump" },
+  // More of every scene on both sides (wideview.ts). A copy with other code keeps the console's picture.
+  wideView: (machine) =>
+    sameCode(machine.rom)
+      ? wideView(machine)
+      : { viewWidth: 320, viewHeight: 224, panelsAtEdges: false, forceConsole: false, scene: "other layout", beforeFrame: () => false },
   watch(m, feed) {
-    const strip = stripWatch(m, feed);
-    let fresh = true;
+    const parts = [stripWatch(m, feed), groundWatch(m, feed)];
     return {
       reset() {
-        strip.reset();
-        fresh = true;
+        for (const p of parts) p.reset?.();
       },
       afterFrame() {
-        strip.afterFrame();
-        if (feed.holding || (!fresh && m.frame % 6)) return;
-        const data = foreground(m);
-        if (data) {
-          fresh = false;
-          feed.push(
-            "shinobi-ground",
-            { x: String(s16(m.ram, 0xe000)), y: String(s16(m.ram, 0xe004)), section: String(m.ram[0x37a8]) },
-            data,
-          );
-        }
+        for (const p of parts) p.afterFrame();
       },
     };
   },

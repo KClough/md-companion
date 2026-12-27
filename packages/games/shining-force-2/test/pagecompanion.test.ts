@@ -6,13 +6,15 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { CHUNK, LOG_SCHEMA, PageShelf } from "../../../companion-kit/src/pagelog.ts";
-import type { PanelStore } from "../../../companion-kit/src/pagepanels.ts";
+import type { PanelStore, PanelTools } from "../../../companion-kit/src/pagepanels.ts";
 import type { LoggedEvent, StoredEvent } from "../../../companion-kit/src/store.ts";
 import { GAMES } from "../../index.ts";
 import { COPY_BYTES } from "../mapimage.ts";
 import { hashBytes as copyHash } from "../../shared/fog.ts";
 import { FLAG, MAP } from "../memory-map.ts";
 import { openPageCompanion } from "../pagecompanion.ts";
+import type { JournalLine } from "../panels.ts";
+import { KeptTail } from "../../shared/sentonce.ts";
 import { CompanionSession, RisingFrames } from "../session.ts";
 import type { LogShelf } from "../session.ts";
 import { blankRam, putRecord, setFlag } from "./images.ts";
@@ -124,8 +126,8 @@ test("in the page, the same deliveries give the same views as the PC's companion
   assert.equal(views.view.playthrough, "tagA");
   assert.deepEqual(views.view, pc.view());
   assert.deepEqual(views.live, pc.live());
-  assert.deepEqual(views.lines, pc.lines());
-  assert.equal(views.lines.length, 1);
+  assert.deepEqual(views.lines.items, pc.lines());
+  assert.equal(views.lines.count, 1);
   assert.equal(views.view.saves.length, 1, "the game's own save is in the log");
   // The map's picture: where its copy is kept, as host.ts names the file.
   assert.deepEqual(views.pictures, { 3: { file: `3-${copyHash(copy)}.bin`, backdrop: 5, roof: null } });
@@ -141,7 +143,18 @@ test("in the page, the same deliveries give the same views as the PC's companion
   // A name the player gives a map, from a panel anywhere.
   page.act!({ kind: "label", what: "map", index: 3, label: "Home" });
   assert.notEqual(page.version!(), before);
-  assert.equal(page.views().view.labels.map[3], "Home");
+  const later = page.views();
+  assert.equal(later.view.labels.map[3], "Home");
+  assert.deepEqual(later.lines, { ...views.lines, from: 1, items: [] }, "a line of the journal goes once");
+  // A panel opened after that asks for the rest.
+  const kept = new KeptTail<JournalLine>();
+  const asking = { act: (action: unknown) => page.act!(action) } as PanelTools;
+  const now = page.version!();
+  assert.equal(kept.take(later.lines, asking), false);
+  await Promise.resolve();
+  assert.notEqual(page.version!(), now, "the question makes the page send again");
+  assert.equal(kept.take(page.views().lines, asking), true);
+  assert.deepEqual(kept.list, pc.lines());
 });
 
 test("what the page companion keeps comes back next time, under the game's own keys", async () => {
@@ -158,20 +171,20 @@ test("what the page companion keeps comes back next time, under the game's own k
   const again = second.views();
   const was = first.views();
   assert.equal(again.view.playthrough, "tagA");
-  assert.deepEqual(again.lines, was.lines);
+  assert.deepEqual(again.lines.items, was.lines.items);
   assert.deepEqual(again.view.roster, was.view.roster);
   assert.deepEqual(again.pictures, was.pictures);
   assert.equal(again.live.connected, false);
   // ...but no game is under way yet: the panels get nothing of it (the Last time card keeps its names).
   assert.equal(again.live.playing, false);
-  const idle = panelContext(again.view, again.live, [...again.lines], "handheld", async () => false);
-  assert.ok(again.view.maps.length > 0 && again.lines.length > 0);
+  const idle = panelContext(again.view, again.live, [...again.lines.items], "handheld", async () => false);
+  assert.ok(again.view.maps.length > 0 && again.lines.items.length > 0);
   assert.equal(idle.view.maps.length, 0);
   assert.equal(idle.lines.length, 0);
   assert.equal(idle.member(0), "Ab");
   // The same line seen again (a saved state loaded) is not logged twice.
   for (const d of stretch()) second.take(d.frame, d.ram, d.events);
-  assert.equal(second.views().lines.length, 1);
+  assert.equal(second.views().lines.count, 1);
   assert.equal(second.views().live.playing, true);
 });
 
@@ -207,13 +220,13 @@ test("the page's log: store.ts's numbering and once-only ids, CHUNK events to a 
   );
 });
 
-test("Shining Force II is registered with the page host, all five panels, and frames only go up", () => {
+test("Shining Force II is registered with the page host, all seven panels, and frames only go up", () => {
   const sf2 = GAMES.find((g) => g.game.id === "shining-force-2")!;
   assert.ok(sf2.pagePanels?.observe, "its companion opens in the page");
   assert.equal(sf2.pagePanels.views, undefined);
   assert.deepEqual(
     sf2.pagePanels.panels.map((p) => p.id),
-    ["maps", "battle", "party", "items", "journal"],
+    ["maps", "battle", "party", "promotion", "items", "goals", "journal"],
   );
   assert.ok(sf2.pagePanels.panels.every((p) => p.title.length <= 12));
   const f = new RisingFrames();

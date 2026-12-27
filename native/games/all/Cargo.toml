@@ -1,0 +1,117 @@
+[package]
+name = "games"
+version = "0.1.0"
+edition = "2021"
+description = "Every game with code of its own"
+license = "GPL-3.0-only"
+publish = false
+
+# Every game listed here is in the program. The name is its folder's, and its crate has a `MODULE`.
+[dependencies]
+aerobiz = { path = "../aerobiz" }
+aerobiz_supersonic = { path = "../aerobiz_supersonic" }
+ranger_x = { path = "../ranger_x" }
+the_terminator = { path = "../the_terminator" }
+robocop_versus_the_terminator = { path = "../robocop_versus_the_terminator" }
+alien_soldier = { path = "../alien_soldier" }
+aladdin = { path = "../aladdin" }
+battletech = { path = "../battletech" }
+beyond_oasis = { path = "../beyond_oasis" }
+bubsy = { path = "../bubsy" }
+bubsy_2 = { path = "../bubsy_2" }
+chuck_rock = { path = "../chuck_rock" }
+chuck_rock_2 = { path = "../chuck_rock_2" }
+crusader_of_centy = { path = "../crusader_of_centy" }
+wonder_boy_3_monster_lair = { path = "../wonder_boy_3_monster_lair" }
+alex_kidd_enchanted_castle = { path = "../alex_kidd_enchanted_castle" }
+new_zealand_story = { path = "../new_zealand_story" }
+greendog = { path = "../greendog" }
+desert_strike = { path = "../desert_strike" }
+alien_3 = { path = "../alien_3" }
+buck_rogers = { path = "../buck_rogers" }
+contra_hard_corps = { path = "../contra_hard_corps" }
+dd_warriors_eternal_sun = { path = "../dd_warriors_eternal_sun" }
+castle_of_illusion = { path = "../castle_of_illusion" }
+castlevania_bloodlines = { path = "../castlevania_bloodlines" }
+dune = { path = "../dune" }
+ecco_jr = { path = "../ecco_jr" }
+ecco_the_dolphin = { path = "../ecco_the_dolphin" }
+ecco_tides_of_time = { path = "../ecco_tides_of_time" }
+gauntlet_4 = { path = "../gauntlet_4" }
+golden_axe = { path = "../golden_axe" }
+golden_axe_2 = { path = "../golden_axe_2" }
+golden_axe_3 = { path = "../golden_axe_3" }
+fantastic_dizzy = { path = "../fantastic_dizzy" }
+the_lost_vikings = { path = "../the_lost_vikings" }
+toejam_and_earl = { path = "../toejam_and_earl" }
+gunstar_heroes = { path = "../gunstar_heroes" }
+jungle_strike = { path = "../jungle_strike" }
+kid_chameleon = { path = "../kid_chameleon" }
+landstalker = { path = "../landstalker" }
+light_crusader = { path = "../light_crusader" }
+might_and_magic_2 = { path = "../might_and_magic_2" }
+monster_world_4 = { path = "../monster_world_4" }
+wonder_boy_in_monster_world = { path = "../wonder_boy_in_monster_world" }
+phantasy_star_2 = { path = "../phantasy_star_2" }
+phantasy_star_3 = { path = "../phantasy_star_3" }
+phantasy_star_4 = { path = "../phantasy_star_4" }
+rings_of_power = { path = "../rings_of_power" }
+ristar = { path = "../ristar" }
+rocket_knight_adventures = { path = "../rocket_knight_adventures" }
+shining_in_the_darkness = { path = "../shining_in_the_darkness" }
+streets_of_rage = { path = "../streets_of_rage" }
+streets_of_rage_2 = { path = "../streets_of_rage_2" }
+streets_of_rage_3 = { path = "../streets_of_rage_3" }
+shining_force = { path = "../shining_force" }
+shining_force_2 = { path = "../shining_force_2" }
+quackshot = { path = "../quackshot" }
+x_men_2 = { path = "../x_men_2" }
+ys_3 = { path = "../ys_3" }
+sonic_1 = { path = "../sonic_1" }
+sonic_2 = { path = "../sonic_2" }
+sonic_3_and_knuckles = { path = "../sonic_3_and_knuckles" }
+sonic_spinball = { path = "../sonic_spinball" }
+world_of_illusion = { path = "../world_of_illusion" }
+shadowrun = { path = "../shadowrun" }
+sword_of_vermilion = { path = "../sword_of_vermilion" }
+starflight = { path = "../starflight" }
+gods = { path = "../gods" }
+crack_down = { path = "../crack_down" }
+asterix_and_the_great_rescue = { path = "../asterix_and_the_great_rescue" }
+strider = { path = "../strider" }
+thunder_force_2 = { path = "../thunder_force_2" }
+thunder_force_3 = { path = "../thunder_force_3" }
+bart_vs_the_space_mutants = { path = "../bart_vs_the_space_mutants" }
+rolo_to_the_rescue = { path = "../rolo_to_the_rescue" }
+taz_mania = { path = "../taz_mania" }
+faery_tale_adventure = { path = "../faery_tale_adventure" }
+fantasia = { path = "../fantasia" }
+hook = { path = "../hook" }
+the_humans = { path = "../the_humans" }
+risky_woods = { path = "../risky_woods" }
+space_harrier_2 = { path = "../space_harrier_2" }
+james_pond_2 = { path = "../james_pond_2" }
+jurassic_park = { path = "../jurassic_park" }
+tiny_toon_busters_hidden_treasure = { path = "../tiny_toon_busters_hidden_treasure" }
+comix_zone = { path = "../comix_zone" }
+vectorman = { path = "../vectorman" }
+herzog_zwei = { path = "../herzog_zwei" }
+theme_park = { path = "../theme_park" }
+shinobi_3 = { path = "../shinobi_3" }
+revenge_of_shinobi = { path = "../revenge_of_shinobi" }
+shadow_dancer = { path = "../shadow_dancer" }
+ghouls_n_ghosts = { path = "../ghouls_n_ghosts" }
+alisia_dragoon = { path = "../alisia_dragoon" }
+legend_of_galahad = { path = "../legend_of_galahad" }
+chakan = { path = "../chakan" }
+bram_stokers_dracula = { path = "../bram_stokers_dracula" }
+
+# Not a game: `build.rs` leaves it out of the list.
+shared = { path = "../shared" }
+micro_machines = { path = "../micro_machines" }
+crue_ball = { path = "../crue_ball" }
+speedball_2 = { path = "../speedball_2" }
+rock_n_roll_racing = { path = "../rock_n_roll_racing" }
+cannon_fodder = { path = "../cannon_fodder" }
+lemmings = { path = "../lemmings" }
+lemmings_2 = { path = "../lemmings_2" }

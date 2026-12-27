@@ -1,8 +1,8 @@
 // Herzog Zwei (Sega Genesis, 1989): the catalogue line with a wide view and second-screen panels.
 // Pure.
 //
-// The catalogue line knows the verified US/Europe dump by its hash only: altered copies with the
-// same serial play as unknown cartridges. The watch (artmap.ts) builds the whole battlefield's
+// The catalogue line knows the verified US/Europe and Japanese dumps by their hashes only: altered copies
+// with the same serial play as unknown cartridges. The watch (artmap.ts) builds the whole battlefield's
 // picture in the game's art for the Map panel; the panels (companion/pagepanels.ts, registered in
 // ../index.ts) read both mechs, the bases and every unit from work RAM (panels.ts). The wide view
 // (wideview.ts) draws the battlefield past the picture in a one-player battle, from the same

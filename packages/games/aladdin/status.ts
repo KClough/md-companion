@@ -19,19 +19,19 @@ export const RAM = {
   state: 0x7264,
 } as const;
 
-/** The game states measured after each level skip, with the place's name (the two after the Rooftops and the two after the Palace by number: not yet matched to a name). */
+/** The game states measured after each level skip, with the place's name as the game's own title pictures give it. */
 export const LEVELS: Record<number, string> = {
   0x90d2: "Agrabah Market",
   0x9172: "The Desert",
   0x9052: "Rooftops",
-  0x91f2: "Level 4",
-  0x9272: "Level 5",
+  0x91f2: "Sultan's Dungeon",
+  0x9272: "Cave of Wonders",
   0x9332: "The Escape",
-  0x93b2: "The Escape (carpet)",
+  0x93b2: "Rug Ride",
   0x9432: "Inside the Lamp",
   0x94b2: "Sultan's Palace",
-  0x9632: "Level 9",
-  0x9552: "Level 10",
+  0x9632: "Iago's Room",
+  0x9552: "Jafar's Palace",
 };
 
 export interface AladdinView {

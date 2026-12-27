@@ -2,6 +2,8 @@ import type { PagePanels } from "../../companion-kit/src/pagepanels.ts";
 import { u16 } from "../shared/bytes.ts";
 import { el } from "../shared/dom.ts";
 import { drewAlready } from "../shared/panelfit.ts";
+import { mapCss, mapObserver, mapPanel, type MapView } from "./companion/mappanel.ts";
+import { place } from "./map.ts";
 
 // The stage-clear routine advances past a gem. The Library returns from
 // room 21 to 14, and the Castle's first gem comes before the clock rooms.
@@ -19,14 +21,16 @@ export function status(ram: Uint8Array) {
   };
 }
 
-export const pagePanels: PagePanels<ReturnType<typeof status>> = {
+type Status = ReturnType<typeof status>;
+
+export const pagePanels: PagePanels<MapView<Status>> = {
   oneScreenTabs: { top: true },
-  views: () => status,
+  observe: async ({ store }) => mapObserver<Status>(store, status, place, null),
   panels: [
     {
       id: "status",
       title: "Status",
-      draw(root, view, size) {
+      draw(root, { status: view }, size) {
         let box = root.querySelector<HTMLElement>(".castle-status");
         if (!box) {
           box = el("div", "castle-status");
@@ -48,8 +52,12 @@ export const pagePanels: PagePanels<ReturnType<typeof status>> = {
         if (view.gems !== null) row("Gems on route", view.gems + " / 7");
       },
     },
+    mapPanel,
   ],
-  style: `.castle-status {overflow:auto;height:100%;font-size:calc(4.5 * var(--mm));line-height:1.6;font-variant-numeric:tabular-nums}
+  quick: { panel: "map", key: "n", label: "Map" },
+  style:
+    mapCss +
+    `.castle-status {overflow:auto;height:100%;font-size:calc(4.5 * var(--mm));line-height:1.6;font-variant-numeric:tabular-nums}
     .castle-status div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 1em}
     .castle-status b {white-space:nowrap}`,
 };

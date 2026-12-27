@@ -11,8 +11,9 @@ import type { GameModule, GameWatch, WatchFeed } from "../../machine/src/game.ts
 import type { Genesis } from "../../machine/src/genesis.ts";
 import { bytes } from "../shared/relocate.ts";
 import { shiningForce } from "../catalogue/games.ts";
-import { townWatch } from "./townmap.ts";
-import { LAND_FIX } from "./panels.ts";
+import { groundWatch, townWatch } from "./townmap.ts";
+import { LAND_FIX, MENU_AT } from "./panels.ts";
+import { u32 } from "../shared/bytes.ts";
 import { ForceView } from "./wideview.ts";
 import { gameStyleWatch } from "../shared/gamestyle.ts";
 import { SF_STYLE } from "./gamestyle.ts";
@@ -46,6 +47,41 @@ function landWatch(m: Genesis, feed: WatchFeed, rest: GameWatch): GameWatch {
   };
 }
 
+// The menus the game is in, from the return addresses on its stack: ExecuteShopMenu runs from $168FE and
+// ExecuteChurchMenu from $17028; the shop's list on screen ($E49E) comes back to $16E74.
+const SHOP_FROM = 0x168fe,
+  SHOP_UNTIL = 0x16db0,
+  LIST_BACK = 0x16e74,
+  PRIEST_FROM = 0x17028,
+  PRIEST_UNTIL = 0x175de;
+export function menuAt(ram: Uint8Array, sp: number): string {
+  let at = "";
+  for (let a = sp & 0xfffe; a >= 0xfc00 && a <= 0xfffc; a += 2) {
+    const v = u32(ram, a);
+    if (v === LIST_BACK) return "list";
+    if (v > SHOP_FROM && v < SHOP_UNTIL) at ||= "shop";
+    if (v > PRIEST_FROM && v < PRIEST_UNTIL) at ||= "priest";
+  }
+  return at;
+}
+
+function menuWatch(m: Genesis, feed: WatchFeed, rest: GameWatch): GameWatch {
+  let sent = "";
+  return {
+    reset() {
+      sent = "?";
+      rest.reset();
+    },
+    afterFrame() {
+      rest.afterFrame();
+      if (m.frame % 4 !== 0) return;
+      const at = menuAt(m.ram, m.cpu.r[15]);
+      if (at !== sent) feed.push(MENU_AT, { at });
+      sent = at;
+    },
+  };
+}
+
 export const game: GameModule = {
   ...shiningForce,
   menuInput: nameMenu(
@@ -54,7 +90,12 @@ export const game: GameModule = {
   ),
   wideView: (machine) => new ForceView(machine),
   // The window look for the second screen (gamestyle.ts), sent once palette line 2 holds still.
-  watch: (machine, feed) => landWatch(machine, feed, townWatch(machine, feed, gameStyleWatch(SF_STYLE)(machine, feed))),
+  watch: (machine, feed) =>
+    menuWatch(
+      machine,
+      feed,
+      landWatch(machine, feed, groundWatch(machine, feed, townWatch(machine, feed, gameStyleWatch(SF_STYLE)(machine, feed)))),
+    ),
   houseRules: [
     {
       id: "letters",

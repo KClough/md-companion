@@ -31,7 +31,7 @@ export interface Place {
   readonly counters: "A" | "B";
   /** The sea is behind the street, and must be sea in both margins. */
   readonly sea?: boolean;
-  /** Past this pixel of the street there is nothing: black. */
+  /** Past this pixel of the street there is no scenery: black. */
   readonly end?: number;
 }
 
@@ -149,9 +149,13 @@ export function playStages(name: string, version: string, list: string, places: 
           if (place.end !== undefined) {
             const from = place.end - u16(plain.ram, CAM_AX_ADDR) + r.left;
             assert.ok(from < WIDTH, `${where}: the end is in the picture`);
-            let lit = 0;
-            for (let y = HUD_LINES; y < 224; y++) for (let x = from; x < WIDTH; x++) if (r.pixels[y * WIDTH + x] & 0xffffff) lit++;
-            assert.equal(lit, 0, `${where}: black past the end`);
+            // A fighter may wait there, over the black: one figure's width, and nothing above the heads.
+            const lit = { from: WIDTH, to: 0, top: 224 };
+            for (let y = HUD_LINES; y < 224; y++)
+              for (let x = from; x < WIDTH; x++)
+                if (r.pixels[y * WIDTH + x] & 0xffffff)
+                  Object.assign(lit, { from: Math.min(lit.from, x), to: Math.max(lit.to, x), top: Math.min(lit.top, y) });
+            assert.ok(lit.to - lit.from <= 48 && lit.top > 96, `${where}: black past the end but for a fighter (${JSON.stringify(lit)})`);
           }
           checkStrip(before, place.counters, plain, r, where);
         }

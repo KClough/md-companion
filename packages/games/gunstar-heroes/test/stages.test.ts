@@ -8,7 +8,8 @@ import { findGames } from "../../library.ts";
 import { select, enter, advancePair } from "../bot/opening.ts";
 import { pagePanels, status } from "../companion/pagepanels.ts";
 import { wideView, trackRepeats, bandsMatch } from "../wideview.ts";
-import { watch, facts } from "../map.ts";
+import { decodeArtMap, recallArtPicture } from "../../shared/artmap.ts";
+import { watch, ground } from "../map.ts";
 
 const found = findGames().find((g) => g.known.game.id === "gunstar-heroes");
 
@@ -130,14 +131,17 @@ test("Four choices by pad, wide corners and sprites where the stage fits", { ski
     }
     obs.take(m.frame, m.ram, []);
     const v = obs.views();
-    t.diagnostic(JSON.stringify({ n, wide, sprites, loop, bands, player: v.player, map: v.map.on, at: v.map.at }));
+    t.diagnostic(JSON.stringify({ n, wide, sprites, loop, bands, player: v.player, map: v.art, ground: v.ground }));
     assert.deepEqual(p.ram, m.ram);
     assert.equal(v.player?.stage, n);
-    assert.equal(v.map.on, n === 1 || n === 4);
-    if (v.map.on) {
-      assert.deepEqual([v.map.levelWidth, v.map.levelHeight], n === 1 ? [8192, 1536] : [5632, 256]);
-      assert.ok(v.map.at && v.map.screen && v.map.at.x > v.map.screen.x && v.map.at.x < v.map.screen.x + 320);
-      assert.ok(new Set(v.map.colours).size > 3);
+    assert.equal(v.art !== "", n === 1 || n === 4);
+    if (v.art) {
+      const g = v.ground!;
+      assert.deepEqual([g.width, g.height], n === 1 ? [3328, 256] : [3072, 256]);
+      assert.ok(g.x > g.viewX && g.x < g.viewX + 320);
+      const picture = decodeArtMap(recallArtPicture(v.art)!)!;
+      assert.deepEqual([picture.width, picture.height], [g.width, g.height]);
+      assert.ok(new Set(picture.tiles).size > 3);
     }
     if (n !== 3) {
       assert.ok(wide > 250);
@@ -234,8 +238,8 @@ test("Two pads beyond stage select, including a rejoin and the sliding fortress"
       }
     }
     obs.take(m.frame, m.ram, []);
-    const { player, map } = obs.views();
-    t.diagnostic(JSON.stringify({ n, wide, far, recovered, split, columns, player, at: map.at, screen: map.screen }));
+    const { player, art, ground: g } = obs.views();
+    t.diagnostic(JSON.stringify({ n, wide, far, recovered, split, columns, player, ground: g }));
     assert.deepEqual(m.ram, base.ram);
     const [vitality, second] = [
       [74, 97],
@@ -244,11 +248,10 @@ test("Two pads beyond stage select, including a rejoin and the sliding fortress"
       [31, 64],
     ][n - 1];
     assert.deepEqual(player, { stage: n, vitality, second });
-    assert.equal(map.on, n === 1 || n === 4);
-    if (map.on) {
-      assert.ok(map.screen && map.at);
-      assert.equal(map.at.x, map.screen.x + u16(m.ram, 0xa410) - 128);
-      assert.equal(map.at.y, map.screen.y + u16(m.ram, 0xa414) - 128);
+    assert.equal(art !== "", n === 1 || n === 4);
+    if (art) {
+      assert.equal(g!.x, g!.viewX + u16(m.ram, 0xa410) - 128);
+      assert.equal(g!.y, g!.viewY + u16(m.ram, 0xa414) - 128);
     }
     if (n === 3) assert.ok(columns > 0);
     else {
@@ -264,5 +267,6 @@ test("A solo start on pad two follows the active player on the map", { skip: !fo
   select(m, "second");
   enter(m, 1, true);
   assert.deepEqual(status(m.ram), { stage: 1, vitality: 0, firstOut: true, second: 100 });
-  assert.deepEqual(facts.ecco(m.ram), { x: 64, y: 1472, angle: 90 });
+  const g = ground(m.ram)!;
+  assert.deepEqual([g.x, g.y], [64, 192]);
 });

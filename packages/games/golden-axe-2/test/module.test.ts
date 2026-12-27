@@ -6,6 +6,7 @@ import { patchFits, patchValid } from "../../../machine/src/patch.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { game } from "../module.ts";
+import { status } from "../status.ts";
 import { FIVE_BARS, FIVE_LIVES, HOUSE_RULES, NINE_CONTINUES } from "../houserules.ts";
 
 function enterStage1(machine: Genesis): void {
@@ -30,6 +31,21 @@ test("the module offers three comfort Tweaks and a wide view", () => {
   assert.equal(game.houseRules?.length, 3);
   for (const p of [NINE_CONTINUES, FIVE_LIVES, FIVE_BARS]) {
     assert.equal(patchValid(p, 0x80000), true);
+  }
+});
+
+test("Status counts lives as the game's own counter does: those after the one in play", () => {
+  const ram = new Uint8Array(65536);
+  ram[0x1fed] = 4;
+  ram[0x83e] = 2;
+  assert.equal(status(ram), null);
+  for (const [held, shown] of [
+    [3, 2],
+    [1, 0],
+  ]) {
+    ram[0x880] = held;
+    const p = status(ram)!.players[0];
+    assert.deepEqual([p.number, p.lives, p.health, p.magic], [1, shown, 2, 0]);
   }
 });
 

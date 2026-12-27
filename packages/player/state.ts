@@ -2,7 +2,7 @@
 // to each part that needs it. What only one part uses stays inside that part.
 
 import type { CompanionFeed } from "../companion-kit/src/feed.ts";
-import type { GameWatch, MenuInputSession, SlowDownWatch, WideViewRules } from "../machine/src/game.ts";
+import type { GameWatch, MenuInputSession, SlowDownWatch, Sticks, WideViewRules } from "../machine/src/game.ts";
 import type { Genesis } from "../machine/src/genesis.ts";
 
 export interface PlayerState {
@@ -54,7 +54,7 @@ export interface LoopState {
   /** A companion's wish to have its presses played fast (PlayerHandle.setAutoFast); null for none. */
   autoFast: (() => boolean) | null;
   /** Steps the second screen's panel (PlayerHandle.setPanelStep); null for none. */
-  panelStep: ((delta: number) => void) | null;
+  panelStep: ((delta: number, alone: boolean) => void) | null;
 }
 
 /** The loop's state before any game, for a console whose frame is this long. */
@@ -106,6 +106,8 @@ export interface SaveRecords {
   /** What the rules keep beside the cartridge's save memory (WideViewRules.cartridgeSave), as last read or written, and whether it is still to be written. */
   viewCartText: string | null;
   viewCartDirty: boolean;
+  /** What the cartridge's save file holds, as last read or handed to be written (a new array each time); null for no file. */
+  batteryFile: Uint8Array<ArrayBuffer> | null;
 }
 
 /** Play since the last autosave (autosave.ts): real time, frames, and whether a console button was given to the game. */
@@ -133,6 +135,8 @@ export interface InputState {
   keysSwallowed: Set<string>;
   /** What the controller holds for the game, its name and its menu directions, from the last look (once per display frame). */
   padMask: number;
+  /** How far the sticks are pushed at the last look (of several pads, the last one whose stick is off its centre). */
+  sticks: Sticks;
   padName: string;
   padNavBits: number;
   /** After the menu closes, what is still held on the controller is kept from the game until it is let go. */
@@ -158,7 +162,13 @@ export const newPlayerState = (): PlayerState => ({
   skippingOpening: false,
 });
 
-export const newSaveRecords = (): SaveRecords => ({ slotTags: [], slotTagsDirty: false, viewCartText: null, viewCartDirty: false });
+export const newSaveRecords = (): SaveRecords => ({
+  slotTags: [],
+  slotTagsDirty: false,
+  viewCartText: null,
+  viewCartDirty: false,
+  batteryFile: null,
+});
 
 export const newAutosaveClock = (): AutosaveClock => ({ playMs: 0, frames: 0, touched: false });
 
@@ -167,6 +177,7 @@ export const newInputState = (): InputState => ({
   rebinding: null,
   captureDown: new Set(),
   padRaw: new Set(),
+  sticks: { x: 0, y: 0, rightX: 0, rightY: 0 },
   held: 0,
   owedFrames: new Map(),
   keysDown: new Set(),

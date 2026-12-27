@@ -77,10 +77,10 @@ async function check() {
       `(async()=>{const {openStore}=await import('/packages/standalone/idb.ts');await (await openStore()).set("save/${id}/state0.bin",${bytes(encodeState(m.snapshot()))})})()`,
     );
     await key("F8");
-    await until("pageHost.latest()?.views.on && pageHost.latest().views.stage===" + n);
+    await until("pageHost.latest()?.views.status.on && pageHost.latest().views.status.stage===" + n);
     await delay(1550);
     const stats = await js(
-      `(()=>{let s=pageHost.latest().views;return [innerWidth,innerHeight,s.stage,s.character,s.health,!!s.gameStyle,...[...document.querySelectorAll("canvas")].filter(c=>c.offsetWidth).map(c=>c.width)]})()`,
+      `(()=>{let v=pageHost.latest().views,s=v.status;return [innerWidth,innerHeight,s.stage,s.character,s.health,!!v.gameStyle,...[...document.querySelectorAll("canvas")].filter(c=>c.offsetWidth).map(c=>c.width)]})()`,
     );
     console.log("Page", JSON.stringify(stats));
     assert.deepEqual(stats.slice(0, 3), [1920, 1080, n]);

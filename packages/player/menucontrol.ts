@@ -8,11 +8,12 @@ import { controlsBinding } from "./bindings.ts";
 import { CLEAR_KEY } from "./controls.ts";
 import type { NavAction } from "./controls.ts";
 import type { Keymap } from "./keymap.ts";
-import { choiceLabel, isSection, SECTIONS, stepChoice, stepSection } from "./menu.ts";
-import type { MenuCell, MenuItem, MenuNav, MenuPage, MenuZone } from "./menu.ts";
+import { choiceLabel, footKeys, isSection, SECTIONS, stepChoice, stepSection, tabKeys } from "./menu.ts";
+import type { MenuCell, MenuDevice, MenuItem, MenuNav, MenuPage, MenuZone } from "./menu.ts";
 import { esc, kbd, menuPage } from "./pages.ts";
 import type { PageView } from "./pages.ts";
 import type { InputState, PlayerState } from "./state.ts";
+import { controllerFirst, controllerOnly } from "./touch.ts";
 import { settledPrompt } from "./tweaks.ts";
 import type { PlayerPlace } from "./types.ts";
 import type { AutoInfo } from "./autosave.ts";
@@ -75,15 +76,29 @@ export interface MenuParts {
 export function menuControl(parts: MenuParts) {
   const { game, place, state, input, settings, houseRules, keyMap, padMap, keepMaps, nav, card, overlay, pageView, runItem } = parts;
   const { setSetting, chooseSlot, finishRewind, autosave, refreshSlots, releaseHeld, swallowHeld, showBadge } = parts;
-  const { remember, focusPicture, wake, loadPictures, log } = parts;
-  /** True while the welcome that opens a first visit is showing. */
-  let welcoming = false;
+  const { focusPicture, wake, loadPictures, log } = parts;
   /** What a confirmation page is asking, and what to do on "yes". */
   let asking: { title: string; body: string; yes: string; no: string; run: () => void } | null = null;
   const ask = (title: string, body: string, yes: string, run: () => void, no = "Cancel", focus: "yes" | "cancel" = "cancel") => {
     asking = { title, body, yes, no, run };
     nav.push("confirm", focus);
     renderMenu();
+  };
+
+  /** The same question while the game is being played: the menu opens on it alone, over the paused game, and any way out but "yes" goes back to the game. */
+  const askInGame = (question: { title: string; body: string; yes: string; no: string }, run: () => void) => {
+    if (nav.isOpen && nav.page !== "confirm") closeMenu();
+    asking = {
+      ...question,
+      run: () => {
+        closeMenu();
+        run();
+      },
+    };
+    if (nav.isOpen) {
+      nav.setFocus("cancel"); // in place of a question already open
+      renderMenu();
+    } else openMenu("confirm");
   };
 
   const { bind, bindRow, focusedCell, activateCell, clearCell, endCapture, captureKey, capturePad } = controlsBinding({
@@ -100,25 +115,25 @@ export function menuControl(parts: MenuParts) {
   const pageFor = (id: string): MenuPage => menuPage(id, { ...pageView(), asking, bindRow });
 
   let shown: MenuPage | null = null;
-  /** Which keys or buttons work the menu, for whatever the player last used; `change` if the page has settings on it. */
-  const legendHtml = (change: boolean, binds = false, top = false): string => {
-    const back = top ? "Close" : "Back";
-    if (binds && input.device === "keys")
-      return `<span>${kbd(["↑", "↓"])} Move</span><span>${kbd(["←", "→"])} Key or button</span><span>${kbd(["Enter"])} Change</span><span>${kbd(["Delete"])} Clear</span><span>${kbd(["Esc"])} Back</span>`;
-    if (binds && input.device === "pad")
-      return `<span>${kbd(["D-pad"])} Move</span><span>${kbd(["A"])} Change</span><span>${kbd(["Y"])} Clear</span><span>${kbd(["B"])} Back</span>`;
-    if (input.device === "keys")
-      return `<span>${kbd(["↑", "↓"])} Move</span>${change ? `<span>${kbd(["←", "→"])} Change</span>` : ""}<span>${kbd(["Enter"])} Choose</span><span>${kbd(["Esc"])} ${back}</span><span>${kbd(["PgUp", "PgDn"])} Tab</span>`;
-    if (input.device === "pad")
-      return `<span>${kbd(["D-pad"])} Move${change ? " and change" : ""}</span><span>${kbd(["A"])} Choose</span><span>${kbd(["B"])} ${back}</span><span>${kbd(["L1", "R1"])} Tab</span>`;
-    return ""; // mouse or touch: the rows themselves are the controls
+  /** What the menu's own words speak of: what the player last used, and on a handheld always its controller. */
+  const device = (): MenuDevice => (controllerOnly() ? "pad" : input.device);
+  /** The foot's list of buttons for what has the focus now. */
+  const footHtml = (): string => {
+    const at = shown && nav.zone === "rows" ? nav.focusIndex(shown.items) : -1;
+    const item = shown?.items[at];
+    const fixed = item?.kind === "bind" && !!item.cells?.[focusedCell(item)]?.fixed;
+    return footKeys({ device: device(), zone: nav.zone, item, fixed, waiting: !!input.rebinding, top: nav.depth === 1 })
+      .map(([keys, does]) => `<span>${kbd(keys)} ${esc(does)}</span>`)
+      .join("");
   };
-  const pageLegend = () =>
-    legendHtml(
-      !!shown && shown.items.some((item) => item.kind === "choice"),
-      !!shown && shown.items.some((item) => item.kind === "bind"),
-      nav.depth === 1,
-    );
+  /** Writes the foot's list, and the buttons at the ends of the tabs. */
+  const showKeys = () => {
+    const legend = card.querySelector(`[data-id="legend"]`);
+    if (legend) legend.innerHTML = footHtml();
+    card.querySelectorAll("[data-tabkey]").forEach((el, i) => {
+      el.textContent = tabKeys(device())?.[i] ?? "";
+    });
+  };
   const itemHtml = (item: MenuItem, index: number): string => {
     let right = "";
     if (item.kind === "choice") {
@@ -149,10 +164,10 @@ export function menuControl(parts: MenuParts) {
         .filter((x) => x.c.column === "pad")
         .map((x) => cell(x.c, x.i))
         .join("");
-      right = `<span class="sfp-cells"><span class="sfp-keycells">${keys}</span><span class="sfp-padcells">${pads}</span></span>`;
+      right = `<span class="sfp-cells">${keys ? `<span class="sfp-keycells">${keys}</span>` : ""}<span class="sfp-padcells">${pads}</span></span>`;
     }
     const group = item.group
-      ? `<div class="sfp-group${item.kind === "bind" ? " sfp-bindgroup" : ""}"><span>${esc(item.group)}</span>${item.kind === "bind" ? `<span class="sfp-cells"><span class="sfp-keycells">Keyboard</span><span class="sfp-padcells">Controller</span></span>` : ""}</div>`
+      ? `<div class="sfp-group${item.kind === "bind" ? " sfp-bindgroup" : ""}"><span>${esc(item.group)}</span>${item.kind === "bind" ? `<span class="sfp-cells">${item.cells?.some((c) => c.column === "keys") ? `<span class="sfp-keycells">Keyboard</span>` : ""}<span class="sfp-padcells">Controller</span></span>` : ""}</div>`
       : "";
     return `${group}<div class="sfp-item${item.kind === "bind" ? " sfp-bind" : ""}${item.disabled ? " sfp-disabled" : ""}${item.warn ? " sfp-warn" : ""}" data-index="${index}" role="menuitem">${check}${thumb}<span class="sfp-label">${esc(item.label)}${tag}</span>${right}</div>${item.figure ? `<div class="sfp-figure" data-for="${index}">${item.figure}</div>` : ""}`;
   };
@@ -268,7 +283,8 @@ export function menuControl(parts: MenuParts) {
     card.classList.toggle("sfp-wide", !!page.wide);
     card.classList.toggle("sfp-gallery", page.id === "states" && page.items.filter((item) => item.id.startsWith("slot")).length <= 5);
     card.classList.toggle("sfp-sections", sectioned);
-    card.classList.toggle("sfp-paged", !!page.leave);
+    card.classList.toggle("sfp-paged", page.id !== "confirm");
+    card.classList.toggle("sfp-held", controllerFirst());
     const back = nav.depth > 1 ? `<button class="sfp-back" data-act="back" tabindex="-1" aria-label="Back">‹</button>` : "";
     const close = nav.depth === 1 ? `<button class="sfp-back" data-act="close" tabindex="-1" aria-label="Close the menu">×</button>` : "";
     const tabs = `<div class="sfp-tabs" role="tablist">${SECTIONS.map((s) => {
@@ -276,15 +292,14 @@ export function menuControl(parts: MenuParts) {
       const on = s.value === page.id;
       return `<div class="sfp-tab${on ? " sfp-on" : ""}${off ? " sfp-off" : ""}" data-section="${s.value}" role="tab" aria-selected="${on}">${esc(s.label)}</div>`;
     }).join("")}</div>`;
-    const title = sectioned ? tabs : `<h2>${esc(page.title)}</h2>`;
+    const tabKey = `<kbd class="sfp-tabkey" data-tabkey></kbd>`;
+    const title = sectioned ? `${tabKey}${tabs}${tabKey}` : `<h2>${esc(page.title)}</h2>`;
     const body = page.body || page.why ? `<div class="sfp-body">${page.body ?? ""}${page.why ? `<p>${esc(page.why)}</p>` : ""}</div>` : "";
-    const scroll = `<div class="sfp-scroll">${body}<div role="menu">${page.items.map(itemHtml).join("")}</div></div>`;
+    const scroll = `<div class="sfp-scroll">${body}<div role="menu">${page.items.map(itemHtml).join("")}</div>${page.below ?? ""}</div>`;
     const leave = page.leave ?? [];
-    const bar = leave.length
-      ? `<div class="sfp-leave">${leave.map((b) => `<div class="sfp-leavebtn" data-leave="${esc(b.id)}" role="button">${esc(b.label)}</div>`).join("")}</div>`
-      : "";
+    const bar = `<div class="sfp-leave">${leave.map((b) => `<div class="sfp-leavebtn" data-leave="${esc(b.id)}" role="button">${esc(b.label)}</div>`).join("")}<div class="sfp-legend" data-id="legend"></div></div>`;
     const hints = sectioned || leave.length > 0 || page.items.some((item) => item.hint);
-    card.innerHTML = `<div class="sfp-head">${back}${title}${close}</div>${scroll}${hints ? `<div class="sfp-hintline" data-id="hintline"></div>` : ""}${bar}<div class="sfp-legend" data-id="legend">${pageLegend()}</div>`;
+    card.innerHTML = `<div class="sfp-head">${back}${title}${close}</div>${scroll}${hints ? `<div class="sfp-hintline" data-id="hintline"></div>` : ""}${bar}`;
     loadPictures();
     // A page with long text opens at its top, with the focus on the text.
     const s = scroller();
@@ -300,23 +315,8 @@ export function menuControl(parts: MenuParts) {
   function showFocus(scroll: boolean): void {
     if (!shown || shown.id !== nav.page) return;
     const at = nav.zone === "rows" ? nav.focusIndex(shown.items) : -1;
-    card.querySelectorAll(".sfp-item").forEach((el, i) => {
-      el.classList.toggle("sfp-focus", i === at);
-      if (i === at && scroll) (el as HTMLElement).scrollIntoView({ block: "nearest" });
-      const item = shown!.items[i];
-      const cellAt = i === at && item && item.kind === "bind" ? focusedCell(item) : -1;
-      el.querySelectorAll("[data-cell]").forEach((c) => {
-        c.classList.toggle("sfp-cellfocus", Number((c as HTMLElement).dataset.cell) === cellAt);
-      });
-    });
-    card.querySelectorAll(".sfp-tab").forEach((el) => {
-      el.classList.toggle("sfp-focus", nav.zone === "tabs" && (el as HTMLElement).dataset.section === shown!.id);
-    });
-    textBody()?.classList.toggle("sfp-reading", nav.zone === "text");
     const leaving = nav.barItem(leaveBar());
-    card.querySelectorAll(".sfp-leavebtn").forEach((el) => {
-      el.classList.toggle("sfp-focus", !!leaving && (el as HTMLElement).dataset.leave === leaving.id);
-    });
+    // The words first: a longer line of explanation leaves the rows less height to be scrolled into.
     const hintline = card.querySelector(`[data-id="hintline"]`);
     const section = SECTIONS.find((s) => s.value === shown!.id);
     if (hintline)
@@ -332,18 +332,38 @@ export function menuControl(parts: MenuParts) {
                 : at >= 0
                   ? (shown.items[at].hint ?? "")
                   : "";
+    showKeys();
+    card.querySelectorAll(".sfp-item").forEach((el, i) => {
+      el.classList.toggle("sfp-focus", i === at);
+      if (i === at && scroll) (el as HTMLElement).scrollIntoView({ block: "nearest" });
+      const item = shown!.items[i];
+      const cellAt = i === at && item && item.kind === "bind" ? focusedCell(item) : -1;
+      el.querySelectorAll("[data-cell]").forEach((c) => {
+        c.classList.toggle("sfp-cellfocus", Number((c as HTMLElement).dataset.cell) === cellAt);
+      });
+    });
+    // Past the last row there may be more to read (the game's buttons, under Controls): its end comes into view with that row.
+    const more = scroller();
+    if (scroll && more && shown.below && at >= 0 && !shown.items.slice(at + 1).some((item) => !item.disabled))
+      more.scrollTop = more.scrollHeight;
+    card.querySelectorAll(".sfp-tab").forEach((el) => {
+      el.classList.toggle("sfp-focus", nav.zone === "tabs" && (el as HTMLElement).dataset.section === shown!.id);
+    });
+    textBody()?.classList.toggle("sfp-reading", nav.zone === "text");
+    card.querySelectorAll(".sfp-leavebtn").forEach((el) => {
+      el.classList.toggle("sfp-focus", !!leaving && (el as HTMLElement).dataset.leave === leaving.id);
+    });
   }
   const setDevice = (now: "keys" | "pad" | "pointer") => {
     if (input.device === now) return;
     input.device = now;
-    const legend = card.querySelector(`[data-id="legend"]`);
-    if (legend) legend.innerHTML = pageLegend();
+    showKeys();
   };
 
   function openMenu(page: string): void {
     if (state.superseded || nav.isOpen) return;
     if (state.rewinding) finishRewind(); // the game is left at the moment shown
-    autosave("menu");
+    if (page !== "confirm") autosave("menu");
     // The menu opens on the Game section, at its top, with Resume in focus: every time.
     if (page === "main") nav.openAtTop();
     else nav.open(page);
@@ -361,8 +381,6 @@ export function menuControl(parts: MenuParts) {
       leaveTweak(() => closeMenu());
       return;
     }
-    if (welcoming) remember("welcomed", "1"); // the first visit's welcome has been seen
-    welcoming = false;
     nav.close();
     shown = null;
     asking = null;
@@ -612,15 +630,12 @@ export function menuControl(parts: MenuParts) {
     asking = null;
     run();
   };
-  /** A first visit opens with the welcome page, once. */
-  const welcome = () => {
-    welcoming = true;
-    openMenu("welcome");
-  };
   return {
     ask,
+    askInGame,
+    /** True while a question is open. */
+    isAsking: () => asking !== null,
     confirmYes,
-    welcome,
     renderMenu,
     openMenu,
     closeMenu,

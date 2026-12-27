@@ -64,8 +64,8 @@ export const REV01 = {
   engineClass: { addr: 0xff9998, type: "u8", confidence: "probable" },
   shieldClass: { addr: 0xff9999, type: "u8", confidence: "confirmed" },
   armorClass: { addr: 0xff999a, type: "u8", confidence: "confirmed" },
-  weaponId: { addr: 0xff999b, type: "u8", confidence: "probable" },
-  cargoPods: { addr: 0xff999c, type: "u16", confidence: "confirmed" },
+  weaponId: { addr: 0xff999b, type: "u8", confidence: "confirmed" }, // one bit a weapon, in the shop's order: a ship carries any number of them
+  cargoPods: { addr: 0xff999d, type: "u8", confidence: "confirmed" }, // the byte before it is not the count: Ship Configuration puts 3 bits of the weapons there ($0158FE)
   massTons: { addr: 0xff999e, type: "u16", confidence: "confirmed" },
   acceleration: { addr: 0xff99a0, type: "u16", confidence: "confirmed" },
   armorPoints: { addr: 0xff936a, type: "u16", confidence: "confirmed" },

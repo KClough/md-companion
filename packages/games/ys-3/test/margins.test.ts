@@ -14,7 +14,7 @@ import { drawWide, WideRenderer } from "../../../wideview/render.ts";
 import { MAIN } from "../../shared/localdata.ts";
 import { s16, u16 } from "../../shared/bytes.ts";
 import { game } from "../module.ts";
-import { objects } from "../wideview.ts";
+import { objects, posts } from "../wideview.ts";
 
 const HIT = "4:Right+C 4:Right+B 4:Right 4:Right+B";
 const JUMP = "12:Right+C 12:Right";
@@ -118,6 +118,7 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
       play(script, () => {
         view.beforeFrame();
         const people = view.scene === scene ? objects(wide) : [];
+        const rails = posts(wide.ram, people);
         const camera = 8 * u16(wide.ram, 0xe23a) + (u16(wide.ram, 0xd8c4) & 7);
         wide.runFrame();
         plain.runFrame();
@@ -129,6 +130,7 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
           p.x -= camera;
           if (p.x > 8 && p.x < 216 && p.y > 0 && p.y < 96) assert.ok(list.has([p.x, p.y, p.tile].join()));
         }
+        for (const p of rails) p.x -= camera;
         for (let y = 32; y < 160; y += 3) {
           const src = plain.renderer!.pixels;
           let same = true;
@@ -147,7 +149,7 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
             const pb = Probe.pen(out, b, (x + b0) & 7, y & 7);
             let sprite = 0;
             let high = 0;
-            for (const p of people) {
+            for (const p of [...rails, ...people]) {
               let dx = x - p.x;
               let dy = y - 32 - p.y;
               if (dx < 0 || dx >= p.width || dy < 0 || dy >= p.height) continue;
@@ -208,10 +210,10 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
       play(FIGHT, () => {
         view.beforeFrame();
         const down: { want: string; listed: boolean }[] = [];
-        for (let a = 0xe300; view.scene === "mine" && a <= 0xe768; a += 94) {
+        for (let a = 0xe300; view.scene === "mine" && a <= 0xe882; a += 94) {
           if ((wide.ram[a] & 0xc4) !== 0xc0) continue;
           const ram = wide.ram.slice();
-          for (let b = 0xe300; b <= 0xe768; b += 94) if (b !== a) ram[b] = 0;
+          for (let b = 0xe300; b <= 0xe882; b += 94) if (b !== a) ram[b] = 0;
           const listed = objects({ ram, rom } as unknown as Genesis).length > 0;
           if (u16(ram, a + 46) > 60) assert.ok(!listed);
           ram[a] &= ~64;

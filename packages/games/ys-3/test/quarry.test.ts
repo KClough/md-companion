@@ -100,6 +100,10 @@ for (const file of ["Ys III - Wanderers from Ys (U) [!].gen", "Ys III (USA) [T-E
       plain.restore(state);
       view.viewWidth = width;
       view.panelsAtEdges = edges;
+      // Each check jumps here from elsewhere: a picture is held for a few late frames only within one run of play.
+      view.forceConsole = true;
+      view.beforeFrame();
+      view.forceConsole = false;
       view.beforeFrame();
       assert.equal(view.scene, expectedScene);
       wide.runFrame();

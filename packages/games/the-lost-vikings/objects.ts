@@ -37,6 +37,8 @@ export class FarObjects {
   readonly unsent: number[] = [];
   private level = "";
   private readonly banks = new Map<number, number>();
+  private scratch: ReturnType<typeof scratchCpu> | null = null;
+  private scratchRom: Uint8Array | null = null;
   private readonly cache = new Map<number, Pose>();
   /** Placements whose actor is in the sprite list on the screen, and those awake in memory now. */
   private readonly shown = new Set<number>();
@@ -110,7 +112,13 @@ export class FarObjects {
     const artId = u16(rom, cls);
     if ((rom[cls + 2] & 0x7f) === 0) return pose;
 
-    const { cpu, bytes, ok } = scratchCpu(rom);
+    // A Tweak that changes the ROM gives the machine a new copy of it.
+    if (this.scratchRom !== rom) {
+      this.scratch = scratchCpu(rom);
+      this.scratchRom = rom;
+    }
+    const { cpu, bytes, ok, renew } = this.scratch!;
+    renew();
     bytes.set(ram);
     const view = new DataView(bytes.buffer);
     const set16 = (a: number, v: number) => view.setUint16(a, v);

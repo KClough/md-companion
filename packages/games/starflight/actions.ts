@@ -66,6 +66,11 @@ export function planActionFromRequest(body: unknown, route: Route): { action: Ro
     if (!route.stops.length) return { error: "the route is already empty" };
     return { action: { type: "route_cleared" } };
   }
+  if (b.do === "buy") {
+    if (typeof b.id !== "string") return { error: "which part" };
+    if (b.id === (route.buy ?? "")) return { error: "nothing to change" };
+    return { action: b.id ? { type: "goal_set", buy: b.id } : { type: "goal_dropped" } };
+  }
   if (b.do === "home") {
     if (b.reset === true) {
       if (route.home.source !== "player") return { error: "home is already the starting starport" };

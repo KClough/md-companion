@@ -222,7 +222,7 @@ test("scenes from the stack and memory together, and unknown when they disagree"
   );
   assert.equal(
     sceneFrom([0x0075ea, 0x025886, 0x025bbc, 0x0476b2, 0x051106, 0x02017a, 0x01321c], ram).detail,
-    "buying",
+    "buying, member",
     "choosing who is to have it",
   );
   // What the interrupt handler calls is not part of the scene.

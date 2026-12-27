@@ -10,7 +10,8 @@
 //   bigger than the Standard body text was; names and headings take theirs from a bigger size, and
 //   a game may name small print, drawn one step under the body.
 // - The frame is the game's own corner, edge and fill tiles as a CSS nine-slice (`border-image`) at
-//   the names' scale; buttons and the page's tab row wear the same frame two steps smaller. The
+//   the names' scale; buttons and the page's tab row wear the same frame two steps smaller, and
+//   smaller still on a button so low that its lines would reach the words (buttonframes.ts). The
 //   panel's padding widens to the frame and the panel is drawn at the size left inside it, so
 //   nothing is cut off; touch targets keep their sizes.
 // - Colours are the window's own; colours that carry meaning (bars, poisoned, down) keep theirs,
@@ -18,6 +19,7 @@
 
 import type { PagePanel, PanelDisplaySetting } from "../../companion-kit/src/pagepanels.ts";
 import { base64ToBytes } from "./artmap.ts";
+import { LINE_MARK, frameDepth, keepFramesClear } from "./buttonframes.ts";
 import type { GameStyleFacts, GameStyleView } from "./gamestyle.ts";
 import { GAME_STYLE_EVENT, contrast, parseHex, gameStyleFromEvent, styleGlyphs } from "./gamestyle.ts";
 import { forgetDrawn } from "./panelfit.ts";
@@ -41,22 +43,42 @@ export interface PanelStyleText {
   muted: string[];
   /** Buttons, framed like the game's windows. */
   buttons: string[];
+  /**
+   * For a font whose 1 is much narrower than its other digits: numbers are set close, each digit its own
+   * width, but for these selectors (tables), whose digits stand under each other.
+   */
+  digitColumns?: string[];
   /** A named colour of the game (its facts' `accents`) to draw the panels and their frames on instead of the window's own colour: the screen around its boxes. */
   backAccent?: string;
   /** The game's own test of a look read, on top of readable letters: false for a screen that is not its boxes' (Starflight's naming and surface screens). */
   accept?(look: GameStyleView): boolean;
+  /**
+   * Show the frame and no words until the game's letters are ready, rather than the app's letters first. It ends
+   * after `LETTERS_WAIT_MS` when no look comes or the font cannot be made.
+   */
+  waitForLetters?: boolean;
   /** More rules for this game's panels; `on` holds while the theme shows, `surface` is the panel page around it (its tab row). */
   extraCss?(on: string, surface: string): string;
 }
 
+/** The looks a game's logic gives its panels. */
+export interface StyleViews {
+  /** The last look read from the game: worn, and kept on the device. */
+  gameStyle?: GameStyleView | null;
+  /** The look of the place the player is in now (a shop's own windows): worn while it is given, never kept. */
+  passingStyle?: GameStyleView | null;
+}
+
 export interface PanelStyle {
   display: PanelDisplaySetting;
-  wrap<V>(panel: PagePanel<V>): PagePanel<V & { gameStyle?: GameStyleView | null }>;
+  wrap<V>(panel: PagePanel<V>): PagePanel<V & StyleViews>;
   css: string;
 }
 
 /** Marks a panel's first element while the game theme shows; every rule hangs off it. */
 const MARK = "gs-on";
+/** How long a game that waits for its letters shows no words, at most. */
+export const LETTERS_WAIT_MS = 1500;
 
 /** A local redraw can replace the child marked by the panel wrapper. */
 export function redrawWithStyle(root: HTMLElement, draw: () => void): void {
@@ -120,27 +142,64 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
 
   /** Draws the last panel again: after a change of the option, or once the font has loaded. */
   let last: (() => void) | null = null;
+  const waiting = new Set<HTMLElement>();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let gaveUp = false;
+  const hold = (host: HTMLElement, wait: boolean) => {
+    if (!text.waitForLetters) return;
+    if (wait && !gaveUp) {
+      host.dataset.gsWait = game;
+      waiting.add(host);
+      timer ??= setTimeout(() => {
+        gaveUp = true;
+        for (const held of waiting) delete held.dataset.gsWait;
+        waiting.clear();
+        last?.();
+      }, LETTERS_WAIT_MS);
+      return;
+    }
+    delete host.dataset.gsWait;
+    waiting.delete(host);
+    if (!waiting.size) {
+      clearTimeout(timer);
+      timer = undefined;
+    }
+  };
   if (typeof window !== "undefined") {
     window.addEventListener("storage", (e) => {
       if (e.key === key) last?.();
     });
   }
 
-  let font: { key: string; family: string | null } | null = null;
+  let font: { key: string; family: string | null; failed?: boolean } | null = null;
   const fontFamily = (style: GameStyleView): string | null => {
     if (font?.key === style.glyphs) return font.family;
-    const entry: { key: string; family: string | null } = { key: style.glyphs, family: null };
+    const entry: NonNullable<typeof font> = { key: style.glyphs, family: null };
     font = entry;
-    if (typeof FontFace === "undefined") return null;
+    const glyphs = styleGlyphs(facts, style);
+    // A look with no letters (a Japanese build's): all of the text in the page's own font, its marks and spaces too.
+    if (!glyphs.length || typeof FontFace === "undefined") {
+      entry.failed = true;
+      return null;
+    }
     const family = `${game}-window-${hash(style.glyphs).toString(36)}`;
-    void new FontFace(family, buildPixelFont(family, styleGlyphs(facts, style)))
-      .load()
+    const faces = text.digitColumns
+      ? [
+          new FontFace(family, buildPixelFont(family, glyphs, "close")),
+          new FontFace(`${family}-columns`, buildPixelFont(`${family}-columns`, glyphs, "columns")),
+        ]
+      : [new FontFace(family, buildPixelFont(family, glyphs))];
+    void Promise.all(faces.map((face) => face.load()))
       .then((loaded) => {
-        document.fonts.add(loaded);
+        for (const face of loaded) document.fonts.add(face);
         entry.family = family;
         if (font === entry) last?.();
       })
-      .catch((error: unknown) => console.error("The game's font could not be made", error));
+      .catch((error: unknown) => {
+        console.error("The game's font could not be made", error);
+        entry.failed = true;
+        if (font === entry) last?.();
+      });
     return null;
   };
 
@@ -183,14 +242,15 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
     },
   };
 
-  function wrap<V>(panel: PagePanel<V>): PagePanel<V & { gameStyle?: GameStyleView | null }> {
-    const draw: PagePanel<V & { gameStyle?: GameStyleView | null }>["draw"] = (root, views, size, tools) => {
+  function wrap<V>(panel: PagePanel<V>): PagePanel<V & StyleViews> {
+    const draw: PagePanel<V & StyleViews>["draw"] = (root, views, size, tools) => {
       last = () => {
         forgetDrawn(root);
         draw(root, views, size, tools);
       };
       root.dataset.gsGame = game;
-      const found = chosen() ? lookFor(views?.gameStyle) : null;
+      const passing = views?.passingStyle;
+      const found = chosen() ? (passing && fits(passing) ? passing : lookFor(views?.gameStyle)) : null;
       const style = found && onScreen(found, text.backAccent);
       // On the panel page's surface, so its tab row can use them; on the panel itself elsewhere.
       const host = root.closest<HTMLElement>(".pp-surface") ?? root;
@@ -198,6 +258,8 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
         for (const marked of root.querySelectorAll(`:scope > .${MARK}`)) marked.classList.remove(MARK);
         // Without the theme no scale is in use (a panel drawing a canvas reads it to choose its font).
         delete host.dataset.gsScale;
+        // No look yet: the Game theme waits for one, Standard shows at once.
+        hold(host, chosen());
         panel.draw(root, views, size, tools);
         return;
       }
@@ -214,6 +276,7 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
       root.dataset.gsBasePad = String(basePad);
       const extra = Math.max(0, frameCss - basePad);
       const family = fontFamily(style);
+      hold(host, !family && !font?.failed);
       const set = (name: string, value: string) => host.style.setProperty(name, value);
       set("--gs-back", style.back);
       set("--gs-text", style.text);
@@ -224,6 +287,7 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
         if (name && /^[a-z]+$/.test(name) && /^#[0-9a-f]{6}$/.test(colour ?? "")) set(`--gs-${name}`, colour!);
       }
       set("--gs-font", family ? `"${family}"` : "inherit");
+      if (text.digitColumns) set("--gs-font-columns", family ? `"${family}-columns"` : "inherit");
       set("--gs-body", css(10 * k));
       set("--gs-head", css(10 * kHead));
       set("--gs-small", css(10 * scales.small));
@@ -254,6 +318,13 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
         panel.draw(root, views, inner, tools);
         root.firstElementChild?.classList.add(MARK);
       }
+      keepFramesClear(host, {
+        selector: framedButtons,
+        depth: frameDepth(style),
+        dpr,
+        key: `${style.frame}|${style.palette}|${kButton}|${dpr}`,
+        room: `${size.width}x${size.height}x${size.mm}|${family ?? ""}`,
+      });
     };
     return { ...panel, draw };
   }
@@ -262,12 +333,14 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
   const framed =
     "background: var(--gs-back); color: var(--gs-text); border-color: transparent; border-image: var(--gs-button) var(--gs-button-slice) fill / var(--gs-button-fw) round; image-rendering: pixelated;";
   const tabButtons = [".pp-nav .pp-name", ".pp-tabs button", ".pp-list button", ".pp-back-game"];
+  const framedButtons = [...tabButtons, ".kit button", ...text.buttons].join(", ");
   const css = `
   ${ON} { background: var(--gs-back); color: var(--gs-text); font-family: var(--gs-font), system-ui, sans-serif; padding: var(--gs-pad);
     border-image: var(--gs-frame) var(--gs-slice) fill / var(--gs-fw) round; image-rendering: pixelated; }
   ${ON} * { font-weight: normal; font-synthesis: none; font-size: var(--gs-body); }
   ${text.heads.length ? `${all(ON, text.heads)} { font-size: var(--gs-head); }` : ""}
   ${text.small?.length ? `${all(ON, text.small)} { font-size: var(--gs-small); }` : ""}
+  ${text.digitColumns?.length ? `${all(ON, text.digitColumns)} { font-family: var(--gs-font-columns), system-ui, sans-serif; }` : ""}
   ${text.muted.length ? `${all(ON, text.muted)} { color: var(--gs-text); opacity: 0.8; }` : ""}
   ${text.buttons.length ? `${all(ON, text.buttons)} { ${framed} }` : ""}
   ${SURFACE} { background: var(--gs-back); }
@@ -287,6 +360,9 @@ export function panelStyle(game: string, facts: Pick<GameStyleFacts, "charOf" | 
   ${ON} .kit-saves .slot.current span { line-height: 1; }
   ${ON} .kit .tweak button.on { color: var(--gs-light); }
   ${text.extraCss ? text.extraCss(ON, SURFACE) : ""}
+${text.waitForLetters ? `  [data-gs-wait="${game}"] * { visibility: hidden !important; }\n  [data-gs-wait="${game}"] .pp-body { visibility: visible !important; }` : ""}
+  /* A button too low for the frame at any scale: a plain line round its edge. */
+  ${ON} [${LINE_MARK}], ${SURFACE} [${LINE_MARK}] { border-image: none !important; box-shadow: inset 0 0 0 2px var(--gs-light) !important; }
 `;
   return { display, wrap, css };
 }

@@ -10,6 +10,7 @@
 import type { PagePanel, PanelSize } from "../companion-kit/src/pagepanels.ts";
 import type { Command, GameMessage, SlotInfo, TweakInfo } from "./panelchannel.ts";
 import { choiceLabel, nextChoice, pageOf, shelfOrder, whenSaved } from "./remote.ts";
+import { OTHER_COPY_TAG } from "../player/othercopy.ts";
 import { gallerySlots, SLOT_COUNT } from "../player/states.ts";
 import { panelTabPreferences, type OptionalPanel } from "./paneltabprefs.ts";
 
@@ -217,7 +218,7 @@ function savesPanel(link: KitLink): PagePanel<unknown> {
   const slotWords = (slot: SlotInfo, mark: string): HTMLElement => {
     const words = el("span");
     words.append(
-      el("b", "", `Slot ${slot.slot}${mark ? ` · ${mark}` : ""}`),
+      el("b", "", [`Slot ${slot.slot}`, mark, slot.other ? OTHER_COPY_TAG : ""].filter(Boolean).join(" · ")),
       el("span", "", slot.savedAt === null ? "Empty" : whenSaved(slot.savedAt, Date.now())),
     );
     return words;

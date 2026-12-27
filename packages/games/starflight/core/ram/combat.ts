@@ -5,6 +5,7 @@
 // game copies into a new enemy's record.
 
 import { romAddress } from "../../addresses.ts";
+import type { Aim } from "../../fight.ts";
 import type { RamView } from "../memory/source.ts";
 import { ALIEN_SHIPS, ALIEN_SHIP_STRIDE, type RevisionMap } from "./map-rev01.ts";
 
@@ -60,6 +61,8 @@ export interface Combat {
   /** The enemy group raises its shields and arms its weapons together. */
   enemyShieldsRaised: boolean;
   enemyWeaponsArmed: boolean;
+  /** Our gun against the ship ahead; the session adds it. */
+  aim?: Aim | null;
 }
 
 /** The game's own list of sprites for the next frame: y, size and link, picture, x, a word each. */

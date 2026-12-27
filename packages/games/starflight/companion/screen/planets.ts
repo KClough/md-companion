@@ -5,7 +5,19 @@
 import type { TravelSystem } from "../../core/session/travel.ts";
 import { esc } from "../html.ts";
 import { button, chip, screenPanel, type Scene } from "./engine.ts";
-import { INK, PLANET_INK, PLANET_WORD, STAR_CLASS, many, money, orePlanets, place, planetsOf, type PlanetFacts } from "./facts.ts";
+import {
+  INK,
+  PLANET_INK,
+  PLANET_WORD,
+  STAR_CLASS,
+  many,
+  money,
+  oreLeftOut,
+  orePlanets,
+  place,
+  planetsOf,
+  type PlanetFacts,
+} from "./facts.ts";
 import { pickPlace } from "./go.ts";
 import { planetFacts } from "./map.ts";
 import { pic, wholeScale } from "./pictures.ts";
@@ -79,8 +91,12 @@ function systemHtml(s: Scene, t: TravelSystem): string {
 
 function oreHtml(s: Scene): string {
   const list = orePlanets(s.v, s.art);
+  const { unread, deadly } = oreLeftOut(s.v, s.art);
+  const out =
+    (unread ? `<p class="dim">Not listed: ${many(unread, "planet")} whose gravity you do not know. Analyse in orbit tells it.</p>` : "") +
+    (deadly ? `<p class="dim">Not listed: ${many(deadly, "planet")} that would cost you the ship.</p>` : "");
   if (!list.length)
-    return `<div class="scroll"><b class="h">No planet scanned yet</b><p class="dim">In orbit, Scan and then Analyse: the planet's ore and what it sells for show here.</p></div>`;
+    return `<div class="scroll">${out || `<b class="h">No planet scanned yet</b><p class="dim">In orbit, Scan and then Analyse: the planet's ore and what it sells for show here.</p>`}</div>`;
   // Every element of each planet with its price, the dearest first; the planets by their dearest.
   return `<div class="label row"><span class="grow">Ore, MU each</span><span class="num">Away</span></div><div class="scroll gap tight" data-key="ore">${list
     .map(
@@ -94,7 +110,7 @@ function oreHtml(s: Scene): string {
           )
           .join("")}</span></button>`,
     )
-    .join("")}</div>`;
+    .join("")}${out}</div>`;
 }
 
 export function planetsHtml(s: Scene): string {

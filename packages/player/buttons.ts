@@ -4,7 +4,9 @@
 
 import type { GameModule } from "../machine/src/game.ts";
 import { buttonMask } from "../machine/src/genesis.ts";
+import { type Hands, keepHands } from "./hands.ts";
 import type { AutosaveClock, InputState, LoopState, PlayerState } from "./state.ts";
+import { controllerFirst } from "./touch.ts";
 
 export interface ButtonParts {
   game: GameModule;
@@ -49,10 +51,14 @@ export function gameButtons({
         : "";
     const a = document.activeElement as HTMLElement | null;
     const typingNow = !!a && (a.tagName === "INPUT" || a.tagName === "TEXTAREA" || a.isContentEditable);
+    // A handheld and a touch screen are tapped; there the other screen may have the focus, which is no window.
+    const touch = () => controllerFirst() || (typeof matchMedia === "function" && matchMedia("(pointer: coarse)").matches);
     const warn = typingNow
-      ? "Typing in a text box. Click the game to play."
+      ? `Typing in a text box. ${touch() ? "Tap" : "Click"} the game to play.`
       : !document.hasFocus()
-        ? "This window is not in front: click the game."
+        ? touch()
+          ? "Tap the game to use the buttons."
+          : "This window is not in front: click the game."
         : "";
     if (text + warn === shownInput) return;
     shownInput = text + warn;
@@ -71,9 +77,13 @@ export function gameButtons({
     showInput(input.held | input.padMask | touchMask());
     showInfo();
   };
+  /** What the last button came from (hands.ts). */
+  let hands: Hands | null = null;
   /** Buttons to show the game this frame: those down now, and taps not yet shown long enough. */
   const buttonsForFrame = (): number => {
     let mask = input.held | input.padMask | touchMask();
+    const used = input.held ? "keys" : input.padMask ? "pad" : mask ? "touch" : hands;
+    if (used && used !== hands) keepHands((hands = used));
     for (const [bit, left] of input.owedFrames) {
       mask |= bit;
       if (left <= 1) input.owedFrames.delete(bit);
@@ -81,7 +91,7 @@ export function gameButtons({
     }
     if (mask) clock.touched = true;
     // A game whose screens want another button than the one players expect says so itself.
-    if (game.mapButtons && state.machine) mask = game.mapButtons(state.machine, mask);
+    if (game.mapButtons && state.machine) mask = game.mapButtons(state.machine, mask, input.padSwallow ? undefined : input.sticks);
     // Once the title screen has been answered its hint has done its job.
     if (loop.titleReady && mask & titleBits) loop.titleAnswered = true;
     showInput(mask);

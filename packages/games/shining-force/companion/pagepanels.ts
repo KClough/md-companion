@@ -3,29 +3,38 @@
 // move as the status screen shows them (equipped items included), experience, items and spells.
 // Shop: every weapon or ring some member could equip, cheapest first, with what it would change for
 // each of them against what they hold now, and the coins on hand. Map: the battlefield or the
-// place, with the units. Browser only.
+// place, with the units. Battle, Promotion, Goals and the open shop's own list are in pages.ts. Browser only.
 
-import type { PagePanel, PagePanels } from "../../../companion-kit/src/pagepanels.ts";
+import type { PagePanel, PagePanels, PanelSize } from "../../../companion-kit/src/pagepanels.ts";
 import { base64ToBytes } from "../../shared/artmap.ts";
 import { ArtMapCanvas, artMapCanvas } from "../../shared/artmappanel.ts";
 import { el } from "../../shared/dom.ts";
 import { fitSquares, drewAlready } from "../../shared/panelfit.ts";
-import { openCompanion } from "../companion.ts";
+import { openCompanion, withPictures } from "../companion.ts";
+import { battlePanel, drawShop, goalsPanel, itemPage, line, PAGE_STYLE, promotionPanel, unworn } from "./pages.ts";
 import { SF_PANEL_STYLE } from "./panelstyle.ts";
+import type { Chest } from "../facts.ts";
 import { equipChange } from "../panels.ts";
 import type { Field, ItemDef, Member, SfViews, Stat, Tables } from "../panels.ts";
 
-// Body letters at 4 units (Size 3 or more on the handheld); buttons 10 units tall.
+// Body letters at 5.2 units (Size 4 on the handheld); buttons 10 units tall.
 const STYLE = `
-  .sf1 { display: flex; flex-direction: column; gap: calc(var(--mm) * 1.5); width: 100%; height: 100%; overflow: auto; font-size: calc(var(--mm) * 4); line-height: calc(var(--mm) * 5.2); color: #dfe4ec; }
+  .sf1 { display: flex; flex-direction: column; gap: calc(var(--mm) * 1.5); width: 100%; height: 100%; overflow: auto; font-size: calc(var(--mm) * 5.2); line-height: 1.25; color: #dfe4ec; }
   .sf1 > * { flex: none; }
-  .sf1 .note { color: #9aa3b5; }
+  .sf1 .note { color: #dfe4ec; }
   .sf1 .card { padding: calc(var(--mm) * 0.8) 0; border-top: 1px solid #262c3a; }
   .sf1 .card b { font-weight: 650; color: #f2d488; }
   .sf1 .figs { font-variant-numeric: tabular-nums; }
   .sf1 .low { color: #e08a8a; }
   .sf1 .up { color: #8fd49c; }
-  .sf1 .dear { color: #6f7789; }
+  .sf1 .card b.dear { color: #ffaaa5; }
+  .sf1 .num { font-size: calc(var(--mm) * 6.4); line-height: 1.1; font-weight: 650; }
+  .sf1 .force { display: grid; grid-template-columns: minmax(0, 1fr); gap: calc(var(--mm) * 1.2); }
+  .sf1 .force.pair { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .sf1 .force .card { border: 2px solid #39415a; padding: calc(var(--mm) * 1) calc(var(--mm) * 1.5); min-width: 0; }
+  .sf1 .force .line { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 calc(var(--mm) * 2); }
+  .sf1 .five { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); text-align: center; margin: calc(var(--mm) * 0.5) 0; }
+  .sf1 .five > * > * { display: block; }
   .sf1 .pick { display: flex; gap: calc(var(--mm) * 1.2); flex-wrap: wrap; }
   .sf1 button { min-height: calc(var(--mm) * 10); box-sizing: border-box; border: 2px solid #333a4a; border-radius: calc(var(--mm) * 1.5); background: #1b202b; color: #dfe4ec; font: inherit; padding: 0 calc(var(--mm) * 2); cursor: pointer; }
   .sf1 button.on { border-color: #6af; background: #182a44; color: #fff; }
@@ -48,6 +57,35 @@ const SHORT: Record<Stat, string> = { attack: "AT", defence: "DF", agility: "AG"
 function itemList(m: Member, items: ItemDef[] | null): string {
   if (!m.items.length) return "No items";
   return m.items.map((h) => `${items?.[h.item]?.name ?? `Item ${h.item}`}${h.equipped ? " (E)" : ""}`).join(", ");
+}
+
+/** Two cards across where there is room for them, never more. */
+function cards(size: PanelSize, list: HTMLElement[]): HTMLElement {
+  const box = el("div", `force${size.width >= size.mm * 120 ? " pair" : ""}`);
+  box.append(...list);
+  return box;
+}
+/** One of the Force or a foe: name and class, HP and MP, then the figures large under their short names. */
+function person(
+  name: string,
+  what: string,
+  hp: [number, number],
+  mp: [number, number],
+  figures: [string, number][],
+  foe = false,
+): HTMLElement {
+  const card = el("div", "card");
+  const head = el("div", "line");
+  head.append(el("b", foe ? "dear" : "", name), el("span", "", what));
+  const five = el("div", "five");
+  for (const [short, n] of figures) {
+    const cell = el("div");
+    cell.append(el("span", "", short), el("span", "num", String(n)));
+    five.append(cell);
+  }
+  card.append(head, line(`HP ${hp[0]}/${hp[1]}`, mp[1] ? `MP ${mp[0]}/${mp[1]}` : ""), five);
+  if (hp[0] * 4 <= hp[1]) card.children[1].children[0].className = "low";
+  return card;
 }
 
 /** Who is who: the Force's names, and the class list that also names the enemies. */
@@ -78,7 +116,7 @@ export function byCursor(f: Field, n: Names) {
 
 const span = ([lo, hi]: [number, number]) => (lo === hi ? String(lo) : lo + "-" + hi);
 
-/** "Max attacks Goblin: 6-8 damage, 4-6 HP left" and the strike back, or nothing when the cursor is on no foe. */
+/** "Max attacks Goblin: 6-8 damage, 4-6 HP left" and what the foe's own blow would do on its turn, or nothing when the cursor is on no foe. */
 export function forecastLines(f: Field, n: Names): string[] {
   const c = f.forecast;
   if (!c) return [];
@@ -97,24 +135,32 @@ export function forecastLines(f: Field, n: Names): string[] {
       (left[1] ? span(left) + " HP left" : "defeated")
     );
   };
-  return [line(c.attacker, c.target, c.hit, "Attack · "), line(c.target, c.attacker, c.back, "Strike back · ")];
+  return [line(c.attacker, c.target, c.hit, "Attack: "), line(c.target, c.attacker, c.answer, "On its own turn: ")];
 }
 
-/** The note under a board: what its colours mean. */
-function key(f: Field, n: Names) {
-  const parts = ["Blue circles · Force / Red squares · foes / Gold · cursor (" + f.x + ", " + f.y + ")"];
-  if (f.reach) parts.push("Blue squares · where " + slotName(f, f.reach.slot, n) + " can stop");
-  if (f.land) parts.push("Green · land effect 15%, bright green 30% / Brown · no way through");
-  return el("div", "note", parts.join(" / "));
+/** What a board's colours mean, each line in its colour. */
+function key(f: Field, n: Names): HTMLElement[] {
+  const rows: [string, string][] = [
+    ["#78d7ff", "Blue circles: the Force"],
+    ["#ff937b", "Red squares: foes"],
+    ["#ffe086", `Gold: the cursor (${f.x}, ${f.y})`],
+  ];
+  if (f.reach) rows.push(["#9dbcff", `Blue squares: where ${slotName(f, f.reach.slot, n)} can stop`]);
+  if (f.land) rows.push(["#7ddc8c", "Green: land effect 15%, bright green 30%"], ["#dcbb9c", "Brown: no way through"]);
+  return rows.map(([colour, words]) => {
+    const row = el("div", "key", words);
+    row.style.color = colour;
+    return row;
+  });
 }
 
-const FOE_NOTE = "Damage as the game rolls it (80% to 100%); a critical hit does more, a dodge none.";
+const FOE_NOTE = "Damage as the game rolls it (80% to 100%); a critical hit does twice as much, a dodge none. Nobody strikes back.";
 
 /** Square colours by land effect, two shades for the checker. */
 const TERRAIN: Record<number, [string, string]> = { 0: ["#1c2a38", "#263746"], 15: ["#2b5838", "#31613f"], 30: ["#4a8a3c", "#529342"] };
 const BLOCKED = ["#4a3d33", "#43372e"];
 
-function board(f: Field, size: import("../../../companion-kit/src/pagepanels.ts").PanelSize, full = false) {
+function board(f: Field, size: PanelSize, full = false) {
   const canvas = el("canvas");
   canvas.style.alignSelf = "center";
   const right = Math.max(full && f.width <= 64 ? f.width - 2 : 0, f.x, ...f.units.map((u) => u.x)),
@@ -139,19 +185,21 @@ function board(f: Field, size: import("../../../companion-kit/src/pagepanels.ts"
         ctx.fillRect(x * s + 1, y * s + 1, s - 2, s - 2);
       }
     }
+  // On the full map they fill their squares, to carry their numbers.
+  const edge = full ? 0.02 : 0.15;
   for (const u of f.units) {
     ctx.fillStyle = u.enemy ? "#ff937b" : "#78d7ff";
-    if (u.enemy) ctx.fillRect((u.x + 0.15) * s, (u.y + 0.15) * s, s * 0.7, s * 0.7);
+    if (u.enemy) ctx.fillRect((u.x + edge) * s, (u.y + edge) * s, s * (1 - 2 * edge), s * (1 - 2 * edge));
     else {
       ctx.beginPath();
-      ctx.arc((u.x + 0.5) * s, (u.y + 0.5) * s, s * 0.39, 0, Math.PI * 2);
+      ctx.arc((u.x + 0.5) * s, (u.y + 0.5) * s, s * (full ? 0.5 : 0.39), 0, Math.PI * 2);
       ctx.fill();
     }
   }
   // Turn numbers on the full map: 1 acts now.
   if (full && s >= 9) {
     ctx.fillStyle = "#101820";
-    ctx.font = "bold " + Math.round(s * 0.6) + "px sans-serif";
+    ctx.font = "bold " + Math.round(s * 1.1) + "px sans-serif";
     ctx.textAlign = "center";
     ctx.textBaseline = "middle";
     f.turns.slice(0, 9).forEach((slot, i) => {
@@ -185,7 +233,7 @@ function townCanvas(root: HTMLElement) {
   root.replaceChildren(bar, viewport);
   let source = "",
     picture: HTMLCanvasElement | null = null;
-  return (town: NonNullable<SfViews["town"]>) => {
+  return (town: NonNullable<SfViews["town"]>, chests: Chest[]) => {
     if (town.art !== source) {
       const bytes = base64ToBytes(town.art);
       picture = bytes ? artMapCanvas(bytes) : null;
@@ -201,6 +249,14 @@ function townCanvas(root: HTMLElement) {
       viewH: viewport.clientHeight,
       target: { x, y },
       overlay({ ctx, toCanvas, dpr, scale }) {
+        for (const c of chests) {
+          const at = toCanvas(c.x * 24 + 12, c.y * 24 + 12);
+          const half = Math.max(5, scale * 8) * dpr;
+          ctx.fillStyle = "#000000";
+          ctx.fillRect(at.x - half - 2, at.y - half - 2, 2 * half + 4, 2 * half + 4);
+          ctx.fillStyle = "#ffb020";
+          ctx.fillRect(at.x - half, at.y - half, 2 * half, 2 * half);
+        }
         const centre = toCanvas(x, y);
         ctx.beginPath();
         ctx.arc(centre.x, centre.y, Math.max(6, scale * 9) * dpr, 0, Math.PI * 2);
@@ -218,15 +274,17 @@ const mapPanel: PagePanel<SfViews> = {
   id: "map",
   title: "Map",
   ownDrags: true,
-  draw(root, v, size) {
+  draw(root, sent, size, tools) {
+    const v = withPictures(sent, tools);
     const b = box(root, "map");
+    if (!v.field) b.classList.remove("page", "two");
     if (v.town && !v.field) {
       let update = maps.get(b);
       if (!update) {
         update = townCanvas(b);
         maps.set(b, update);
       }
-      update(v.town);
+      update(v.town, v.secrets ? (v.chests ?? []).filter((c) => !c.open) : []);
       return;
     }
     maps.delete(b);
@@ -235,17 +293,21 @@ const mapPanel: PagePanel<SfViews> = {
       return;
     }
     const f = v.field;
+    b.classList.add("page", "two");
     const fc = forecastLines(f, v);
-    b.replaceChildren(
+    const ground = el("div", "ground");
+    ground.append(board(f, { ...size, width: size.width * 0.56, height: size.height * 1.3 }, true));
+    const told = el("div", "told");
+    const turns = turnLine(f, v);
+    told.append(
       el("b", "", f.objective ?? summary(v)),
-      board(f, size, true),
       ...fc.map((t) => el("div", "figs", t)),
       el("div", "figs", cursorLine(f, v)),
-      key(f, v),
+      ...(turns ? [el("div", "figs", turns), el("div", "note", "Numbers: turn order this round, 1 acts now")] : []),
+      ...key(f, v),
     );
-    if (fc.length) b.append(el("div", "note", FOE_NOTE));
-    const turns = turnLine(f, v);
-    if (turns) b.append(el("div", "figs", turns), el("div", "note", "Numbers · turn order this round, 1 acts now"));
+    if (fc.length) told.append(el("div", "note", FOE_NOTE));
+    b.replaceChildren(ground, told);
   },
 };
 
@@ -253,16 +315,16 @@ const mapPanel: PagePanel<SfViews> = {
 function cursorLine(f: Field, n: Names) {
   const u = f.units.find((v) => v.x === f.x && v.y === f.y);
   const le = f.land?.[f.y * f.width + f.x];
-  const ground = le === undefined || le < 0 ? "" : " · land " + le + "%";
+  const ground = le === undefined || le < 0 ? "" : ", land " + le + "%";
   if (!u) return "Cursor (" + f.x + ", " + f.y + ")" + ground;
-  return unitName(u, n) + " · HP " + u.hp + "/" + u.maxHp + " · AT " + u.attack + " DF " + u.defence + " MV " + u.move + ground;
+  return unitName(u, n) + ": HP " + u.hp + "/" + u.maxHp + ", AT " + u.attack + " DF " + u.defence + " MV " + u.move + ground;
 }
 
 function summary(v: SfViews) {
   const f = v.field;
   if (!f) return v.goal ?? "";
   const n = f.units.filter((u) => u.enemy).length;
-  return f.units.length - n + " allies · " + n + " foes";
+  return f.units.length - n + " allies, " + n + " foes";
 }
 
 const dashboard: PagePanel<SfViews> = {
@@ -299,17 +361,23 @@ const rosterPanel: PagePanel<SfViews> = {
       b.replaceChildren(el("div", "note", WAITING));
       return;
     }
-    const cards = views.members.map((m) => {
-      const card = el("div", "card");
-      const hurt = m.hp * 4 <= m.maxHp;
-      card.append(
-        el("b", "", `${m.name} · ${views.classes?.[m.classId] ?? `Class ${m.classId}`} L${m.level}`),
-        el("div", `figs${hurt ? " low" : ""}`, `HP ${m.hp}/${m.maxHp}${m.maxMp ? ` · MP ${m.mp}/${m.maxMp}` : ""} · EXP ${m.exp}`),
-        el("div", "figs", `AT ${m.attack} · DF ${m.defence} · AG ${m.agility} · MV ${m.move}`),
-        el("div", "note", itemList(m, views.items)),
+    const force = views.members.map((m) => {
+      const card = person(
+        m.name,
+        `${views.classes?.[m.classId] ?? `Class ${m.classId}`} L${m.level}`,
+        [m.hp, m.maxHp],
+        [m.mp, m.maxMp],
+        [
+          ["AT", m.attack],
+          ["DF", m.defence],
+          ["AG", m.agility],
+          ["MV", m.move],
+          ["EXP", m.exp],
+        ],
       );
+      card.append(el("div", "", itemList(m, views.items)), ...unworn(m, views).map((t) => el("div", "up", t)));
       if (m.spells.length)
-        card.append(el("div", "note", m.spells.map((s) => `${views.spells?.[s.spell] ?? `Spell ${s.spell}`} ${s.level}`).join(", ")));
+        card.append(el("div", "", m.spells.map((s) => `${views.spells?.[s.spell] ?? `Spell ${s.spell}`} ${s.level}`).join(", ")));
       return card;
     });
     const lead: HTMLElement[] = [];
@@ -321,44 +389,36 @@ const rosterPanel: PagePanel<SfViews> = {
         el("b", "", summary(views)),
         board(f, size),
         ...forecastLines(f, views).map((t) => el("div", "figs", t)),
-        key(f, views),
+        ...key(f, views),
         ...(turnLine(f, views) ? [el("div", "figs", turnLine(f, views)!)] : []),
         el("div", "note", "Nearest first, counting squares across and down. Terrain ignored."),
-      );
-      for (const u of byCursor(f, views)) {
-        lead.push(
-          el(
-            "div",
-            u.enemy ? "low" : "figs",
-            u.name +
-              " (" +
-              u.x +
-              ", " +
-              u.y +
-              ") · " +
-              (u.distance ? u.distance + " away" : "on cursor") +
-              " · HP " +
-              u.hp +
-              "/" +
-              u.maxHp +
-              " · AT " +
-              u.attack +
-              " DF " +
-              u.defence +
-              " AG " +
-              u.agility +
-              " MV " +
-              u.move,
+        cards(
+          size,
+          byCursor(f, views).map((u) =>
+            person(
+              u.name,
+              `(${u.x}, ${u.y}) ${u.distance ? `${u.distance} away` : "on cursor"}`,
+              [u.hp, u.maxHp],
+              [u.mp, u.maxMp],
+              [
+                ["AT", u.attack],
+                ["DF", u.defence],
+                ["AG", u.agility],
+                ["MV", u.move],
+              ],
+              u.enemy,
+            ),
           ),
-        );
-      }
+        ),
+      );
     }
-    b.replaceChildren(...lead, el("div", "note", `${views.members.length} in the Force · ${views.gold} coins`), ...cards);
+    b.replaceChildren(...lead, el("div", "note", `${views.members.length} in the Force, ${views.gold} coins`), cards(size, force));
   },
 };
 
-/** Which kind the Shop panel lists, per panel root. */
+/** Which kind the Shop panel lists, per panel root, and the item opened with a tap. */
 const kindShown = new WeakMap<HTMLElement, "weapon" | "ring">();
+const itemShown = new WeakMap<HTMLElement, number>();
 
 /** "Max +3 AT, Luke -1 AT" for the members who could equip it; "" when none could. */
 export function changeLine(item: ItemDef, members: Member[], tables: Tables): string {
@@ -375,12 +435,34 @@ export function changeLine(item: ItemDef, members: Member[], tables: Tables): st
 const shopPanel: PagePanel<SfViews> = {
   id: "shop",
   title: "Shop",
-  draw(root, views, size) {
+  draw(root, views, size, tools) {
+    // While the game's own list is open, that shop's shelf.
+    if (views.shop?.stock.length && views.items && views.classes && views.spells) {
+      drawShop(root, views, size, tools);
+      return;
+    }
     const b = box(root, "shop");
+    b.classList.add("page");
     const kind = kindShown.get(b) ?? "weapon";
-    if (drewAlready(b, views.on ? [kind, views.members, views.gold, views.items !== null] : null, size)) return;
+    const shown = itemShown.get(b);
+    if (drewAlready(b, views.on ? [kind, shown, views.members, views.gold, views.items !== null] : null, size)) return;
     if (!views.on || !views.items || !views.classes || !views.spells) {
       b.replaceChildren(el("div", "note", views.on ? "This copy of the game has no item table where the panel reads it." : WAITING));
+      return;
+    }
+    const open = (item: number | null) => {
+      if (item === null) itemShown.delete(b);
+      else itemShown.set(b, item);
+      delete b.dataset.drawn;
+      shopPanel.draw(root, views, size, tools);
+      b.scrollTop = 0;
+    };
+    const one = shown === undefined ? undefined : views.items[shown];
+    if (one) {
+      const back = el("button", "", "Back to the list");
+      back.type = "button";
+      back.addEventListener("click", () => open(null));
+      b.replaceChildren(...itemPage(views, one), back);
       return;
     }
     const tables: Tables = { items: views.items, classes: views.classes, spells: views.spells };
@@ -394,22 +476,23 @@ const shopPanel: PagePanel<SfViews> = {
       button.addEventListener("click", () => {
         kindShown.set(b, k);
         delete b.dataset.drawn;
-        shopPanel.draw(root, views, size);
+        shopPanel.draw(root, views, size, tools);
       });
       pick.append(button);
     }
     const rows = views.items
       .filter((i) => i.kind === kind && i.price > 0)
-      .map((i) => ({ i, line: changeLine(i, views.members, tables) }))
-      .filter((r) => r.line)
+      .map((i) => ({ i, changes: changeLine(i, views.members, tables) }))
+      .filter((r) => r.changes)
       .sort((x, y) => x.i.price - y.i.price)
-      .map(({ i, line }) => {
-        const card = el("div", "card");
-        card.append(el("b", i.price > views.gold ? "dear" : "", `${i.name} · ${i.price}`), el("div", "figs", line));
+      .map(({ i, changes }) => {
+        const card = el("div", "card tap");
+        card.append(line(i.name, String(i.price), i.price > views.gold ? "num bad" : "num", "h3"), el("div", "figs", changes));
+        card.addEventListener("click", () => open(i.index));
         return card;
       });
     b.replaceChildren(
-      el("div", "note", `${views.gold} coins. What each item would change against what each member holds now.`),
+      el("div", "note", `${views.gold} coins. What each item would change. Tap one to see it before and after.`),
       pick,
       ...(rows.length ? rows : [el("div", "note", "No member can use one.")]),
     );
@@ -420,10 +503,10 @@ export const pagePanels: PagePanels<SfViews> = {
   // The squares stand at the right edge with no inset: the wide view moves no status display.
   oneScreenTabs: {},
   margin: SF_PANEL_STYLE.wrap(dashboard),
-  follow: (v) => (v.field ? "roster" : null),
+  follow: (v) => (v.shop?.stock.length ? "shop" : v.priest ? "promotion" : v.field ? "battle" : null),
   open: openCompanion,
-  style: STYLE + SF_PANEL_STYLE.css,
-  panels: [rosterPanel, shopPanel, mapPanel].map((p) => SF_PANEL_STYLE.wrap(p)),
+  style: STYLE + PAGE_STYLE + SF_PANEL_STYLE.css,
+  panels: [rosterPanel, shopPanel, mapPanel, battlePanel, promotionPanel, goalsPanel].map((p) => SF_PANEL_STYLE.wrap(p)),
   displaySettings: [SF_PANEL_STYLE.display],
   dress: (p) => SF_PANEL_STYLE.wrap(p),
   quick: { label: "Roster", panel: "roster", key: "n" },

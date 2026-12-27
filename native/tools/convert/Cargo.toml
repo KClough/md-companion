@@ -1,0 +1,10 @@
+[package]
+name = "facts"
+version = "0.1.0"
+edition = "2021"
+description = "The types that describe a game and its cartridges to the program"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+path = "facts.rs"

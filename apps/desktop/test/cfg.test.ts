@@ -228,13 +228,22 @@ test("a folder is relative to the cfg's folder, or absolute", () => {
   assert.equal(folderPath(base, abs), abs);
 });
 
-test("the start folder is the one-file starter's or the AppImage's, never the unpacked copy", () => {
+test("a folder chosen inside the portable one is found again after the whole folder was moved", () => {
+  const top = mkdtempSync(join(tmpdir(), "megadrive-desktop-moved-"));
+  const p = openPortable(join(top, "here"));
+  const store = new PageStore(p);
+  store.changeFolder("saves", join(top, "here", "My saves", "Mega Drive"));
+  assert.match(readFileSync(p.cfgFile, "utf8"), /^saves = My saves\/Mega Drive$/m);
+  // Another place keeps its full name.
+  store.changeFolder("saves", join(top, "elsewhere"));
+  assert.ok(readFileSync(p.cfgFile, "utf8").includes(`saves = ${join(top, "elsewhere")}`));
+});
+
+test("the start folder is the program's own, or on Windows the one that holds App", () => {
   const exe = resolve("/tmp/unpacked/MDCompanion.exe");
-  assert.equal(portableDir({ PORTABLE_EXECUTABLE_DIR: resolve("/games") }, exe), resolve("/games"));
-  assert.equal(portableDir({ APPIMAGE: resolve("/home/deck/MD/MDCompanion.AppImage") }, exe), resolve("/home/deck/MD"));
-  assert.equal(portableDir({}, exe), resolve("/tmp/unpacked"));
+  assert.equal(portableDir(exe), resolve("/tmp/unpacked"));
   // The Windows folder build: the program in App, the portable folder the one that holds App.
-  assert.equal(portableDir({}, resolve("/games/MD Companion/App/MDCompanion.exe")), resolve("/games/MD Companion"));
+  assert.equal(portableDir(resolve("/games/MD Companion/App/MDCompanion.exe")), resolve("/games/MD Companion"));
 });
 
 test("the first start writes the cfg and makes the three folders", () => {

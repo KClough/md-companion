@@ -121,7 +121,7 @@ test("verified ROM: Stage 4's lava goes on past the console's picture", (t) =>
     // The rock is dark red. Only the lava behind it is yellow.
     let lava = 0;
     for (let y = 40; y < 180; y++)
-      for (let x = 400; x < 480; x++) {
+      for (let x = renderer.left + 320; x < renderer.left + 400; x++) {
         const p = renderer.pixels[y * 480 + x];
         if ((p & 0xff) > 200 && ((p >> 8) & 0xff) > 90) lava++;
       }

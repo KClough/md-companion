@@ -2,6 +2,8 @@
 // file and the saved states (skipped without them), the look read from live video memory in the
 // castle and at the first battle, with no window open.
 
+import { buildPixelFont, FALLBACK_MARKS } from "../../shared/pixelfont.ts";
+import type { Digits } from "../../shared/pixelfont.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync } from "node:fs";
@@ -100,3 +102,22 @@ for (const name of ["throne", "battle1"]) {
     assert.ok(look.accents?.includes("gold=#eeaa44"));
   });
 }
+
+test("numbers are set close in running text and under each other in tables", () => {
+  // A 0 of seven columns and a 1 of three, both a column in from the left, as in this game's letters.
+  const glyphs = [
+    { char: 0x30, rows: [0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0x7f, 0] },
+    { char: 0x31, rows: [0x0c, 0x0c, 0x1c, 0x0c, 0x0c, 0x0c, 0x0c, 0] },
+  ];
+  // The advances from the font's hmtx table, in game pixels: characters in code order after an empty one and the space.
+  const widths = (digits?: Digits) => {
+    const font = buildPixelFont("t", glyphs, digits);
+    const v = new DataView(font.buffer);
+    const entry = Array.from({ length: v.getUint16(4) }, (_, i) => 12 + i * 16).find((o) => v.getUint32(o) === 0x686d7478)!;
+    const chars = ["0", "1", ...Object.keys(FALLBACK_MARKS)].sort();
+    return ["0", "1"].map((c) => v.getUint16(v.getUint32(entry + 8) + 4 * (2 + chars.indexOf(c))) / 100);
+  };
+  assert.deepEqual(widths(), [9, 9]);
+  assert.deepEqual(widths("close"), [8, 5]);
+  assert.deepEqual(widths("columns"), [8, 8]);
+});

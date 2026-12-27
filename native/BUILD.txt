@@ -1,0 +1,45 @@
+Building the native program
+===========================
+
+It needs Rust 1.96 (rustup.rs). Android also needs JDK 17, the Android SDK with platform 35 and its build tools, and the
+Android NDK, release 30.
+
+On any computer, in this folder:
+
+  cargo build --release           all crates for this computer
+  cargo test --release            their tests; those that need a ROM are skipped without one
+
+The Android app:
+
+  rustup target add aarch64-linux-android
+  set ANDROID_HOME to the folder of the SDK, and ANDROID_NDK_ROOT to that of the NDK
+  in android/:  gradlew assembleNextDebug       a test build, installed beside the released app
+                gradlew assemblePlayerRelease   the released app, unsigned: sign it with your own key
+
+The APKs are then in android/app/build/outputs/apk. They are for 64-bit ARM devices with Android 11 or later and contain no
+games: use your own ROM files.
+
+The program for Linux handhelds without a window system, built on 64-bit ARM Linux or cross-compiled:
+
+  rustup target add aarch64-unknown-linux-gnu
+  set CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER to a C compiler for that system
+  set CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS to --remap-path-prefix=<this folder>=native
+    --remap-path-prefix=<the folder .cargo>=cargo, on one line, so that the binary does not contain your folder names
+  cargo build --release -p mdlinux --target aarch64-unknown-linux-gnu
+  python3 linux/package.py target/aarch64-unknown-linux-gnu/release/mdlinux MDCompanion.zip
+
+On Linux every build, including the tests, needs the development files of EGL, OpenGL ES, GBM, libdrm and ALSA.
+
+The folders:
+
+  engine       the emulator core: 68000, Z80, VDP, YM2612, PSG, cartridges, saved states
+  widescreen   draws a picture larger than the console's
+  games        one crate per game: its widescreen picture, second-screen pages and Tweaks
+  pages, ui    what the second-screen pages share, and the drawing of pages and menus
+  menus        the game list, the menu and its settings
+  program      saves, settings, the ROM folder, speed and rewind
+  state, archive   saved states, and the files of earlier versions
+  app          joins all of these
+  host, android, linux   run it on a device
+
+Third-party licences are in NOTICES.txt.

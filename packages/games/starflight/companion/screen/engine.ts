@@ -131,8 +131,9 @@ function fill(screen: Screen, m: Mount): void {
   const recap = recapShown();
   const s: Scene = { v: m.views, size: m.size, dpr: globalThis.devicePixelRatio || 1, art: artFrom(m.tools) };
   const tall = m.size.height > m.size.width * 1.1;
+  const short = m.size.height < 90 * m.size.mm;
   // `gs-on` is the theme's mark (shared/panelstyle.ts): it stays.
-  m.el.className = `sfx ts-${keptPanelText()}${tall ? " tall" : ""}${m.el.classList.contains("gs-on") ? " gs-on" : ""}`;
+  m.el.className = `sfx ts-${keptPanelText()}${tall ? " tall" : ""}${short ? " short" : ""}${m.el.classList.contains("gs-on") ? " gs-on" : ""}`;
   m.el.dataset.sfpanel = screen.id;
   m.el.style.width = `${m.size.width}px`;
   m.el.style.height = `${m.size.height}px`;

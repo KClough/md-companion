@@ -44,7 +44,7 @@ function record(id: number): number {
   return ITEMS + id * 16;
 }
 
-function itemName(rom: Uint8Array, id: number): string {
+export function itemName(rom: Uint8Array, id: number): string {
   if (!id) return "Empty";
   const at = record(id);
   let name = "";
@@ -115,35 +115,123 @@ function comparison(rom: Uint8Array, ram: Uint8Array, base: number, worn: number
   };
 }
 
+function shopReads(rom: Uint8Array | null): rom is Uint8Array {
+  return !!rom && rom.length === 0xc0000 && u32(rom, 0xf962) === ITEMS && u32(rom, 0x105c8) === STOCK;
+}
+/** The thing under the cursor of a shop's list, or 0 while no list is up. */
+function underCursor(ram: Uint8Array, rom: Uint8Array): number {
+  if ((ram[0xf600] & 0x1c) !== 0x10 || u16(ram, 0xde10) !== 0 || u16(ram, 0xde54) !== 0x28 || u16(ram, 0xde56) !== 2) return 0;
+  const row = ram[0xde50];
+  const stock = u16(ram, 0xf766);
+  const id = stock >= 22 || row >= 6 ? 0 : rom[STOCK + 6 * stock + row];
+  return id > 0x7f ? 0 : id;
+}
+/** Dezolis asks double of a leader in the Magic Cap. */
+function priceOf(ram: Uint8Array, rom: Uint8Array, id: number): number {
+  return u16(rom, record(id) + 10) * (u16(ram, 0xc658) && ram[0xc020] === 0x29 ? 2 : 1);
+}
+
+export interface ToolView {
+  name: string;
+  effect: string;
+  price: number;
+  meseta: number;
+  held: number;
+  members: { name: string; hp: number; max: number; result: string; good: boolean; bag: number }[];
+}
+/** What each cure and pipe does: the routines from $9FC0 on ($9FFE and $A00A hold the amounts), pipes from $A200. */
+const EFFECTS: Record<number, string> = {
+  0x0e: "Takes the party back to a town.",
+  0x0f: "Takes the party out of a dungeon.",
+  0x10: "Keeps foes away for a while.",
+  0x13: "Fills one member's HP.",
+  0x14: "Cures poison.",
+  0x15: "Fills everyone's HP.",
+  0x16: "Revives one member with full HP.",
+};
+/** A tool shop's list: what the thing under the cursor would do for each member now. */
+export function toolView(ram: Uint8Array, rom: Uint8Array | null): ToolView | null {
+  if (ram.length < 0x10000 || u16(ram, 0xf760) !== 7 || !shopReads(rom)) return null;
+  const id = underCursor(ram, rom);
+  if (id < 0x0e || id > 0x16) return null;
+  const heals = id === 0x11 ? u16(rom, 0x9ffe) : id === 0x12 ? u16(rom, 0xa00a) : id === 0x13 || id === 0x15 ? 9999 : 0;
+  let held = 0;
+  const members = bases(ram).map((base) => {
+    const down = !u16(ram, base + 2);
+    const hp = u16(ram, base + 2);
+    const max = u16(ram, base + 4);
+    for (let k = 0; k < 16; k++) if ((ram[base + 0x28 + k] & 0x7f) === id) held++;
+    const gain = Math.min(heals, max - hp);
+    const result = heals
+      ? down
+        ? "Fallen"
+        : gain
+          ? `+${gain} HP`
+          : "Full"
+      : id === 0x14
+        ? ram[base] & 0x40
+          ? "Cures poison"
+          : "No poison"
+        : id === 0x16
+          ? down
+            ? `Revives, ${max} HP`
+            : "Alive"
+          : "";
+    return {
+      name: memberName(ram, base),
+      hp,
+      max,
+      result,
+      good: result.startsWith("+") || /^(Cures|Revives)/.test(result),
+      bag: ram[base + 0x27],
+    };
+  });
+  return {
+    name: itemName(rom, id),
+    effect: EFFECTS[id] ?? `Gives one member up to ${heals} HP.`,
+    price: priceOf(ram, rom, id),
+    meseta: u32(ram, 0xc620),
+    held,
+    members,
+  };
+}
+
+export interface CloneView {
+  meseta: number;
+  /** All of them together. */
+  total: number;
+  members: { name: string; level: number; hp: number; max: number; cost: number }[];
+}
+/** The Clone Lab: 20 meseta a level for each fallen member ($B768), who comes back with full hit points ($B73C). */
+export function cloneView(ram: Uint8Array, rom: Uint8Array | null): CloneView | null {
+  if (ram.length < 0x10000 || (ram[0xf600] & 0x1c) !== 0x10 || u16(ram, 0xf760) !== 3 || !shopReads(rom)) return null;
+  const each = u16(rom, 0xb76c);
+  if (u16(rom, 0xb76a) !== 0xc0fc) return null;
+  const members = bases(ram).map((base) => {
+    const hp = u16(ram, base + 2);
+    const level = u16(ram, base + 0x0a);
+    return { name: memberName(ram, base), level, hp, max: u16(ram, base + 4), cost: hp ? 0 : level * each };
+  });
+  return { meseta: u32(ram, 0xc620), total: members.reduce((sum, m) => sum + m.cost, 0), members };
+}
+/** The records of the party's members, in the party's order. */
+function bases(ram: Uint8Array): number[] {
+  const count = u16(ram, 0xc600) + 1;
+  return count > 4 ? [] : Array.from({ length: count }, (_, i) => 0xc000 + (u16(ram, 0xc608 + i * 2) & 7) * 0x40);
+}
+
 /** Active gear-list cursor only. The selection latch at DEC2 changes only when
  * confirming; DE50's high byte tracks the highlighted row before purchase. */
 export function shopView(ram: Uint8Array, rom: Uint8Array | null): ShopView | null {
-  if (
-    ram.length < 0x10000 ||
-    (ram[0xf600] & 0x1c) !== 0x10 ||
-    ![5, 6].includes(u16(ram, 0xf760)) ||
-    u16(ram, 0xde10) !== 0 ||
-    u16(ram, 0xde54) !== 0x28 ||
-    u16(ram, 0xde56) !== 2 ||
-    !rom ||
-    rom.length !== 0xc0000 ||
-    u32(rom, 0xf962) !== ITEMS ||
-    u32(rom, 0x105c8) !== STOCK ||
-    u32(rom, 0xad7e) !== FOOTWEAR
-  )
-    return null;
+  if (ram.length < 0x10000 || ![5, 6].includes(u16(ram, 0xf760)) || !shopReads(rom) || u32(rom, 0xad7e) !== FOOTWEAR) return null;
 
-  const row = ram[0xde50];
-  const stock = u16(ram, 0xf766);
-  if (stock >= 22 || row >= 6) return null;
-  const id = rom[STOCK + 6 * stock + row];
-  if (!id || id > 0x7f) return null;
+  const id = underCursor(ram, rom);
+  if (!id) return null;
   const kind = kindOf(rom, id);
   const name = itemName(rom, id);
   if (kind < 1 || kind > 5 || !name) return null;
 
-  let price = u16(rom, record(id) + 10);
-  if (u16(ram, 0xc658) && ram[0xc020] === 0x29) price *= 2;
+  const price = priceOf(ram, rom, id);
   const meseta = u32(ram, 0xc620);
   const eligible = rom[record(id) + 13];
   const memberCount = u16(ram, 0xc600) + 1;

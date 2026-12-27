@@ -5,9 +5,11 @@
 // (/native/push); here the page's stand-in for the server hands the same deliveries to this host
 // instead (routes.ts). Every delivery goes to the game's companion (PageObserver.take); no more
 // than once per `everyMs` (each delivery, not every frame) the host asks it for its views and
-// posts them on the panel channel when they change. `beat()` posts the latest again, so a panel
-// page opened later, or one that missed a message, catches up and knows the game page is still
-// there. A game whose panels need only work RAM (PagePanels.views) gets an observer made here
+// posts them on the panel channel when they change. While nothing shows them (`watched`) it looks only every
+// IDLE_FRAMES, so that the companion can keep its records, and does not compare them; whatever starts to show them
+// gets the newest at once (`catchUp`). A panel page that opens later says hello, and each says which views it has
+// (`watch`), so one that missed a message gets the latest. A game whose panels need only work RAM (PagePanels.views)
+// gets an observer made here
 // that looks at the latest snapshot when the views are asked for; one with PagePanels.open (the
 // ROM, a few JSON records kept by name, actions from its panels) gets one made by setupObserver,
 // its records in the same companion storage. An action from a panel (`act`) is answered at once
@@ -25,8 +27,17 @@ import type { PanelMessage, ViewsMessage } from "./panelchannel.ts";
  */
 export const PAGE_HOST_EVERY_MS = 60;
 
+/**
+ * The game frames between two looks while nothing shows the views: 5 looks a second. Counted in frames, so that a
+ * companion that remembers what it saw misses no more of the game than it does at 8x, where a look every
+ * PAGE_HOST_EVERY_MS is about 30 frames.
+ */
+export const IDLE_FRAMES = 12;
+
 export interface PageHostOptions {
   everyMs?: number;
+  /** Whether anything shows the views now (a panel page, the column, the over layer). Absent: always. */
+  watched?: () => boolean;
   /** The clock, in milliseconds; replaceable in tests. */
   now?: () => number;
   /** The game's companion, already opened (PagePanels.observe); otherwise made from PagePanels.views. */
@@ -88,6 +99,7 @@ export async function panelSetup(store: PanelStore, rom: Uint8Array | null): Pro
   return {
     rom: rom && rom.length ? rom : null,
     kept,
+    store,
     keep(name, value) {
       if (!KEPT_NAME.test(name) || unreadable.has(name)) return;
       let bytes: Uint8Array;
@@ -130,9 +142,18 @@ export class PageHost {
   readonly observer: PageObserver<unknown>;
   private readonly everyMs: number;
   private readonly now: () => number;
+  private readonly watched: () => boolean;
+  /** A companion that presses buttons or acts between frames follows the game at the full pace. */
+  private readonly acting: boolean;
   private lastAt = -Infinity;
   private lastKey = "";
   private latestMessage: ViewsMessage | null = null;
+  /** The frame of the last look, and that of a newer snapshot not yet looked at (null: none). */
+  private lookedFrame = -Infinity;
+  private waiting: number | null = null;
+  /** An event came since the last look: the next one does not wait for IDLE_FRAMES. */
+  private stirred = false;
+  private count = 0;
   private readonly listeners: ((message: ViewsMessage) => void)[] = [];
   /** What it cost: deliveries offered, looks taken, and the milliseconds spent (companion code and posting). */
   readonly cost = { offered: 0, observed: 0, ms: 0 };
@@ -147,6 +168,8 @@ export class PageHost {
     this.post = post;
     this.observer = options.observer ?? ramObserver(panels);
     this.everyMs = options.everyMs ?? PAGE_HOST_EVERY_MS;
+    this.watched = options.watched ?? (() => true);
+    this.acting = !!(this.observer.pad || this.observer.between || this.observer.fast);
     this.now = options.now ?? (() => (typeof performance !== "undefined" ? performance.now() : Date.now()));
   }
 
@@ -172,7 +195,10 @@ export class PageHost {
     this.cost.offered++;
     const started = this.now();
     this.observer.take(frame, ram, events);
-    if (!ram || (started - this.lastAt < this.everyMs && !events.some((event) => event.kind === "panel_refresh"))) {
+    if (events.length) this.stirred = true;
+    if (ram) this.waiting = frame;
+    const soon = started - this.lastAt < this.everyMs && !events.some((event) => event.kind === "panel_refresh");
+    if (!ram || soon || !(this.stirred || this.acting || Math.abs(frame - this.lookedFrame) >= IDLE_FRAMES || this.watched())) {
       this.cost.ms += this.now() - started;
       return false;
     }
@@ -183,15 +209,28 @@ export class PageHost {
     return true;
   }
 
-  /** Asks the companion for its views and posts them when they changed. */
+  /** Looks at a snapshot that is still waiting, if any. Called when something begins to show the views. */
+  catchUp(): void {
+    if (this.waiting !== null) this.look(this.waiting);
+  }
+
+  /**
+   * Asks the companion for its views and posts them when they changed. Views without a version count as changed while
+   * nothing shows them.
+   */
   private look(frame: number): void {
+    this.lookedFrame = frame;
+    this.waiting = null;
+    this.stirred = false;
     const version = this.observer.version?.();
     if (version === undefined || version !== this.lastKey || !this.latestMessage) {
       const views = this.observer.views();
-      const key = version ?? JSON.stringify(views);
-      const changed = key !== this.lastKey;
+      // The text serves only to tell whether they changed, so it is not made while nothing shows them.
+      const key = version ?? (this.watched() ? JSON.stringify(views) : "");
+      const changed = key === "" || key !== this.lastKey;
+      if (changed) this.count++;
       this.lastKey = key;
-      this.latestMessage = { kind: "views", game: this.game.id, title: this.game.title, frame, views };
+      this.latestMessage = { kind: "views", game: this.game.id, title: this.game.title, frame, views, count: this.count };
       if (changed) this.send(this.latestMessage);
     } else this.latestMessage = { ...this.latestMessage, frame };
   }
@@ -207,11 +246,18 @@ export class PageHost {
   }
 
   /**
-   * A message from the channel: a panel page that says hello gets the latest views; an action a
-   * panel asked for goes to the companion.
+   * A message from the channel: a panel page that says hello, or that has other views than the latest, gets the
+   * latest; an action a panel asked for goes to the companion.
    */
   receive(message: PanelMessage): void {
-    if (message.kind === "hello") this.beat();
+    if (message.kind === "hello") {
+      this.catchUp();
+      this.beat();
+    }
+    if (message.kind === "watch" && message.seen !== this.count) {
+      this.catchUp();
+      this.beat();
+    }
     if (message.kind === "act" && message.game === this.game.id) this.act(message.action);
   }
 
@@ -225,9 +271,10 @@ export class PageHost {
     this.observer.act(action);
     this.lastAt = -Infinity;
     if (this.latestMessage) this.look(this.latestMessage.frame);
+    this.stirred = true;
   }
 
-  /** Posts the latest views again (once a second, and on hello). */
+  /** Posts the latest views again. */
   beat(): void {
     if (this.latestMessage) this.post(this.latestMessage);
   }

@@ -4,7 +4,7 @@
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import type { Genesis } from "../../machine/src/genesis.ts";
 import { steadyStyleWatch, type GameStyleFacts, type GameStyleView, readUnframedStyle } from "../shared/gamestyle.ts";
-import { layout } from "./level.ts";
+import { layout, revisionOf } from "./level.ts";
 
 export const alienStyle: GameStyleFacts = {
   fontTile: 0x760,
@@ -23,5 +23,6 @@ export function readAlienStyle(source: Uint8Array, cram: Uint16Array): GameStyle
 
 // A level fades in, so a look is sent once its letters' colours have held for two readings in a row.
 export function styleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
-  return steadyStyleWatch(machine, feed, readAlienStyle, { ready: () => !!layout(machine.ram) });
+  const at = revisionOf(machine.rom);
+  return steadyStyleWatch(machine, feed, readAlienStyle, { ready: () => !!layout(machine.ram, at) });
 }

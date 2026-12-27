@@ -17,6 +17,8 @@ import type { ArtMapFacts } from "../shared/artmap.ts";
 import { isDark } from "../shared/fog.ts";
 import { gameStyleFromEvent, gameStyleWatch } from "../shared/gamestyle.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
+import { computersEdge, figures, isComputer } from "./figures.ts";
+import type { Edge, Figures } from "./figures.ts";
 import { HZ_STYLE } from "./gamestyle.ts";
 import { u16 } from "../shared/bytes.ts";
 import { LAYOUT, MAP_NUMBER, MECHS, OFF, SQUARES, WORLD, inBattle, mapCell, readViews } from "./panels.ts";
@@ -26,6 +28,8 @@ import type { Errand, ShopItem } from "./touch.ts";
 
 /** obj_flags bit: the order menu is open (game.h MECH_MENU_OPEN). */
 const MENU_OPEN = 0x40;
+/** A line about the last errand is shown this long, in frames; then the panels say what they said before. */
+const NOTE_FRAMES = 420;
 /** The area's key is worked out again this often, in frames. */
 const KEY_EVERY = 60;
 
@@ -91,12 +95,26 @@ export interface HzTouchView {
 export interface HzPageViews extends HzViews {
   art: HzArtView;
   touch: HzTouchView;
+  /** What each unit can do, from the cartridge. */
+  figures: Figures[];
+  /** What the computer's shots gain now, and whether the other side is the computer. */
+  edge: Edge;
+  computer: boolean;
+  /** The player asked to see what the other side can buy; kept on the device. */
+  purse: boolean;
+  /** On the Buy panel a tap on an order explains it, and Buy buys; off, the tap buys. Kept too. */
+  explain: boolean;
   gameStyle?: GameStyleView | null;
 }
 
-/** What a panel sends (PanelTools.act): an errand at a world place, or a unit to buy. */
-export type HzAction = { errand: Errand; x: number; y: number } | { buy: { type: number; order: number } };
+/** What a panel sends (PanelTools.act): an errand at a world place, a unit to buy, or what the other side can buy shown or not. */
+export type HzAction =
+  | { errand: Errand; x: number; y: number }
+  | { buy: { type: number; order: number } }
+  | { purse: boolean }
+  | { explain: boolean };
 
+const CHOICES_KEY = "herzog-zwei.choices";
 const ART_OFF: HzArtView = { on: false, key: "", storeKey: ART_STORE_KEY, storeReady: false };
 
 /**
@@ -117,16 +135,46 @@ export class HzPanelObserver implements PageObserver<HzPageViews> {
   private age = KEY_EVERY;
   private views_: HzViews = OFF;
   private gameStyle: GameStyleView | null = null;
+  private readonly figures: Figures[];
+  private edge: Edge = { harm: 1, hq: 1 };
+  private computer = false;
+  private purse = false;
+  private explain = false;
+  private chose = false;
+  private said = { note: "", at: 0 };
 
   constructor(store: PanelStore | null = null, rom: Uint8Array | null = null) {
     this.store = store;
     this.rom = rom;
+    this.figures = rom ? figures(rom) : [];
+    void store
+      ?.get(CHOICES_KEY)
+      .then((bytes) => {
+        if (this.chose || !bytes) return;
+        this.purse = (bytes[0]! & 1) !== 0;
+        this.explain = (bytes[0]! & 2) !== 0;
+      })
+      .catch(() => {});
   }
 
   /** A panel's errand or purchase (HzAction); anything else is ignored. */
   act(action: unknown): void {
     if (!action || typeof action !== "object") return;
-    const a = action as Partial<{ errand: unknown; x: unknown; y: unknown; buy: { type?: unknown; order?: unknown } }>;
+    const a = action as Partial<{
+      errand: unknown;
+      x: unknown;
+      y: unknown;
+      buy: { type?: unknown; order?: unknown };
+      purse: unknown;
+      explain: unknown;
+    }>;
+    if (typeof a.purse === "boolean" || typeof a.explain === "boolean") {
+      this.chose = true;
+      if (typeof a.purse === "boolean") this.purse = a.purse;
+      if (typeof a.explain === "boolean") this.explain = a.explain;
+      void this.store?.set(CHOICES_KEY, Uint8Array.of((this.purse ? 1 : 0) | (this.explain ? 2 : 0))).catch(() => {});
+      return;
+    }
     if (!this.views_.on) {
       this.pilot.note = "Not now: no battle.";
       return;
@@ -159,7 +207,7 @@ export class HzPanelObserver implements PageObserver<HzPageViews> {
     return this.pilot.busy ? this.pilot.pad(ram, held) : 0;
   }
 
-  take(_frame: number, ram: Uint8Array | null, events: readonly HookEvent[]): void {
+  take(frame: number, ram: Uint8Array | null, events: readonly HookEvent[]): void {
     for (const ev of events) {
       this.gameStyle = gameStyleFromEvent(ev) ?? this.gameStyle;
       const pic = artPictureFromEvent(ev);
@@ -178,7 +226,12 @@ export class HzPanelObserver implements PageObserver<HzPageViews> {
     }
     if (!ram) return;
     this.ram = ram;
+    const note = this.buyer.note || this.pilot.note;
+    if (note !== this.said.note || this.pilot.busy || this.buyer.busy || frame < this.said.at) this.said = { note, at: frame };
+    else if (note && frame - this.said.at > NOTE_FRAMES) this.buyer.note = this.pilot.note = "";
     this.views_ = readViews(ram);
+    this.edge = computersEdge(ram);
+    this.computer = isComputer(ram);
     if (this.views_.on && this.rom && mapNumber(ram) !== this.shopMap) {
       this.shopMap = mapNumber(ram);
       this.shop = shop(this.rom, this.shopMap);
@@ -197,6 +250,17 @@ export class HzPanelObserver implements PageObserver<HzPageViews> {
         ? { on: true, key: b.key, storeKey: ART_STORE_KEY, storeReady: this.storedKey === b.key }
         : ART_OFF;
     const touch = { shop: this.shop, busy: this.pilot.busy || this.buyer.busy, note: this.buyer.note || this.pilot.note };
-    return { ...this.views_, art, touch, ...(this.gameStyle ? { gameStyle: this.gameStyle } : {}) };
+    const { figures, edge, computer, purse, explain } = this;
+    return {
+      ...this.views_,
+      art,
+      touch,
+      figures,
+      edge,
+      computer,
+      purse,
+      explain,
+      ...(this.gameStyle ? { gameStyle: this.gameStyle } : {}),
+    };
   }
 }

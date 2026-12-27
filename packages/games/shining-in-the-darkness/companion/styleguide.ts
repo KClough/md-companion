@@ -27,12 +27,12 @@ export const STYLE_GUIDE: StyleGuideData = {
   ],
   roles: {
     body: { scale: "body", where: "the goal line, levels, bars and every other row", sample: [["NEXT: TRIAL OF STRENGTH"]] },
-    small: { scale: "small", where: "the map's key", sample: [["WHITE: PARTY. AMBER: LOCKED DOOR."]] },
+    small: { scale: "small", where: "the letters on the map's squares", sample: [["A B C"]] },
     heading: { scale: "head", where: "names on the party cards", sample: [["HIRO"]] },
     figures: { scale: "body", where: "hit points and magic points inside the bars, and the gold", sample: [["24 / 24"]] },
     tab: { scale: "body", where: "the tab names", sample: [["LABYRINTH 1"]] },
     button: { scale: "body", where: "Unexplored on the Map, the Saves and Tweaks buttons", sample: [["UNEXPLORED: SHOWN"]] },
-    map: { scale: "small", where: "the map's key beside the map", sample: [["GREEN/ORANGE: STAIRS UP/DOWN"]] },
+    map: { scale: "body", where: "the list beside the map", sample: [["STAIRS UP"], ["TO LEVEL 3"]] },
   },
   meanings: {
     text: "all text: the game's white",

@@ -13,6 +13,7 @@ import {
   copyMap,
   cropSquares,
   drawMapCopy,
+  drawMapPart,
   readRoof,
   roofField,
   roofOffset,
@@ -174,4 +175,24 @@ test("cutting squares out of a drawn map", () => {
   assert.deepEqual(pixel(cut.rgba, 30, 30, 48), [10, 12, 18, 255], "square (2, 2): not seen");
   const one = cropSquares(rgba, { x0: 2, y0: 1, x1: 2, y1: 1 });
   assert.equal(one.width * one.height, 24 * 24);
+});
+
+test("a part drawn on from the last one is the same picture as the whole map cut", () => {
+  const copy = inventedCopy();
+  const seen = new Uint8Array(4096);
+  let part: ReturnType<typeof drawMapPart> = null;
+  // Squares come into view one by one: to the right, inside the same rectangle, then up and to the left.
+  for (const [x, y] of [
+    [5, 5],
+    [7, 6],
+    [6, 5],
+    [3, 2],
+  ]) {
+    seen[y * 64 + x] = 1;
+    const bounds = seenBounds(seen)!;
+    part = drawMapPart(copy, seen, 2, null, bounds, part)!;
+    const cut = cropSquares(drawMapCopy(copy, seen, 2)!, bounds);
+    assert.deepEqual([part.width, part.height], [cut.width, cut.height]);
+    assert.equal(Buffer.compare(part.rgba, cut.rgba), 0, `with (${x}, ${y}) seen`);
+  }
 });

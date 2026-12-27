@@ -19,14 +19,18 @@ import { base64ToBytes, bytesToBase64 } from "../../shared/artmap.ts";
 import { ArtMapCanvas, artMapCanvas } from "../../shared/artmappanel.ts";
 import { drewAlready, fitSquares } from "../../shared/panelfit.ts";
 import { DEFAULT_HIDDEN, SETTINGS_NAME, keptHidden, keptSimple, strikeViews } from "../panels.ts";
-import type { ArtInfo, LegendLine, StatusFacts, StatusView, StrikeViews } from "../panels.ts";
+import type { ArtInfo, LegendLine, MapExtras, StatusFacts, StatusView, StrikeViews } from "../panels.ts";
 import type { StrikeFacts } from "../level.ts";
 import { DESERT_STATUS } from "../panels.ts";
 import { DESERT_LEVEL } from "../module.ts";
 import {
+  KEEP_KEY,
+  ZONE_KEY,
   arrowLength,
   briefText,
   drawLevel,
+  drawExtras,
+  drawKeep,
   drawMark,
   drawMarks,
   hiddenMissions,
@@ -48,6 +52,8 @@ import type { GameStyleView } from "../../shared/gamestyle.ts";
 import type { PanelStyle } from "../../shared/panelstyle.ts";
 import { DESERT_PANEL_STYLE } from "./panelstyle.ts";
 import { PAUSE_NAME, PAUSE_PANELS, PAUSE_STYLE } from "./pausepanels.ts";
+import { TACTICS_PANELS, withTactics } from "./tacticspanels.ts";
+import { DESERT_TACTICS } from "../tactics.ts";
 import { MISSION_SHOT_EVENT, PAUSE_PAGES, pauseShotsFromEvent, stepMission, wantPauseShots } from "../pauseshots.ts";
 import { LOW_FIGURES } from "../pause.ts";
 import type { LowFigure } from "../pause.ts";
@@ -153,6 +159,18 @@ function swatch(legend: LegendLine[], index: number, mm: number, across = 4.5): 
   return c;
 }
 
+/** The same for a danger zone and for what must not be shot. */
+function extraSwatch(key: string, mm: number): HTMLCanvasElement {
+  const c = el("canvas");
+  const px = (c.width = c.height = Math.max(8, Math.round(3.6 * mm * (globalThis.devicePixelRatio || 1))));
+  const ctx = c.getContext("2d")!;
+  if (key === ZONE_KEY) {
+    ctx.fillStyle = "#c83214";
+    ctx.fillRect(0, 0, px, px);
+  } else drawKeep(ctx, px / 2, px / 2, px * 0.6);
+  return c;
+}
+
 /**
  * A key: one line each with a swatch drawn as the map draws the mark, the name, and how many are
  * left. `which` picks the missions, the rest, or all (missions first).
@@ -251,7 +269,7 @@ function lowClass(s: StatusView, figure: LowFigure | undefined): string {
 }
 
 /** The figures above the map, what the game's pause frame always shows: the helicopter's supplies on one line, each weapon's rounds by its name on the next (both wrap where the panel is narrow). */
-function strip(host: HTMLElement, s: StatusView): void {
+function strip(host: HTMLElement, s: StatusView, more?: MapExtras["figures"]): void {
   host.replaceChildren();
   if (!s.on) return void host.append(el("div", "line", "Press Start to begin a campaign"));
   const line = (...items: [string, number | undefined, LowFigure?][]) => {
@@ -265,6 +283,14 @@ function strip(host: HTMLElement, s: StatusView): void {
   };
   line(["Fuel", s.fuel, "fuel"], ["Armour", s.armour, "armour"], ["Load", s.load], ["Lives", s.lives]);
   if (s.guns !== undefined) line(["Guns", s.guns, "guns"], ["Hydras", s.hydras, "hydras"], ["Hellfires", s.hellfires, "hellfires"]);
+  if (!more?.length) return;
+  const row = el("div", "line");
+  for (const [label, value, low] of more) {
+    const span = el("span", "", `${label} `);
+    span.append(el("b", low ? `low${low}` : "", value));
+    row.append(span);
+  }
+  host.append(row);
 }
 
 /** The lines the map's chooser steps through: all the chosen marks (-1) first, then the missions on show, then the other lines. */
@@ -342,7 +368,7 @@ const levelPanel: PagePanel<StrikeViews> = {
       if (legend.length) fillSheet(sheet, views, { width: size.width, height: size.height - top - 12.5 * size.mm }, size.mm, tools);
     };
     if (!under) fill(0);
-    strip(figures, status);
+    strip(figures, status, views.extras?.figures);
     const top = figures.offsetHeight;
     if (under) fill(top);
     if (ui.only >= legend.length) ui.only = -1;
@@ -374,7 +400,9 @@ const levelPanel: PagePanel<StrikeViews> = {
             const p = o.toCanvas(((x / 10) * 64) / perPixel, ((y / 10) * 64) / perPixel);
             return [Math.round(p.x), Math.round(p.y)];
           };
+          if (views.extras) drawExtras(o.ctx, map, views.extras, place, unit * 1.6, look, false);
           drawMarks(o.ctx, map, place, (m) => Math.max(5, Math.round(m.size * unit)), hide, look);
+          if (views.extras) drawExtras(o.ctx, map, views.extras, place, unit * 1.6, look, true);
           if (at && map.at) {
             const p = o.toCanvas(at.x, at.y);
             // Four squares long, as on the flat map, but between 5 and 8 units however far the map
@@ -398,7 +426,11 @@ const levelPanel: PagePanel<StrikeViews> = {
       const fit = Math.min(room.width / map.width, room.height / map.height, 12 * size.mm);
       parts.flat.style.width = `${map.width * fit}px`;
       parts.flat.style.height = `${map.height * fit}px`;
-      drawLevel(parts.flat.getContext("2d")!, map, cell, hide, look);
+      const ctx = parts.flat.getContext("2d")!;
+      drawLevel(ctx, map, cell, hide, look);
+      if (views.extras)
+        for (const over of [false, true])
+          drawExtras(ctx, map, views.extras, (x, y) => [Math.round((x / 10) * cell), Math.round((y / 10) * cell)], cell * 1.6, look, over);
     }
     const cat = box.querySelector<HTMLButtonElement>(".cat")!;
     const row = legendRows(map).find((r) => r.index === ui.only);
@@ -436,7 +468,9 @@ function fillSheet(
 ): void {
   sheet.replaceChildren();
   const legend = views.map.legend ?? [];
-  const kinds = keyKinds(views.map).filter((k) => k.key !== "structure");
+  const kinds: { key: string; name: string; index: number }[] = keyKinds(views.map).filter((k) => k.key !== "structure");
+  if (views.extras?.zones.length) kinds.push({ key: ZONE_KEY, name: "Danger zone", index: -1 });
+  if (views.extras?.keep.length) kinds.push({ key: KEEP_KEY, name: "Do not shoot", index: -1 });
   const gap = 0.3 * mm;
   const { rows, row } = fitRows(kinds.length, room.height - mm, SHEET_ROW * mm, SHEET_LEAST * mm, gap);
   sheet.style.maxWidth = `${room.width}px`;
@@ -448,7 +482,7 @@ function fillSheet(
     const b = button(off ? "off" : "", "", () => tools?.act({ hide: kind.key, on: !off }));
     b.dataset.kind = kind.key;
     b.setAttribute("aria-pressed", String(!off));
-    b.append(swatch(legend, kind.index, mm, 3.6), el("span", "", kind.name));
+    b.append(kind.index < 0 ? extraSwatch(kind.key, mm) : swatch(legend, kind.index, mm, 3.6), el("span", "", kind.name));
     sheet.append(b);
   }
 }
@@ -496,7 +530,7 @@ const statusPanel: PagePanel<StrikeViews> = {
     lastDrawn.set(box, { views, tools, size });
     const legend = views.map.legend ?? [];
     sameCampaign(views.map);
-    if (drewAlready(box, [views.status, legend, views.allMissions, ui.detail, ui.briefPage], size)) return;
+    if (drewAlready(box, [views.status, legend, views.allMissions, ui.detail, ui.briefPage, views.extras?.needs], size)) return;
     const redraw = () => again(b, statusPanel.draw);
     const mm = size.mm;
     const line = ui.detail >= 0 ? legend[ui.detail] : undefined;
@@ -556,7 +590,7 @@ const statusPanel: PagePanel<StrikeViews> = {
         ui.changes++;
         tools?.show("level");
       });
-      show.hidden = !tools || line.total === 0;
+      show.hidden = !tools || (line.total === 0 && !views.extras?.needs[line.mission]?.length);
       foot.append(show, el("div", "note", pages > 1 ? `Page ${ui.briefPage + 1} of ${pages}` : ""), up, down);
       return;
     }
@@ -652,9 +686,12 @@ export function strikeLogic(
     hidden: () => hidden,
     simple: () => simple,
     art: (key, bytes) => setup.keep(ART_NAME, { key, b64: bytesToBase64(bytes) }),
+    // This runs between the game's frames: building the whole picture at once would delay several of them.
+    artMs: 3,
   });
   let gameStyle: GameStyleView | null = null;
   let pauseShots = 0;
+  let shotsKept = "";
   let missionShot = "";
   let lastFrame = -1;
   return {
@@ -677,9 +714,13 @@ export function strikeLogic(
       if (ev.kind === MISSION_SHOT_EVENT) missionShot = bytesToBase64(ev.data);
       const shots = pauseShotsFromEvent(ev);
       if (shots) {
-        pauseShots++;
         const pages: Record<string, string> = {};
         for (const [id, bytes] of Object.entries(shots)) pages[id] = bytesToBase64(bytes);
+        // Pictures equal to those kept are not written again (a set arrives about every second).
+        const text = JSON.stringify(pages);
+        if (pauseShots && text === shotsKept) return;
+        shotsKept = text;
+        pauseShots++;
         setup.keep(PAUSE_NAME, { serial: pauseShots, pages });
       }
     },
@@ -699,8 +740,18 @@ export function strikeLogic(
   };
 }
 
+/** Shows one line of the map's key alone, on the whole map. */
+export function showLine(line: number): void {
+  Object.assign(ui, { only: line, sheet: false, wholeMap: true });
+  ui.changes++;
+}
+
 export const pagePanels: PagePanels<StrikeViews> = {
-  ...strikePagePanels(DESERT_STATUS, DESERT_LEVEL, DESERT_PANEL_STYLE, { panels: PAUSE_PANELS, style: PAUSE_STYLE }),
+  ...withTactics(
+    strikePagePanels(DESERT_STATUS, DESERT_LEVEL, DESERT_PANEL_STYLE, { panels: [...PAUSE_PANELS, ...TACTICS_PANELS], style: PAUSE_STYLE }),
+    DESERT_TACTICS,
+    showLine,
+  ),
   // The flight has no status display; the pause pages are inside the console's picture.
   oneScreenTabs: {},
 };

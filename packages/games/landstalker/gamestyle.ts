@@ -5,9 +5,9 @@
 // goes ($A500 on, two tiles tall a line). The letters come from a 1-bit font in the ROM, 30 bytes a
 // letter (15 rows of one word, the letter in the high 8 bits), found through the pointer its
 // letter routine loads (`movea.l (MainFontPtr).l,a0` then `adda.l d7,a0`, at $23644 in the US
-// build; routine and label from the public disassembly, github.com/lordmir/landstalker_disasm,
+// cartridge and $2365A in the French one; routine and label from the public disassembly, github.com/lordmir/landstalker_disasm,
 // code/text/stringfuncs2.asm). Codes, read from the letters themselves: 0 space, 1-10 the digits,
-// $0B-$24 capitals, $25-$3E small letters, then punctuation. The routine draws a set bit in
+// $0B-$24 capitals, $25-$3E small letters, then punctuation; $55-$61 French accents. The routine draws a set bit in
 // colour 11 and leaves the rest in colour 10.
 //
 // The talk box is on the window plane in palette line 3: mirrored corner $6B5, top and bottom $6B6,
@@ -21,8 +21,8 @@ import { contrast, gameStyleWatch } from "../shared/gamestyle.ts";
 import type { GameStyleFacts, GameStyleView } from "../shared/gamestyle.ts";
 import { u16 } from "../shared/bytes.ts";
 
-/** The letter routine's `movea.l (MainFontPtr).l,a0; adda.l d7,a0` in the US build. */
-export const FONT_LOAD_AT = 0x23644;
+/** The letter routine's `movea.l (MainFontPtr).l,a0; adda.l d7,a0`: in the US cartridge, then in the French one. */
+const FONT_LOAD_AT = [0x23644, 0x2365a];
 export const GLYPH_BYTES = 30;
 export const FRAME_CORNER = 0x6b5;
 export const FRAME_TOP = 0x6b6;
@@ -36,6 +36,8 @@ const FONT_TILE = 0x100;
 const LOWER = 0x80;
 const FILL_TILE = 0x300;
 const LAST_CODE = 0x4f;
+/** The French font goes on with accented letters; the US cartridge has something else there. */
+const FRENCH_LAST_CODE = 0x62;
 const PUNCTUATION: Record<number, string> = {
   0x40: ".",
   0x41: ",",
@@ -47,6 +49,20 @@ const PUNCTUATION: Record<number, string> = {
   0x49: "'",
   0x4e: "(",
   0x4f: ")",
+  0x55: "é",
+  0x56: "à",
+  0x57: "è",
+  0x58: "ù",
+  0x59: "â",
+  0x5a: "ê",
+  0x5b: "î",
+  0x5c: "ô",
+  0x5d: "û",
+  0x5e: "ç",
+  0x5f: "ë",
+  0x60: "ï",
+  0x61: "ü",
+  0x62: ";",
 };
 
 export function charOf(code: number): string {
@@ -85,21 +101,23 @@ export function lsLookFits(look: GameStyleView): boolean {
   return look.back !== "#000000" && contrast(look.text, look.back) >= 4.5;
 }
 
-/** The font's place in the ROM, or null when this is not a build the routine's address belongs to. */
-export function fontAt(rom: Uint8Array): number | null {
+/** The font's place in the ROM and its last letter, or null when the routine is at neither known address. */
+export function fontOf(rom: Uint8Array): { at: number; last: number } | null {
   const w = (a: number) => (rom[a]! << 8) | rom[a + 1]!;
   const l = (a: number) => w(a) * 0x10000 + w(a + 2);
-  if (rom.length < FONT_LOAD_AT + 8 || w(FONT_LOAD_AT) !== 0x2079 || w(FONT_LOAD_AT + 6) !== 0xd1c7) return null;
-  const ptr = l(FONT_LOAD_AT + 2);
+  const load = FONT_LOAD_AT.find((a) => a + 8 <= rom.length && w(a) === 0x2079 && w(a + 6) === 0xd1c7);
+  if (load === undefined) return null;
+  const last = load === FONT_LOAD_AT[0] ? LAST_CODE : FRENCH_LAST_CODE;
+  const ptr = l(load + 2);
   if (ptr + 4 > rom.length) return null;
-  const font = l(ptr);
-  return font + (LAST_CODE + 1) * GLYPH_BYTES <= rom.length ? font : null;
+  const at = l(ptr);
+  return at + (last + 1) * GLYPH_BYTES <= rom.length ? { at, last } : null;
 }
 
 /** The letters as 4-bit tiles (upper half at `FONT_TILE + code`, lower at `+ LOWER`): set bits text, the rest back. */
-export function fontTiles(rom: Uint8Array, font: number): Uint8Array {
+export function fontTiles(rom: Uint8Array, font: number, last = LAST_CODE): Uint8Array {
   const vram = new Uint8Array(0x10000);
-  for (let code = 1; code <= LAST_CODE; code++) {
+  for (let code = 1; code <= last; code++) {
     for (let row = 0; row < 16; row++) {
       const bits = row < 15 ? rom[font + code * GLYPH_BYTES + row * 2]! : 0;
       const at = (FONT_TILE + code + (row >> 3) * LOWER) * 32 + (row & 7) * 4;
@@ -122,9 +140,9 @@ export function lsVdp(machine: Genesis, font: Uint8Array): { vram: Uint8Array; c
   return { vram: font, cram: machine.vdp.cram, reg: machine.vdp.reg };
 }
 
-/** The shared watcher, reading the made-up video memory; nothing when the ROM is not the US build. */
+/** The shared watcher, reading the made-up video memory; nothing when the ROM's letters are at neither known place. */
 export function lsStyleWatch(machine: Genesis, feed: Parameters<ReturnType<typeof gameStyleWatch>>[1]) {
-  const at = fontAt(machine.rom);
-  const font = at === null ? null : fontTiles(machine.rom, at);
-  return gameStyleWatch(LS_STYLE, (m) => (font ? lsVdp(m, font) : null))(machine, feed);
+  const found = fontOf(machine.rom);
+  const font = found && fontTiles(machine.rom, found.at, found.last);
+  return gameStyleWatch({ ...LS_STYLE, lastCode: found?.last ?? LAST_CODE }, (m) => (font ? lsVdp(m, font) : null))(machine, feed);
 }

@@ -83,6 +83,14 @@ export function partyOf(ram: Uint8Array): number[] {
   }
   return out;
 }
+/**
+ * A game is being played: not the maker's mark (mode 0) nor the title with its story and its list of saves
+ * (mode 4), and the party's list names nobody twice (all zeros, five times member 0, before the first game).
+ */
+export function inGame(ram: Uint8Array): boolean {
+  const ids = partyOf(ram);
+  return modeOf(ram) >= 8 && new Set(ids).size === ids.length;
+}
 const field = (ram: Uint8Array, id: number, at: number) => word(ram, RECORD + id * RECORD_BYTES + at);
 /** Current hit points of each party member, in party order. */
 export const hpOf = (ram: Uint8Array) => partyOf(ram).map((id) => field(ram, id, HP_AT));

@@ -5,7 +5,8 @@ import { Genesis, buttonMask, type MachineState } from "../../../machine/src/gen
 import { decodeState } from "../../../machine/src/state.ts";
 import { findGames } from "../../library.ts";
 import { localPath } from "../../shared/localdata.ts";
-import { partyView } from "../panels.ts";
+import { fightView, techniqueHit } from "../battle.ts";
+import { enemyNamesReader, partyView } from "../panels.ts";
 import { techniqueView } from "../techniques.ts";
 
 const found = findGames().find((g) => g.known.game.id === "phantasy-star-2");
@@ -96,4 +97,24 @@ test("the actual field cast matches the capped preview and TP cost", { skip: !fo
   const after = input.party();
   assert.equal(after[0].hp, before[0].hp + 13);
   assert.equal(after[1].tp, heal.tp - heal.cost);
+});
+
+// The figures were compared with the running game: 27 blows of 5 to 7 and the techniques named here all fell inside them.
+test("a battle's figures: the blow, what each foe does, and what works on it", { skip: !found || !existsSync(state("battle")) }, () => {
+  const rom = new Uint8Array(readFileSync(found!.path));
+  const m = new Genesis(rom, { render: false, sound: false });
+  m.restore(decodeState(new Uint8Array(readFileSync(state("battle")))) as MachineState);
+  for (let i = 0; i < 200; i++) m.runFrame();
+  const fight = fightView(m.ram, rom, partyView(m.ram), enemyNamesReader(rom))!;
+  assert.deepEqual(
+    fight.groups.map((g) => [g.name, g.kind, g.other?.what]),
+    [
+      ["MOSQUITO", "Bio-monster", "drains 2 HP"],
+      ["FIRE ANT", "Bio-monster", undefined],
+    ],
+  );
+  const { low, high, chance } = fight.party[0].blows[0].hit!;
+  assert.deepEqual([low, high, chance], [5, 7, 90]);
+  assert.equal(techniqueHit(rom, m.ram, 0x12, 0xc000, 0xc200)?.reach.text, "no effect");
+  assert.deepEqual(techniqueHit(rom, m.ram, 1, 0xc000, 0xc200)?.reach.hit, { low: 12, high: 17, chance: 90 });
 });

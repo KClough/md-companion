@@ -3,7 +3,9 @@
 import type { TravelPlanet, TravelSystem } from "../../core/session/travel.ts";
 import { countText, esc, hereSystem, PSTATE_COLOUR, STAR_COLOURS } from "../html.ts";
 import type { Ui } from "../html.ts";
+import { readEnough, sayColony } from "../../colony.ts";
 import type { SessionView } from "../../session.ts";
+import { crushes, namedOre } from "../screen/facts.ts";
 import { richnessNow } from "../../core/ram/decode.ts";
 import { ELEMENT_NAMES } from "../../core/ram/trade.ts";
 
@@ -20,15 +22,14 @@ function cellText(c: { x: number; y: number }): string {
     "about " + (lat === 0 ? "0" : Math.abs(lat) + (lat > 0 ? "N" : "S")) + " " + (lon === 0 ? "0" : Math.abs(lon) + (lon < 0 ? "W" : "E"))
   );
 }
-/** A scanned planet's four elements, and its richness now (the game's own number, 0-127; read live). */
+/** The elements the Scan has named, and its richness now (the game's own number, 0-127; read live). */
 function mineralRows(v: V, p: TravelPlanet): string {
   if (!p.minerals) return "";
   const m = v.state?.minerals,
     rich = m ? richnessNow(m, p.minerals.place, v.state!.location.class === "surface") : null;
+  const named = namedOre(p).map((e) => esc(ELEMENT_NAMES[e]));
   return (
-    "<tr><td>Minerals</td><td>" +
-    p.minerals.elements.map((e) => esc(ELEMENT_NAMES[e] ?? "?")).join(", ") +
-    "</td></tr>" +
+    (named.length ? "<tr><td>Minerals</td><td>" + named.join(", ") + "</td></tr>" : "") +
     (rich == null ? "" : "<tr><td>Richness</td><td>" + rich + " of 127</td></tr>")
   );
 }
@@ -79,6 +80,13 @@ function planetRow(v: V, ui: Ui, sys: TravelSystem, p: TravelPlanet, inPlanet: b
     "</span>" +
     (can ? '<span class="pchev">' + (open ? "▾" : "▸") + "</span>" : "") +
     "</button>";
+  // Interstel's answer, once the player has the readings it rests on.
+  const colony = inPlanet && readEnough(p.readouts) && v.state!.colony?.index === p.index ? v.state!.colony : null;
+  if (crushes(v, p)) h += '<div class="notes low">Landing here crushes the ship.</div>';
+  if (colony) {
+    const x = sayColony(colony);
+    h += `<div class="notes"><b>${esc(x.head)}.</b> ${esc(x.lines.join(" "))}</div>`;
+  }
   if (can && open) {
     h +=
       '<div class="pbody"><div class="meta">planet at ' +

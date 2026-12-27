@@ -62,7 +62,7 @@ function box(root: HTMLElement) {
   return root.firstElementChild as HTMLElement;
 }
 export const pagePanels: PagePanels<RoloView> = {
-  oneScreenTabs: { top: true, inset: 68 },
+  oneScreenTabs: { top: true, clear: { bottom: 24 } },
   open() {
     let gameStyle: GameStyleView | null = null;
     return {

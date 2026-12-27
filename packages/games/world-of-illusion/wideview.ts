@@ -123,6 +123,29 @@ function backgroundSize(ram: Uint8Array): { columns: number; rows: number } {
 }
 
 /**
+ * The row of cells where another place's background stands on this one's, or 0. The first forest
+ * is the bottom of a layout whose upper part is the inside of the hollow tree further on: at the
+ * joint of two rows of chunks no palette is used on both sides, which no other room has.
+ */
+export function joint(ram: Uint8Array): number {
+  const layout = long(ram, LAYER[1] + 0x00);
+  const chunk = (x: number, y: number) => ram[(layout + y * LAYOUT_STRIDE + x) & 0xffff];
+  for (let y = 1; y < LAYOUT_ROWS; y++) {
+    let above = 0;
+    let below = 0;
+    for (let x = 0; x < LAYOUT_STRIDE * 32 && !(above & below); x++) {
+      if ((x & 31) === 0 && (!chunk(x >> 5, y - 1) || !chunk(x >> 5, y))) break;
+      const a = cellEntry(ram, 1, x, y * 32 - 1);
+      const b = cellEntry(ram, 1, x, y * 32);
+      if (a) above |= 1 << ((a >> 13) & 3);
+      if (b) below |= 1 << ((b >> 13) & 3);
+    }
+    if (above && below && !(above & below)) return y * 32;
+  }
+  return 0;
+}
+
+/**
  * True in a room no wider than the console's picture whose record says otherwise: the small sea
  * beds of Stage 3 have a camera that never moves and a foreground of one screen, with the same
  * clear cell everywhere to its right.
@@ -180,13 +203,27 @@ export class WorldOfIllusionMap extends ChunkedLevelMap {
   private maxCol = 0;
   private minRow = 0;
   private maxRow = 0;
+  /** `joint`, and per column of chunks whether the foreground has nothing at all above it. */
+  private joint = 0;
+  private readonly open = new Uint8Array(LAYOUT_STRIDE);
 
   constructor(machine: Genesis) {
     super(machine, LEVEL);
   }
 
   override cover(cellX = 0, cellY = 0): number {
-    return cellX < this.minCol || cellY < this.minRow || cellX >= this.maxCol || cellY >= this.maxRow ? 1 : 0;
+    if (cellX < this.minCol || cellY < this.minRow || cellX >= this.maxCol || cellY >= this.maxRow) return 1;
+    // The camera never climbs where the foreground ends at the joint: the level's top is there, as
+    // far as the first thing that does stand above it.
+    if (cellY >= this.joint) return 0;
+    let x = cellX;
+    if (!this.open[x >> 5]) {
+      if (!this.open[(x >> 5) - 1]) return 0;
+      const clear = cellEntry(this.machine.ram, 0, (x & ~31) - 1, cellY);
+      while (x & 31 && cellEntry(this.machine.ram, 0, x, cellY) === clear) x--;
+      if (cellEntry(this.machine.ram, 0, x, cellY) !== clear) return 0;
+    }
+    return 1;
   }
 
   /** Room for the pieces of a full picture on both sides. */
@@ -233,6 +270,12 @@ export class WorldOfIllusionMap extends ChunkedLevelMap {
     this.maxCol = (maxX + SCREEN_WIDTH) >> 3;
     this.minRow = minY >> 3;
     this.maxRow = (maxY + SCREEN_HEIGHT) >> 3;
+    this.joint = joint(ram);
+    for (let x = 0; this.joint && x < LAYOUT_STRIDE; x++) {
+      const chunks = long(ram, LAYER[0] + 0x00) + x;
+      this.open[x] = 1;
+      for (let y = 0; y < this.joint >> 5; y++) if (ram[(chunks + y * LAYOUT_STRIDE) & 0xffff]) this.open[x] = 0;
+    }
     // A row that scrolls with the background's camera is its layout, carried through the frame or
     // two the game takes to draw a new column. Any other row shows the plane itself.
     const camera = this.originX[1];

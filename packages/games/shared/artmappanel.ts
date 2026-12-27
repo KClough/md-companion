@@ -325,6 +325,57 @@ export function gameToScreen(
   };
 }
 
+/** A long, low area cut into stretches one under another, read as lines of text: `across` game pixels to a row. CSS pixels. */
+export interface Fold {
+  rows: number;
+  across: number;
+  scale: number;
+  /** The first row's corner, a row's height, and from one row to the next. */
+  left: number;
+  top: number;
+  height: number;
+  pitch: number;
+}
+
+/** Room between two rows (CSS pixels). */
+const FOLD_GAP = 8;
+/** The most rows: the longest stage met is 51 times as long as high, and six show it largest. */
+const FOLD_ROWS = 6;
+
+/**
+ * The rows that show all of a long, low area largest, or null where the ordinary view is as good:
+ * it opens (`mode`) over half the height or more, or rows would be hardly larger than the whole area
+ * in one strip, or much smaller than it opens. Pure.
+ */
+export function foldRows(mapW: number, mapH: number, viewW: number, viewH: number, mode: DefaultScaleMode): Fold | null {
+  if (mapW <= 0 || mapH <= 0) return null;
+  const { fitScale, defaultScale } = viewportLimits(mapW, mapH, viewW, viewH, mode);
+  if (mapH * defaultScale > viewH / 2) return null;
+  let best = { rows: 1, across: mapW, scale: 0 };
+  for (let rows = 2; rows <= FOLD_ROWS; rows++) {
+    const across = Math.ceil(mapW / rows / 8) * 8;
+    const scale = Math.min(viewW / across, (viewH - FOLD_GAP * (rows - 1)) / rows / mapH);
+    if (scale > best.scale) best = { rows, across, scale };
+  }
+  const { rows, across, scale } = best;
+  if (scale < fitScale * 1.2 || scale < defaultScale * 0.45) return null;
+  const height = mapH * scale;
+  const pitch = height + FOLD_GAP;
+  return { ...best, left: (viewW - across * scale) / 2, top: (viewH - pitch * rows + FOLD_GAP) / 2, height, pitch };
+}
+
+/** The row a place of the area is in. Pure. */
+export function foldRow(f: Fold, gx: number): number {
+  return Math.max(0, Math.min(f.rows - 1, Math.floor(gx / f.across)));
+}
+
+/** The place of the area under a CSS point of the folded view. Pure. */
+export function foldPlace(f: Fold, x: number, y: number): Point {
+  const row = Math.max(0, Math.min(f.rows - 1, Math.floor((y - f.top) / f.pitch)));
+  const along = Math.max(0, Math.min(f.across, (x - f.left) / f.scale));
+  return { x: row * f.across + along, y: Math.max(0, Math.min(f.height, y - f.top - row * f.pitch)) / f.scale };
+}
+
 /** Draw callback invoked after the cached offscreen picture is blitted onto the viewport canvas. */
 export interface ArtOverlayContext {
   ctx: CanvasRenderingContext2D;
@@ -344,11 +395,22 @@ export interface ArtOverlayContext {
   target: Point | null;
   /** Convert game-pixel coordinates to device pixels on `ctx`. */
   toCanvas(gx: number, gy: number): Point;
+  /**
+   * Where a mark `r` device pixels round goes. The overlay is called once for each row of a folded area
+   * and clipped to it: this is null in every row but the mark's own, and keeps the mark whole there.
+   */
+  mark(gx: number, gy: number, r: number): Point | null;
+}
+
+/** The size of an area too big for one picture, in game pixels: the overlay then draws the land as well as the marks. */
+export interface ArtSize {
+  readonly width: number;
+  readonly height: number;
 }
 
 export interface ArtUpdate {
   areaKey: string;
-  picture: HTMLCanvasElement;
+  picture: HTMLCanvasElement | ArtSize;
   viewW: number;
   viewH: number;
   target: Point | null;
@@ -376,6 +438,12 @@ export interface ArtUpdate {
   wrapX?: boolean;
   /** The scale to start at and snap back to (DefaultScaleMode), when it is to change from the one given at construction. */
   baseScale?: DefaultScaleMode;
+  /**
+   * Show a long, low area in rows (`foldRows`) while the player has not zoomed in: all of it at once,
+   * the target's row the bright one. A pinch or the wheel opens the ordinary view at that place, and
+   * zooming back out folds it again. For the `holdMs` rule, square pixels and no `wrapX`.
+   */
+  fold?: boolean;
 }
 
 /**
@@ -386,7 +454,7 @@ export interface ArtUpdate {
 export class ArtMapCanvas {
   readonly canvas: HTMLCanvasElement;
   private viewport: ArtViewport;
-  private picture: HTMLCanvasElement | null = null;
+  private picture: HTMLCanvasElement | ArtSize | null = null;
   private overlay: ((o: ArtOverlayContext) => void) | null = null;
   private raf = 0;
   private readonly pointers = new Map<number, Point>();
@@ -405,6 +473,9 @@ export class ArtMapCanvas {
   private glide: { from: Point; to: Point; start: number; ms: number } | null = null;
   private targetAt = Number.NEGATIVE_INFINITY;
   private shown: Point | null = null;
+  /** The rows this area can be shown in, and whether the player zoomed in from them. */
+  private rows: Fold | null = null;
+  private near = false;
 
   constructor(canvas: HTMLCanvasElement, defaultMode: DefaultScaleMode = "one") {
     this.canvas = canvas;
@@ -496,12 +567,13 @@ export class ArtMapCanvas {
   private updateHeld(
     opts: {
       areaKey: string;
-      picture: HTMLCanvasElement;
+      picture: HTMLCanvasElement | ArtSize;
       viewW: number;
       viewH: number;
       target: Point | null;
       pixelAspect?: number;
       wrapX?: boolean;
+      fold?: boolean;
     },
     now: number,
     holdMs: number,
@@ -511,11 +583,13 @@ export class ArtMapCanvas {
     const viewH = Math.max(1, Math.floor(opts.viewH));
     const mapW = opts.picture.width;
     const mapH = opts.picture.height;
+    this.rows = opts.fold ? foldRows(mapW, mapH, viewW, viewH, v.defaultMode) : null;
     const aspect = opts.pixelAspect && opts.pixelAspect > 0 ? opts.pixelAspect : 1;
     if (opts.areaKey !== v.areaKey || mapW !== v.mapW || mapH !== v.mapH) {
       this.endGesture();
       this.heldAt = Number.NEGATIVE_INFINITY;
       this.viewport = createViewport(opts.areaKey, mapW, mapH, viewW, viewH, opts.target, v.defaultMode, aspect, opts.wrapX);
+      this.near = false;
       this.paint(now);
       return;
     }
@@ -569,6 +643,7 @@ export class ArtMapCanvas {
   zoomTo(which: "default" | "all"): void {
     const v = this.viewport,
       limits = viewportLimits(v.mapW, v.mapH, v.viewW, v.viewH, v.defaultMode, v.pixelAspect ?? 1);
+    this.near = false;
     this.viewport = { ...v, scale: which === "all" ? limits.minScale : limits.defaultScale };
     this.centre();
   }
@@ -576,12 +651,80 @@ export class ArtMapCanvas {
   /** Zooms right out (as far as a pinch can), centred on the map, held like a gesture: to show marks spread over the whole map. */
   showAll(): void {
     this.endGesture();
+    this.near = false;
     const v = this.viewport;
     const scale = viewportLimits(v.mapW, v.mapH, v.viewW, v.viewH, v.defaultMode).minScale;
     const c = clampCenter(v.mapW / 2, v.mapH / 2, scale, v.mapW, v.mapH, v.viewW, v.viewH);
     this.viewport = { ...v, scale, cx: c.x, cy: c.y, following: false, snap: null };
     this.held();
     this.paint();
+  }
+
+  /** The rows, while they are what is shown. */
+  private folded(): Fold | null {
+    return this.near ? null : this.rows;
+  }
+
+  /** The view a zoom at a CSS point starts from: from the rows, the ordinary view with the same place under that point. */
+  private zoomFrom(x: number, y: number): ArtViewport {
+    const f = this.folded();
+    const v = this.viewport;
+    if (!f) return { ...v };
+    const at = foldPlace(f, x, y);
+    return { ...v, scale: f.scale, cx: at.x - (x - v.viewW / 2) / f.scale, cy: at.y - (y - v.viewH / 2) / f.scale };
+  }
+
+  /** Zooms `base` to `scale` at a CSS point; as far out as the rows are, the rows show again. */
+  private zoom(base: ArtViewport, scale: number, x: number, y: number): void {
+    this.near = !!this.rows && scale > this.rows.scale * 1.02;
+    this.viewport = zoomViewportAt(base, scale, x, y);
+  }
+
+  /** The area in rows, each with the marks that belong to it. */
+  private paintRows(f: Fold, pic: HTMLCanvasElement, ctx: CanvasRenderingContext2D, dpr: number): void {
+    const { viewW, viewH } = this.viewport;
+    const scale = f.scale * dpr;
+    const own = this.shown && foldRow(f, this.shown.x);
+    for (let row = 0; row < f.rows; row++) {
+      const from = row * f.across;
+      const across = Math.min(f.across, pic.width - from);
+      if (across <= 0) break;
+      const dx = Math.round(f.left * dpr);
+      const dy = Math.round((f.top + row * f.pitch) * dpr);
+      const dw = Math.round(across * scale);
+      const dh = Math.round(f.height * dpr);
+      ctx.drawImage(pic, from, 0, across, pic.height, dx, dy, dw, dh);
+      if (own !== null && row !== own) {
+        ctx.fillStyle = "rgba(11,13,18,.25)";
+        ctx.fillRect(dx, dy, dw, dh);
+      }
+      if (!this.overlay) continue;
+      const toCanvas = (gx: number, gy: number): Point => ({ x: dx + (gx - from) * scale, y: dy + gy * scale });
+      const inside = (at: number, r: number, start: number, size: number): number => Math.max(start + r, Math.min(start + size - r, at));
+      ctx.save();
+      ctx.beginPath();
+      ctx.rect(dx, dy - 2 * dpr, dw, dh + 4 * dpr);
+      ctx.clip();
+      this.overlay({
+        ctx,
+        scale: f.scale,
+        dpr,
+        viewW,
+        viewH,
+        mapW: pic.width,
+        mapH: pic.height,
+        cx: pic.width / 2,
+        cy: pic.height / 2,
+        target: this.shown,
+        toCanvas,
+        mark: (gx, gy, r) => {
+          if (foldRow(f, gx) !== row) return null;
+          const p = toCanvas(gx, gy);
+          return { x: inside(p.x, r, dx, dw), y: inside(p.y, r, dy, dh) };
+        },
+      });
+      ctx.restore();
+    }
   }
 
   /** Repaints the current picture and overlay from cache without touching game state. */
@@ -608,6 +751,13 @@ export class ArtMapCanvas {
     ctx.imageSmoothingEnabled = false;
     ctx.fillStyle = "#0b0d12";
     ctx.fillRect(0, 0, cw, ch);
+    const rows = this.folded();
+    this.canvas.dataset.rows = String(rows?.rows ?? 1);
+    if (rows && "getContext" in pic) {
+      this.canvas.dataset.scale = rows.scale.toFixed(4);
+      this.paintRows(rows, pic, ctx, dpr);
+      return;
+    }
 
     const aspect = this.viewport.pixelAspect && this.viewport.pixelAspect > 0 ? this.viewport.pixelAspect : 1;
     const drawScaleY = scale * dpr;
@@ -616,16 +766,19 @@ export class ArtMapCanvas {
     const dy = Math.round((0 - cy) * drawScaleY + ch / 2);
     const dw = Math.round(pic.width * drawScaleX);
     const dh = Math.round(pic.height * drawScaleY);
-    ctx.drawImage(pic, 0, 0, pic.width, pic.height, dx, dy, dw, dh);
-    if (this.viewport.wrapX && dw > 0) {
-      // The area goes on east and west: its copies fill the rest of the width.
-      for (let x = dx - dw; x + dw > 0; x -= dw) ctx.drawImage(pic, 0, 0, pic.width, pic.height, x, dy, dw, dh);
-      for (let x = dx + dw; x < cw; x += dw) ctx.drawImage(pic, 0, 0, pic.width, pic.height, x, dy, dw, dh);
+    if ("getContext" in pic) {
+      ctx.drawImage(pic, 0, 0, pic.width, pic.height, dx, dy, dw, dh);
+      if (this.viewport.wrapX && dw > 0) {
+        // The area goes on east and west: its copies fill the rest of the width.
+        for (let x = dx - dw; x + dw > 0; x -= dw) ctx.drawImage(pic, 0, 0, pic.width, pic.height, x, dy, dw, dh);
+        for (let x = dx + dw; x < cw; x += dw) ctx.drawImage(pic, 0, 0, pic.width, pic.height, x, dy, dw, dh);
+      }
     }
 
     if (this.overlay) {
       const stepX = pic.width > 0 ? dw / pic.width : drawScaleX;
       const stepY = pic.height > 0 ? dh / pic.height : drawScaleY;
+      const toCanvas = (gx: number, gy: number): Point => ({ x: dx + gx * stepX, y: dy + gy * stepY });
       this.overlay({
         ctx,
         scale,
@@ -637,10 +790,8 @@ export class ArtMapCanvas {
         cx,
         cy,
         target: this.shown,
-        toCanvas: (gx, gy) => ({
-          x: dx + gx * stepX,
-          y: dy + gy * stepY,
-        }),
+        toCanvas,
+        mark: toCanvas,
       });
     }
 
@@ -700,7 +851,7 @@ export class ArtMapCanvas {
           dist: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)),
           midX: (a.x + b.x) / 2,
           midY: (a.y + b.y) / 2,
-          base: { ...this.viewport },
+          base: this.zoomFrom((a.x + b.x) / 2, (a.y + b.y) / 2),
         };
       } else if (this.pointers.size === 1) {
         this.pinchStart = null;
@@ -719,15 +870,11 @@ export class ArtMapCanvas {
         const midX = (a.x + b.x) / 2;
         const midY = (a.y + b.y) / 2;
         // Zoom around the initial midpoint, then pan by midpoint translation.
-        const zoomed = zoomViewportAt(
-          this.pinchStart.base,
-          this.pinchStart.base.scale * (dist / this.pinchStart.dist),
-          this.pinchStart.midX,
-          this.pinchStart.midY,
-        );
-        this.viewport = panViewport(zoomed, midX - this.pinchStart.midX, midY - this.pinchStart.midY);
+        const { base, midX: x, midY: y } = this.pinchStart;
+        this.zoom(base, base.scale * (dist / this.pinchStart.dist), x, y);
+        this.viewport = panViewport(this.viewport, midX - this.pinchStart.midX, midY - this.pinchStart.midY);
         this.paint();
-      } else if (this.dragStart && this.pointers.size === 1) {
+      } else if (this.dragStart && this.pointers.size === 1 && !this.folded()) {
         this.viewport = panViewport(this.dragStart.base, pt.x - this.dragStart.x, pt.y - this.dragStart.y);
         this.paint();
       }
@@ -763,7 +910,8 @@ export class ArtMapCanvas {
         const pt = this.localPoint(e);
         this.held();
         const factor = e.deltaY < 0 ? WHEEL_FACTOR : 1 / WHEEL_FACTOR;
-        this.viewport = zoomViewportAt(this.viewport, this.viewport.scale * factor, pt.x, pt.y);
+        const base = this.zoomFrom(pt.x, pt.y);
+        this.zoom(base, base.scale * factor, pt.x, pt.y);
         this.paint();
       },
       { passive: false },

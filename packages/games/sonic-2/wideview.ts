@@ -48,6 +48,16 @@ export function backgroundWidth(ram: Uint8Array, row: number): number {
 }
 
 /**
+ * The background layout's height in cells: down to its last row that holds a chunk. Above and below it the far
+ * plane's edge rows carry on. Its rows have widths of their own (`layoutCell`), so none is given here.
+ */
+export function backgroundSize(ram: Uint8Array): { columns: number; rows: number } {
+  let rows = 0;
+  for (let row = 0; row < 16; row++) if (backgroundWidth(ram, row)) rows = row + 1;
+  return { columns: 0, rows: rows * 16 };
+}
+
+/**
  * The name-table entry the layout gives a world cell of the foreground (layer 0) or background (1).
  * A row of the background carries on past its last chunk, and left of its first, as the same row
  * again: the far planes repeat along a row, and several zones scroll theirs by line with the
@@ -85,7 +95,15 @@ export function inAct(machine: Genesis): boolean {
   );
 }
 
-export const LEVEL: ChunkedLevel = { cell: layoutCell, inAct, cameraX: CAMERA_X, cameraY: CAMERA_Y, backgroundX: BG_X, backgroundY: BG_Y };
+export const LEVEL: ChunkedLevel = {
+  cell: layoutCell,
+  inAct,
+  cameraX: CAMERA_X,
+  cameraY: CAMERA_Y,
+  backgroundX: BG_X,
+  backgroundY: BG_Y,
+  backgroundSize,
+};
 
 /**
  * The object status table. The camera words are the copy BuildSprites subtracts.
@@ -141,6 +159,10 @@ export function moveDisplay(v: Uint8Array, table: number, width: number, height:
   }
 }
 
+class Sonic2Map extends ChunkedLevelMap {
+  readonly skipsUnseen = true;
+}
+
 export class Sonic2WideView extends ChunkedWideView {
   /** What the last frame added outside the picture, or null before the view is on. */
   lastDraw: ObjectDraw | null = null;
@@ -148,7 +170,7 @@ export class Sonic2WideView extends ChunkedWideView {
   lastRings = 0;
 
   constructor(machine: Genesis) {
-    super(machine, new ChunkedLevelMap(machine, LEVEL));
+    super(machine, new Sonic2Map(machine, LEVEL));
   }
 
   readonly movesPanels = true;

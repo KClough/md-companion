@@ -11,14 +11,21 @@ import { u16 as w } from "../../shared/bytes.ts";
 import { beyond, pieces, resting } from "../sprites.ts";
 import { ART_STORE_KEY, decodeArtMap, PICTURE_VIEW_EVENT } from "../../shared/artmap.ts";
 import { game } from "../module.ts";
-import { type Level, BLOCKS, FLAGS, KINDS, layout, marks, status, tile } from "../level.ts";
+import { type Level, KINDS, REV00, REV01, revisionOf, layout as layoutOf, marks as marksOf, status as statusOf, tile } from "../level.ts";
 import { HOUSE_RULES } from "../houserules.ts";
 import { readAlienStyle, alienStyle } from "../gamestyle.ts";
 import { writePatch, patchFits } from "../../../machine/src/patch.ts";
 import { watch, observer, visibleGrid, CHOICE } from "../panels.ts";
 
 import { differences, playing, wideView } from "../wideview.ts";
+import { findGames } from "../../library.ts";
+import { readFileSync } from "node:fs";
 import { cartridge, play, press, rescue, starts } from "../bot/play.ts";
+
+const { blocks: BLOCKS, flags: FLAGS } = REV01;
+const layout = (r: Uint8Array) => layoutOf(r, REV01),
+  marks = (r: Uint8Array) => marksOf(r, REV01),
+  status = (r: Uint8Array) => statusOf(r, REV01);
 
 test("one module, with Map first, and no extras on a serial alone", () => {
   const entry = GAMES.find((k) => k.game.id === "alien-3");
@@ -34,10 +41,27 @@ test("one module, with Map first, and no extras on a serial alone", () => {
   assert.equal(game.identify(file).support, "not-this-game");
 });
 
+const first = findGames()
+  .find((g) => g.known.game.id === "alien-3")
+  ?.copies?.find((c) => c.version.includes("revision 00"))?.path;
+test("the first revision is known, its own places are read and every Tweak finds them", {
+  skip: first ? false : "no Alien 3 revision 00",
+}, () => {
+  const old = new Uint8Array(readFileSync(first!));
+  assert.equal(game.identify(old).support, "supported");
+  assert.equal(revisionOf(old), REV00);
+  if (rom) assert.equal(revisionOf(rom), REV01);
+  for (const rule of HOUSE_RULES) assert.ok(patchFits(old, rule.patchFor?.(old) ?? rule.patch), rule.id);
+  assert.equal(
+    new DataView(old.buffer).getUint32(REV00.frames),
+    new DataView((rom ?? old).buffer).getUint32(rom ? REV01.frames : REV00.frames),
+  );
+});
+
 test("column order, two-by-two definitions, the other passage and fog", () => {
   const r = new Uint8Array(65536),
     rom = new Uint8Array(128);
-  const l = { level: 1, layer: 0, width: 3, height: 2, front: 32, back: 64, bw: 2, bh: 2, base: 5 };
+  const l = { level: 1, layer: 0, width: 3, height: 2, front: 32, back: 64, bw: 2, bh: 2, base: 5, at: REV01 };
   r[BLOCKS + 2] = 3;
   rom[32 + 24 + 7] = 91;
   rom[32 + 8 + 7] = 56;
@@ -76,7 +100,7 @@ test("normal play to the rescue, masked map, timer and a plain twin", { skip, ti
   const { m, v, r } = harness(),
     plain = new Genesis(rom!, { sound: true, render: drawWide });
   const store = memory(),
-    obs = await observer(store);
+    obs = await observer(store, rom!);
   const feed = watch(m, {
     push(kind, fields, data) {
       const event = { kind, fields, frame: m.frame, data: Uint8Array.from(data ?? []) };
@@ -161,11 +185,11 @@ test("normal play to the rescue, masked map, timer and a plain twin", { skip, ti
   obs.act!(CHOICE);
   assert.equal(obs.views().hidden, false);
   assert.ok(!obs.views().cells.includes(" "));
-  const restored = await observer(store);
+  const restored = await observer(store, rom!);
   assert.equal(restored.views().hidden, false);
   obs.act!(CHOICE);
   assert.equal(obs.views().cells, before.cells);
-  const again = await observer(store);
+  const again = await observer(store, rom!);
   again.take(m.frame, m.ram, events);
   assert.equal(again.views().cells, before.cells);
   v.viewHeight = 400;
@@ -358,7 +382,7 @@ function checkResting(m: Genesis, matched: Set<number>, concealed: Set<number>) 
     if (w(r, a + 4) !== pose.x || w(r, a + 8) !== pose.y) return;
     expected.length = 0;
     // D3 and D4 are the camera values less the hardware bias.
-    pieces(m, pose.id, pose.x - cpu[3], pose.y - cpu[4] - (l.level >= 17 ? 4 : 0), 0, (x, y, size, attr) =>
+    pieces(m, REV01, pose.id, pose.x - cpu[3], pose.y - cpu[4] - (l.level >= 17 ? 4 : 0), 0, (x, y, size, attr) =>
       expected.push([x & 65535, y & 65535, size, attr]),
     );
     at = cpu[9] & 65535;
@@ -379,7 +403,7 @@ function checkResting(m: Genesis, matched: Set<number>, concealed: Set<number>) 
 test("all twenty level starts by controller, both planes and a restored wide frame", { skip, timeout: 180000 }, async () => {
   const driver = new Genesis(rom!, { sound: true }),
     { m, v, r } = harness();
-  const obs = await observer(memory());
+  const obs = await observer(memory(), rom!);
   const feed = watch(m, {
     push(kind, fields, data) {
       obs.take(m.frame, null, [{ kind, fields, frame: m.frame, data: Uint8Array.from(data ?? []) }]);
@@ -487,7 +511,7 @@ test("the margin frames match the actual alien, pickup and prisoner pieces", { s
     decoded.length = 0;
     at = cpu[9] & 65535;
     frame = w(m.ram, a + 42) + w(m.ram, a + 44);
-    pieces(m, frame, cpu[0] & 65535, cpu[1] & 65535, (m.ram[a + 1] & 8) << 10, (x, y, size, attr) =>
+    pieces(m, REV01, frame, cpu[0] & 65535, cpu[1] & 65535, (m.ram[a + 1] & 8) << 10, (x, y, size, attr) =>
       decoded.push([x & 65535, y & 65535, size, attr]),
     );
   });
@@ -565,7 +589,7 @@ test("the options screen's letters make the look, with made-up tiles", () => {
 test("the Map's marks follow the pick-ups and the prisoner, and the Key turns a kind off", { skip, timeout: 120000 }, async () => {
   const m = new Genesis(rom!, { sound: true });
   const store = memory(),
-    obs = await observer(store);
+    obs = await observer(store, rom!);
   const feed = watch(m, {
     push(kind, fields, data) {
       obs.take(m.frame, null, [{ kind, fields, frame: m.frame, data: Uint8Array.from(data ?? []) }]);
@@ -602,6 +626,6 @@ test("the Map's marks follow the pick-ups and the prisoner, and the Key turns a 
   obs.act!("key:prisoner");
   assert.equal(obs.views().marks.filter(([k]) => k === "prisoner").length, 0);
   assert.deepEqual(obs.views().off, ["prisoner"]);
-  const again = await observer(store);
+  const again = await observer(store, rom!);
   assert.deepEqual(again.views().off, ["prisoner"]);
 });

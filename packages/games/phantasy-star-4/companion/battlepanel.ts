@@ -8,6 +8,7 @@ import type { BattleView, FoeView } from "../battle.ts";
 import type { PanelViews } from "../panels.ts";
 import type { PS4More } from "../screen.ts";
 import type { ComboLine } from "../sheets.ts";
+import { gain } from "./shop.ts";
 import { bar, capital, esc, face, hpClass, icon, memberCard, narrowOf, paint, rootOf, UNKNOWN } from "./look.ts";
 
 const CSS = `
@@ -30,6 +31,13 @@ const CSS = `
 .p4-battle .mid { flex: 1; min-height: 0; overflow: hidden; display: flex; gap: calc(var(--u) * 1.8); padding: calc(var(--u) * 1) calc(var(--u) * 1.6); align-items: center; }
 .p4-battle .mid > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: calc(var(--u) * 1); }
 .p4-battle .mid .fore { display: grid; grid-template-columns: max-content 1fr; gap: calc(var(--u) * 0.8) calc(var(--u) * 2.5); align-items: center; }
+.p4-battle .mid .cured { display: grid; grid-template-columns: max-content 1fr; gap: calc(var(--u) * 0.6) calc(var(--u) * 2.5); align-items: center; }
+.p4-battle .mid .cured.many { grid-template-columns: max-content 1fr max-content 1fr; }
+/* With the combinations open the box is used from top to bottom, and a long list scrolls. */
+.p4-battle .halves.tall { align-self: stretch; }
+.p4-battle .halves.tall > div { min-height: 0; }
+.p4-battle .combo-tap { display: block; min-height: calc(var(--u) * 12); padding: 0 calc(var(--u) * 1.6); text-align: center; }
+.p4-battle .who-does { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 0.6) calc(var(--u) * 2); }
 .p4-battle .order { display: flex; flex-wrap: wrap; gap: calc(var(--u) * 1) calc(var(--u) * 1.6); align-items: center; }
 .p4-battle .order > span { display: inline-flex; align-items: center; gap: calc(var(--u) * 0.6); border: 2px solid transparent; padding: 1px; }
 .p4-battle .order .done { opacity: 0.45; }
@@ -55,7 +63,7 @@ const CSS = `
 .p4-battle.narrow .foes { order: 3; }
 .p4-battle.narrow .marks { flex-wrap: wrap; }
 .p4-battle.narrow .halves { flex-direction: column !important; }
-.p4-battle.narrow .combos, .p4-battle.narrow .mid .fore { grid-template-columns: 1fr; }
+.p4-battle.narrow .combos, .p4-battle.narrow .mid .fore, .p4-battle.narrow .mid .cured, .p4-battle.narrow .mid .cured.many { grid-template-columns: 1fr; }
 `;
 
 const LEVEL_WORDS = ["no effect", "resists", "normal", "weak", "very weak"];
@@ -150,7 +158,7 @@ function forecasts(b: BattleView): string {
       ? f.hit.immune
         ? `<span class="red">No effect</span>`
         : `<span class="line"><span class="t5 nowrap">${f.hit.low}-${f.hit.high}</span>${ends ? `<span class="green">Beats it</span>` : word || "<span>damage</span>"}</span>`
-      : `<span class="dim">? Not tried yet</span>`;
+      : "<span>? Not tried yet</span>";
     return `<span class="red nowrap">${esc(f.name)}</span>${what}`;
   });
   return lines.length ? `<span class="fore">${lines.join("")}</span>` : "";
@@ -172,12 +180,38 @@ function foundBanner(f: { foe: FoeView; element: string; level: number }): strin
 function missing(more: PS4More, p: ComboLine["parts"][number]): string {
   const [name, level] = p.later?.split(" at level ") ?? [];
   const who = more.party.find((m) => m.name === name);
-  return `<span class="line dim">${who ? `<span class="unlearnt">${face(more, who.id, 1)}</span>` : `<span class="nobody">?</span>`}<span>${esc(p.with)}${who ? `, level ${level}` : ""}</span></span>`;
+  return `<span class="line">${who ? `<span class="unlearnt">${face(more, who.id, 1)}</span>` : `<span class="nobody">?</span>`}<span>${esc(p.with)}${who ? `, level ${level}` : ""}</span></span>`;
 }
 const parts = (more: PS4More, c: ComboLine): string =>
   c.parts
     .map((p) => (p.id >= 0 ? `<span class="line">${face(more, p.id, 1)}<span>${esc(p.with)}</span></span>` : missing(more, p)))
     .join("");
+
+/** A cure or a strengthening technique: the member it is aimed at, or everyone it can reach, now and after it. */
+function cured(more: PS4More, b: BattleView): string {
+  const aimed = b.after?.filter((o) => o.aimed) ?? [];
+  const all = aimed.length ? aimed : (b.after ?? []);
+  if (!all.length) return "";
+  return `<span class="cured${all.length > 3 ? " many" : ""}">${all
+    .map((o) => `<span class="nowrap">${esc(more.party.find((p) => p.id === o.id)?.name ?? "")}</span>${gain(o, all.length > 3)}`)
+    .join("")}</span>`;
+}
+
+/** The ready combination the command under the cursor is a part of, with what the others give: "Firestorm: Rune Zan". */
+function partOf(b: BattleView): string {
+  const c = b.choice!;
+  for (const x of b.combos) {
+    const own = x.parts.findIndex((p) => p.with === c.title);
+    const others = x.parts.filter((_, i) => i !== own);
+    if (!x.ready || own < 0 || others.some((p) => p.who === c.who)) continue;
+    return `<span><span class="green">${esc(x.name)}</span> with ${esc(others.map((p) => `${p.who} ${p.with}`).join(" and "))}${x.ordered ? `, ${esc(x.parts[0]!.with)} first` : ""}</span>`;
+  }
+  return "";
+}
+
+/** One tap shows which combinations can be done now and who gives which command; the choice is kept (settings.json). */
+const tap = (open: boolean): string =>
+  `<button type="button" class="box combo-tap${open ? " on gold" : ""}" data-combos="${open ? "off" : "on"}" aria-pressed="${open}">Combinations</button>`;
 
 /** The middle: what was just found out; else the command under the cursor; else the round's order; else what is ready and known. */
 function middle(more: PS4More, b: BattleView, found: ReturnType<typeof watchFacts>): string {
@@ -188,7 +222,7 @@ function middle(more: PS4More, b: BattleView, found: ReturnType<typeof watchFact
     const strikes = (c.strikes ?? []).map((e) => icon(e, 4)).join("");
     return `<div class="box mid">${who ? face(more, who.id, 3) : ""}<div>
     <span class="line">${strikes}<span class="t6 gold cut">${esc(c.title)}</span>${c.cost ? `<span class="t5 nowrap ${c.enough ? "cyan" : "red"}">${esc(c.cost)}</span>` : ""}</span>
-    ${c.text && reached(b).length < 3 ? `<span>${esc(c.text)}</span>` : ""}${forecasts(b)}</div></div>`;
+    ${c.text && reached(b).length < 3 ? `<span>${esc(c.text)}</span>` : ""}${forecasts(b)}${cured(more, b)}${partOf(b)}</div></div>`;
   }
   if (b.fighting) {
     const all = [
@@ -211,27 +245,24 @@ function middle(more: PS4More, b: BattleView, found: ReturnType<typeof watchFact
   const known = kindsOf(b).map((f) => {
     const seen = f.elements.filter((e) => e.level !== null);
     const weak = weakWords(f);
-    const say = weak.length
-      ? `<span class="gold">${esc(weak.join(", "))}</span>`
-      : `<span class="dim">${seen.length ? "none yet" : "?"}</span>`;
+    const say = weak.length ? `<span class="gold">${esc(weak.join(", "))}</span>` : `<span>${seen.length ? "none yet" : "?"}</span>`;
     return `<span><span class="red">${esc(f.name)}</span>: ${say}</span>`;
   });
   const weaknesses = `<div><span class="t5 gold">Weak points</span>${known.join("")}${
-    b.foes.every((f) => f.elements.every((e) => e.level === null))
-      ? `<span class="dim">Land each kind of attack to learn what it does.</span>`
-      : ""
+    b.foes.every((f) => f.elements.every((e) => e.level === null)) ? "<span>Land each kind of attack to learn what it does.</span>" : ""
   }</div>`;
+  if (more.combosBy !== "setting" && !shown.length) {
+    const open = more.combosBy === "tap";
+    return `<div class="box mid"><div class="halves">${weaknesses}<div>${tap(open)}${open ? "<span>None can be done now.</span>" : ""}</div></div></div>`;
+  }
   if (!shown.length) return `<div class="box mid">${weaknesses}</div>`;
-  return `<div class="box mid"><div class="halves">${weaknesses}
-  <div><span class="t5 ${ready.length ? "green" : "gold"}">${ready.length ? "Combinations" : "Next combination"}</span>${shown
-    .slice(0, 3)
+  return `<div class="box mid"><div class="halves${ready.length ? " tall" : ""}">${weaknesses}
+  <div>${more.combosBy === "tap" ? tap(true) : `<span class="t5 ${ready.length ? "green" : "gold"}">${ready.length ? "Combinations" : "Next combination"}</span>`}<div class="scroll">${shown
     .map(
       (x) =>
-        `<span class="line"><span class="nowrap">${esc(x.name)}</span>${shown.length > 1 ? x.parts.map((p) => face(more, p.id, 1)).join("") : ""}</span>`,
+        `<div class="${x.ready ? "green" : ""}">${esc(x.name)}${x.ordered ? ", in this order" : ""}</div><div class="who-does">${parts(more, x)}</div>`,
     )
-    .join(
-      "",
-    )}${shown.length === 1 ? parts(more, shown[0]!) : shown.length > 3 ? `<span class="dim">and ${shown.length - 3} more</span>` : ""}</div></div></div>`;
+    .join("")}</div></div></div></div>`;
 }
 
 function battleHtml(more: PS4More, b: BattleView, size: PanelSize, found: ReturnType<typeof watchFacts>): string {
@@ -269,14 +300,14 @@ function battleHtml(more: PS4More, b: BattleView, size: PanelSize, found: Return
 function effect(text: string): string {
   const [word] = text.split(" damage,");
   const picture = icon(word === "Efess" ? word : word!.toLowerCase(), 3);
-  return `<span class="line dim">${picture}<span>${esc(text.replace(" damage,", ","))}</span></span>`;
+  return `<span class="line">${picture}<span>${esc(text.replace(" damage,", ","))}</span></span>`;
 }
 
 /** Between battles: the combinations, those that can be done now first, then the nearest. */
 function combosHtml(more: PS4More): string {
   const ready = more.combos.filter((c) => c.ready).length;
   const card = (c: ComboLine) =>
-    `<div class="box combo${c.ready ? " ready" : ""}"><span class="cut t5 ${c.ready ? "green" : ""}">${esc(c.name)}</span>${effect(c.text)}${parts(more, c)}</div>`;
+    `<div class="box combo${c.ready ? " ready" : ""}"><span class="cut t5 ${c.ready ? "green" : ""}">${esc(c.name)}</span>${effect(c.text)}${c.ordered ? "<span>In this order:</span>" : ""}${parts(more, c)}</div>`;
   return `<div class="scroll"><div class="combos"><span class="wide">${
     ready ? `<span class="green">${ready} ready.</span> ` : ""
   }Give these commands in one round and they join into one attack.</span>${more.combos.map(card).join("")}</div></div>`;
@@ -286,8 +317,15 @@ export const ps4BattlePanel: PagePanel<PanelViews> = {
   id: "battle",
   title: "Battle",
   tabLabel: (views) => (views.more && !views.more.battle ? "Combos" : null),
-  draw(host, views, size) {
+  draw(host, views, size, tools) {
     const root = rootOf(host, "p4-battle", size, CSS);
+    if (!root.dataset.taps) {
+      root.dataset.taps = "1";
+      root.addEventListener("click", (e) => {
+        const b = (e.target as HTMLElement).closest<HTMLElement>("[data-combos]");
+        if (b) tools?.act({ combos: b.dataset.combos === "on" });
+      });
+    }
     const more = views.more;
     if (!more) return paint(root, UNKNOWN);
     const found = watchFacts(more.battle);

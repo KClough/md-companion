@@ -65,7 +65,10 @@ export function ringPieces(machine: { ram: Uint8Array; rom: Uint8Array }): RingP
     const piece = pieceOf(rom, st & 0xff || shared);
     if (!piece) continue;
     const ry = s16(rom, at + 2);
-    const shifted = ry - camY + 8;
+    // In an act that goes round from its foot to its top (least camera y negative) the nearer way counts.
+    let away = ry - camY;
+    if (s16(ram, 0xee18) < 0) away = ((((away - 112) % (wrap + 1)) + 1.5 * (wrap + 1)) % (wrap + 1)) - (wrap + 1) / 2 + 112;
+    const shifted = away + 8;
     const wrapped = shifted & wrap;
     const inWindow = at >= window && at < windowEnd;
     const built = inWindow && wrapped < 0xf0;

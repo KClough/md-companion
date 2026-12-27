@@ -14,7 +14,7 @@ import { lookFits } from "../../shared/panelstyle.ts";
 import { text } from "../companion/panelstyle.ts";
 import { TOEJAM_STYLE } from "../gamestyle.ts";
 import { game } from "../module.ts";
-import { goalLine } from "../pagepanels.ts";
+import { goalLine } from "../pages.ts";
 import { observer } from "../panels.ts";
 import type { StatusView } from "../status.ts";
 

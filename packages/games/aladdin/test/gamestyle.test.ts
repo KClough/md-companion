@@ -38,8 +38,8 @@ test("letters in the four golds on black, from where the ROM keeps them", () => 
   assert.match(look.accents ?? "", /^sand=#[0-9a-f]{6},bronze=#[0-9a-f]{6}$/);
   assert.equal(lookFits(look, text), true);
   const got = chars(look);
-  for (const c of ["A", "Z", "0", "9", "!", "?", ":", "-", "."]) assert.ok(got.has(c), c);
-  for (const c of ["#", "<", ">", "@"]) assert.ok(!got.has(c), c);
+  for (const c of ["A", "Z", "!", "?", ":", "-", "."]) assert.ok(got.has(c), c);
+  for (const c of ["0", "5", "9", "#", "<", ">", "@"]) assert.ok(!got.has(c), c);
   // A letter drawn in a colour outside the ramp is not this font; no gold line, no look.
   rom[FONT_AT + 0x21 * 32 + 8] = 0x90;
   assert.equal(readAladdinStyle(rom), null);
@@ -59,7 +59,7 @@ test("the real ROM: the letters the game copies at power-on, and the look sent i
   assert.ok(look, "a look from the ROM");
   assert.equal(look.back, "#000000");
   assert.ok(contrast(look.text, look.back) > 12);
-  assert.equal(chars(look).size, 0x3a - 4);
+  assert.equal(chars(look).size, 0x3a - 14);
 
   // The game's own copy in video memory matches the ROM, and its opening shows the same gold line.
   const m = new Genesis(rom, { render: false });

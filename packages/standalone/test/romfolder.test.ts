@@ -11,12 +11,13 @@ import {
   REPLACED_PREFIX,
   identifyPicked,
   keepPicked,
-  likelyExtras,
   readableTitle,
   removeGame,
+  storedGame,
   storedGames,
   titleFromFile,
 } from "../library.ts";
+import { likelyExtras } from "../../games/shown.ts";
 import { folderRows } from "../picker.ts";
 import { ROMS_FILE_PATH, ROMS_LIST_PATH, androidRomFolder, romFolderBridge } from "../androidroms.ts";
 import { bestPerTitle, chooseRom, dumpScore, titlePart } from "../../archive/choose.ts";
@@ -107,6 +108,13 @@ test("an added game is listed at the next start without its file being read, and
   await storedGames(first); // the page lists the games after adding, which marks them as looked at by this version
   assert.ok(await disk.get(ROM_SOURCES), "which file the game came from is on disk");
   assert.deepEqual(await disk.keys("rom/"), [], "the ROM itself is not copied into the saves");
+  const all = await first.files();
+  const names = async () => (await first.fresh(all)).map((f) => f.name);
+  assert.deepEqual(await names(), ["Alpha.gen"], "Add all leaves out the files already in the list");
+  // Read once and not in the list after it: a copy of a game that is there. Not offered again, until the file changes.
+  await first.sorting(async () => ({ read: all, said: null }));
+  assert.deepEqual(await names(), []);
+  assert.equal((await first.fresh(all.map((f) => ({ ...f, size: f.size + 1 })))).length, 1);
 
   // The next start: a new store over the same disk.
   const again = fakeFolder(folder.files);
@@ -119,6 +127,12 @@ test("an added game is listed at the next start without its file being read, and
   assert.deepEqual(again.reads, [], "the list is made without opening a ROM");
   const rom = await store.get(games[0].copies![0].rom);
   assert.deepEqual(rom?.bytes, beta());
+  // The game's page reads only its record and its file, not the list. Without the file it gives null.
+  const played = fakeFolder(folder.files);
+  const start = await storedGame(folderRoms(disk, played.api), games[0].id, 0);
+  assert.deepEqual([start?.game, start?.romKey], [games[0], games[0].copies![0].rom]);
+  assert.deepEqual([played.lists(), played.reads], [0, ["Sub/Beta.gen"]]);
+  assert.equal(await storedGame(folderRoms(disk, fakeFolder({}).api), games[0].id, 0), null);
   assert.deepEqual(again.reads, ["Sub/Beta.gen"], "only the game played is read");
   await store.get(games[0].copies![0].rom);
   assert.equal(again.reads.length, 1, "and it is read once");

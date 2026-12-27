@@ -232,12 +232,13 @@ export function structuresBuilt(ram: Uint8Array, house: number): number {
  * names (+$1C) already built, a campaign at least its own (+$1A) less one, the house among those it
  * allows (+$32), and the yard upgraded to its level (+$21); a few types are never offered, or only
  * to some houses, and the large slab always is. A yard being upgraded offers slabs and walls only;
- * the palace and the starport go once the house's extra record says so.
+ * the palace and the starport go once the house's extra record says so. `also`: structures counted
+ * as built too, one bit a type.
  */
-export function yardBuildable(ram: Uint8Array, rom: Uint8Array, cat: Catalogue, at: number): number {
+export function yardBuildable(ram: Uint8Array, rom: Uint8Array, cat: Catalogue, at: number, also = 0): number {
   const house = ram[at + 8];
   const player = w16(ram, PLAYER_HOUSE);
-  const built = structuresBuilt(ram, house);
+  const built = structuresBuilt(ram, house) | also;
   const campaign = s16(ram, CAMPAIGN);
   let mask = 0;
   for (let t = 0; t < STRUCTURE_TYPES; t++) {
@@ -306,6 +307,21 @@ export function playerFactories(ram: Uint8Array, rom: Uint8Array, cat: Catalogue
     });
   }
   return out;
+}
+
+/** What each structure would add to the yard's list once it stands: names by structure type. Reads only. */
+export function yardOpens(ram: Uint8Array, rom: Uint8Array, cat: Catalogue): string[][] {
+  const player = w16(ram, PLAYER_HOUSE);
+  for (let n = 0; n < BUILDING_COUNT; n++) {
+    const at = BUILDINGS + n * BUILDING_BYTES;
+    if (ram[at + 4] === 0 || ram[at + 8] !== player || ram[at + 2] !== YARD) continue;
+    const now = yardBuildable(ram, rom, cat, at);
+    return cat.structures.map((_, t) => {
+      const more = yardBuildable(ram, rom, cat, at, 1 << t) & ~now;
+      return cat.structures.filter((_s, i) => i !== t && more & (1 << i)).map((s) => s.name);
+    });
+  }
+  return [];
 }
 
 const DIR = { Up: buttonMask("Up"), Down: buttonMask("Down"), Left: buttonMask("Left"), Right: buttonMask("Right") };

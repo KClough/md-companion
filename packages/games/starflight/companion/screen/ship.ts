@@ -3,25 +3,29 @@
 // what they have left and how we stand, with a switch to Bridge orders.
 
 import { SYSTEM_NAMES } from "../../core/ram/combat.ts";
+import type { Combat } from "../../core/ram/combat.ts";
 import { ELEMENT_NAMES } from "../../core/ram/trade.ts";
 import { FUEL_ELEMENT, SKILLS } from "../../core/ram/map-rev01.ts";
 import { reachOneWay } from "../../core/session/planner.ts";
 import { esc, nameOf, planRule, textOf } from "../html.ts";
 import { ui } from "../panelstate.ts";
 import { bridgeHtml, paintBridge } from "./bridge.ts";
-import { bar, screenPanel, type Scene } from "./engine.ts";
+import { choiceHtml, lookedAt, openRows } from "./choice.ts";
+import { bar, button, screenPanel, type Scene } from "./engine.ts";
 import { onTap } from "./taps.ts";
-import { INK, money, moment, orePlanets, place } from "./facts.ts";
+import { INK, goalLine, money, moment, orePlanets, place, strands } from "./facts.ts";
 import { penFor } from "./galaxy.ts";
 import { pic, wholeScale } from "./pictures.ts";
 import { shipFromAbove, sky } from "./scenery.ts";
 import { st } from "./state.ts";
 
-type Page = "ship" | "hold" | "crew";
+type Page = "choice" | "ship" | "hold" | "crew";
 
-/** The page that suits the room the player is in. */
+/** The page that suits the room the player is in: at a choice, what it would change. */
 export function shipPage(s: Scene): Page {
-  if (st.ship) return st.ship;
+  const choice = !!s.v.state?.choice;
+  if (st.ship && (choice || st.ship !== "choice")) return st.ship;
+  if (choice) return "choice";
   const screen = s.v.state?.location.screen;
   return screen === "starport.tradeDepot" || s.v.state?.location.class === "surface"
     ? "hold"
@@ -30,11 +34,11 @@ export function shipPage(s: Scene): Page {
       : "ship";
 }
 
-const tabs = (now: Page): string =>
-  `<div class="row acts tabs">${(["ship", "hold", "crew"] as const)
+const tabs = (now: Page, choice: boolean): string =>
+  `<div class="row acts tabs">${([...(choice ? (["choice"] as const) : []), "ship", "hold", "crew"] as const)
     .map(
       (p) =>
-        `<button type="button" class="b grow${p === now ? " on" : ""}" data-do="shipPage" data-page="${p}" aria-pressed="${p === now}">${p[0].toUpperCase()}${p.slice(1)}</button>`,
+        `<button type="button" class="b grow${p === now ? " on" : ""}" data-do="shipPage" data-page="${p}" aria-pressed="${p === now}">${p === "choice" ? "Compare" : `${p[0].toUpperCase()}${p.slice(1)}`}</button>`,
     )
     .join("")}</div>`;
 
@@ -52,13 +56,13 @@ function shape(list: number[]): string {
 function shipHtml(s: Scene): string {
   const { v } = s,
     x = v.state!.ship!,
-    fitted = (n: number, word = "Class") => (n ? `${word} ${n}` : "None");
+    fitted = (n: number) => (n ? `Class ${n}` : "None");
   const facts: [string, string][] = [
     ["MU", money(x.balance)],
     ["Engines", fitted(x.engineClass)],
     ["Shields", fitted(x.shieldClass)],
     ["Armor", fitted(x.armorClass)],
-    ["Weapons", fitted(x.weaponId, "Type")],
+    ["Weapons", x.weapons?.join(", ") || (x.weaponId ? "Fitted" : "None")],
     ["Cargo pods", String(x.cargoPods)],
     ["Mass", `${x.massTons} tons`],
     ["Acceleration", String(x.acceleration)],
@@ -179,7 +183,25 @@ function crewHtml(s: Scene): string {
   );
 }
 
-function fightHtml(s: Scene): string {
+/** The gun in use against the ship ahead: what it still takes, large, and what the gun does. */
+function gunHtml(v: Scene["v"], c: Combat): string {
+  const a = c.aim;
+  if (!a) return "";
+  const warn = a.warn
+    ? `<b class="h bad">${esc(a.warn)}</b><span>The same fuel flies the ship home.</span>`
+    : strands(v, a.takes)
+      ? `<b class="h bad">Winning takes the fuel you need to fly home</b>`
+      : "";
+  const many = c.enemies.length > 1 && a.more ? ` <span class="dim">Ship ${a.ship + 1}</span>` : "";
+  return (
+    `<div class="card gun" data-key="gun"><div class="row"><b class="h grow lead">${esc(a.gun)}</b>${many}</div>${warn}` +
+    `${a.more ? `<div class="row"><b class="f">${a.more}</b><b class="h">${a.unit}</b></div>` : ""}` +
+    `${a.says ? `<b class="${a.more ? "" : "h "}${a.ink}">${esc(a.says)}</b>` : ""}${a.better ? `<b class="ok">${esc(a.better)}</b>` : ""}` +
+    `${[a.damage, a.fuel].map((t) => (t ? `<span class="dim">${esc(t)}</span>` : "")).join("")}</div>`
+  );
+}
+
+export function fightHtml(s: Scene): string {
   const { v } = s,
     c = v.state!.combat!;
   const lines = v.campaign.journal.slice(-2) as unknown as { text?: string }[];
@@ -194,20 +216,21 @@ function fightHtml(s: Scene): string {
   const figures = (list: [name: string, value: string | number, ink: string][]) =>
     `<div class="three">${list.map(([name, value, ink]) => `<div class="fig"><b class="h ${ink}">${value}</b><span class="dim">${name}</span></div>`).join("")}</div>`;
   return (
-    `<div class="split" data-key="fight"><div class="stage column"><div class="stage radar"><canvas class="own" data-view="radar"></canvas></div>${systems(c.systems, "only-small")}</div>` +
-    `<div class="side"><div class="card"><div class="row">${pic(s, "ship4", "starport", wholeScale(s, 8, 32))}<b class="h">Us</b></div>` +
+    `<div class="split" data-key="fight"><div class="stage column"><div class="stage radar"><canvas class="own" data-view="radar"></canvas></div>` +
+    `<div class="card"><div class="row only-small">${pic(s, "ship4", "starport", wholeScale(s, 8, 32))}<b class="h grow">Us</b><span class="${hurt ? (hurt > 40 ? "bad" : "lead") : "ok"}">Damage ${hurt}%</span></div>` +
     figures([
       ["Shields", c.shieldsRaised ? c.shields : "Down", c.shieldsRaised && c.shields ? "ok" : "bad"],
       ["Armor", c.armor, c.armor ? "ok" : "bad"],
-      ["Damage", `${hurt}%`, hurt ? (hurt > 40 ? "bad" : "lead") : "ok"],
+      ["Fuel", v.state!.ship ? v.state!.ship.fuel.toFixed(1) : "", v.state!.ship && v.state!.ship.fuel < 5 ? "bad" : ""],
     ]) +
-    `</div><div class="card"><div class="row">${pic(s, `alien${c.look}-0`, "alien", wholeScale(s, 8, 32))}<b class="h">Them</b></div>` +
+    `</div>${systems(c.systems, "only-small")}</div><div class="side">${gunHtml(v, c)}` +
+    `<div class="scroll gap" data-key="enemies"><div class="card"><div class="row">${pic(s, `alien${c.look}-0`, "alien", wholeScale(s, 8, 32))}<b class="h">Them</b></div>` +
     figures([
       ["Shields", c.enemyShieldsRaised ? "Up" : "Down", c.enemyShieldsRaised ? "bad" : "ok"],
       ["Guns", c.enemyWeaponsArmed ? "Armed" : "Off", c.enemyWeaponsArmed ? "bad" : "ok"],
       ["Ships", c.enemies.filter((e) => !e.destroyed).length, ""],
     ]) +
-    `</div><div class="scroll gap" data-key="enemies">${c.enemies.map(enemy).join("") || "<p>No ships left.</p>"}<div class="card only-big">${systems(c.systems, "one")}</div>` +
+    `</div>${c.enemies.map(enemy).join("") || "<p>No ships left.</p>"}<div class="card only-big">${systems(c.systems, "one")}</div>` +
     (c.enemyWeaponsArmed || !lines.length
       ? ""
       : `<div class="label">Last said</div><div class="card">${esc(say(lines.map((l) => l.text ?? "").join(" ")))}</div>`) +
@@ -269,8 +292,18 @@ function drawHangar(canvas: HTMLCanvasElement, s: Scene): void {
 
 export function shipPanelHtml(s: Scene): string {
   if (!s.v.state?.ship) return `<p class="dim">The ship, its hold and its crew show here once a game is under way.</p>`;
-  const page = shipPage(s);
-  return tabs(page) + { ship: shipHtml, hold: holdHtml, crew: crewHtml }[page](s);
+  const page = shipPage(s),
+    choice = s.v.state.choice;
+  const line = goalLine(s.v, s.art);
+  if (page === "choice") {
+    // The part on show already says what it leaves or lacks: only what is more than that.
+    const same = choice!.options[lookedAt(choice!)].goal === s.v.goal?.id;
+    return choiceHtml(choice!, s.v.goal?.id, same ? line.split(". ").slice(1).join(". ") : line);
+  }
+  const goal = line
+    ? `<div class="card row goal" data-key="goal"><span class="grow">${esc(line)}</span>${button("Drop", "buyGoal", { buy: "" })}</div>`
+    : "";
+  return tabs(page, !!choice) + goal + { ship: shipHtml, hold: holdHtml, crew: crewHtml }[page](s);
 }
 
 // Keep the ship's regular pages available from Menu even during combat.
@@ -280,6 +313,7 @@ export const fightScreen = screenPanel({
   html: (s) => (st.fightOrders ? bridgeHtml(s) : moment(s.v) === "meeting" ? fightHtml(s) : shipPanelHtml(s)),
   after(el, s) {
     if (st.fightOrders) return paintBridge(el, s);
+    openRows(el);
     const radar = el.querySelector<HTMLCanvasElement>('canvas[data-view="radar"]');
     if (radar) drawRadar(radar, s);
   },
@@ -289,6 +323,7 @@ export const shipScreen = screenPanel({
   title: "Ship",
   html: shipPanelHtml,
   after(el, s) {
+    openRows(el);
     const hangar = el.querySelector<HTMLCanvasElement>('canvas[data-view="hangar"]');
     if (hangar) drawHangar(hangar, s);
   },

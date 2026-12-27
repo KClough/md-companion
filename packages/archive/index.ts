@@ -9,10 +9,10 @@
 // ZIP is read by zip.ts, 7z by sevenzip.ts.
 
 import { dumpScore } from "./choose.ts";
-import { SevenZipLimitError, list7z, unpack7zEach, unpack7zEntries, unpack7zEntry } from "./sevenzip.ts";
+import { SevenZipLimitError, list7z, sevenZipNamesOf, unpack7zEach, unpack7zEntries, unpack7zEntry, unpack7zSteps } from "./sevenzip.ts";
 import { ArchiveError } from "./types.ts";
 import type { ArchiveEntry, InflateRaw, InflateRawSync } from "./types.ts";
-import { inflateRawWeb, listZip, unzipEntry, unzipEntrySync } from "./zip.ts";
+import { inflateRawWeb, listZip, unzipEntry, unzipEntrySync, zipNamesOf } from "./zip.ts";
 
 export { ArchiveError } from "./types.ts";
 export type { ArchiveEntry } from "./types.ts";
@@ -198,7 +198,43 @@ export async function romsFromArchive(bytes: Uint8Array, name: string, deps: Arc
   throw new ArchiveError("This is not a .zip or .7z archive.");
 }
 
-/** The same, at once (for the PC server's folder scan, with node.ts's inflateRawNodeSync). */
+/**
+ * The files of one of these sizes in a ROM file: the file itself when it is no archive. `pause` is
+ * waited for between the parts of the work, so the page can answer the player. A file that cannot
+ * be unpacked is left out; throws when the archive cannot be read. With `crc`, only the file whose contents have that
+ * CRC-32, if the archive's list names one.
+ */
+export async function filesOfSize(
+  bytes: Uint8Array,
+  name: string,
+  sizes: number[],
+  pause: () => Promise<void>,
+  crc?: number,
+): Promise<Uint8Array[]> {
+  const kind = archiveKind(bytes, name);
+  if (!kind) return [bytes];
+  const files = (kind === "zip" ? listZip(bytes) : list7z(bytes)).filter((f) => sizes.includes(f.size)).map((f) => f.name);
+  const same = crc === undefined ? [] : kind === "zip" ? zipNamesOf(bytes, crc) : sevenZipNamesOf(bytes, crc);
+  const exact = files.find((f) => same.includes(f));
+  const names = exact === undefined ? files : [exact];
+  if (kind === "zip") {
+    const out: Uint8Array[] = [];
+    for (const inner of names) {
+      const file = await unzipEntry(bytes, inner).catch(() => null);
+      if (file) out.push(file);
+      await pause();
+    }
+    return out;
+  }
+  const work = unpack7zSteps(bytes, names);
+  for (;;) {
+    const step = work.next();
+    if (step.done) return step.value.filter((f): f is Uint8Array => f instanceof Uint8Array);
+    await pause();
+  }
+}
+
+/** The same as romsFromArchive, at once (for the PC server's folder scan, with node.ts's inflateRawNodeSync). */
 export function romsFromArchiveSync(bytes: Uint8Array, name: string, deps: ArchiveDepsSync): ArchiveRoms {
   const kind = archiveKind(bytes, name);
   if (kind === "zip") {

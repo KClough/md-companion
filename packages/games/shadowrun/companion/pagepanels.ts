@@ -8,7 +8,7 @@
 // The map zooms and drags with the shared controller (shared/mapzoom.ts: +, -, a pinch, the wheel, a
 // drag, Centre).
 
-import type { PagePanel, PagePanels, PanelSize } from "../../../companion-kit/src/pagepanels.ts";
+import type { PagePanel, PagePanels, PanelSize, PanelTools } from "../../../companion-kit/src/pagepanels.ts";
 import { OWN_DRAG_ATTR } from "../../../companion-kit/src/pagepanels.ts";
 import { attachZoom } from "../../shared/mapzoom.ts";
 import { snapToParty, type SnapToParty } from "../../shared/snaptoparty.ts";
@@ -21,7 +21,7 @@ import { inMatrix, matrix, people, stock } from "./context.ts";
 import { TERMINAL_STYLE, present, roster, hiring, div, price, line, ammo, photo } from "./terminal.ts";
 import { SHADOWRUN_PANEL_STYLE } from "./panelstyle.ts";
 import { AreaTracker, panelViews, seenCells } from "../panels.ts";
-import type { PanelViews } from "../panels.ts";
+import type { AreaMapView, PanelViews } from "../panels.ts";
 import { NO_RUN, RunLog } from "../runs.ts";
 import { Notebook } from "../notebook.ts";
 import { GoalTracker, NO_GOALS, parseGoalAction } from "../goals.ts";
@@ -41,6 +41,11 @@ export const KEPT_LOG = "runs.json";
 export const KEPT_NOTEBOOK = "notebook.json";
 /** Manual goal ticks and revealed hints in the game's storage (one record for the game). */
 export const KEPT_GOALS = "goals.json";
+/**
+ * The file in the game's storage that holds the area's picture: its stamp, a newline, then the text. It is far too
+ * long to send with every view, and it changes only with the area.
+ */
+export const AREA_PICTURE = "areapicture.bin";
 /** How long the quiet "New goal" strip stays lit after a goal turns active. */
 const GOAL_NOTE_MS = 60_000;
 
@@ -69,6 +74,7 @@ interface MapState {
   showGoals?: () => void;
   cardHeight: number;
   size: PanelSize | null;
+  tools?: PanelTools;
   /** The header row above the map, measured when drawn. */
   head: HTMLElement;
   /** A new street starts on the neighbourhood. Interiors use the fit. */
@@ -159,6 +165,36 @@ function street(s: MapState, room: { width: number; height: number }): void {
   else if (rounds) info.append(div("sr-note", rounds));
   side.replaceChildren(info);
 }
+/** The area picture last made or read on this page. */
+let areaPicture: { stamp: string; text: string } | null = null;
+/** The stamp being looked for in the storage, or "". */
+let looking = "";
+
+/** The view's picture: its own if it has one, else this page's copy, else read from the storage, with a redraw once it is read. */
+function pictureText(v: AreaMapView, tools: PanelTools | undefined): string {
+  if (v.picture || !v.on) return v.picture;
+  if (areaPicture?.stamp === v.stamp) return areaPicture.text;
+  const store = tools?.store;
+  if (store && looking !== v.stamp) {
+    const stamp = (looking = v.stamp);
+    const look = async (left: number): Promise<void> => {
+      const bytes = await store.get(AREA_PICTURE).catch(() => null);
+      if (looking !== stamp) return;
+      const text = bytes ? new TextDecoder().decode(bytes) : "";
+      if (text.startsWith(`${stamp}\n`)) {
+        looking = "";
+        areaPicture = { stamp, text: text.slice(stamp.length + 1) };
+        tools?.redraw();
+      } else if (left)
+        setTimeout(() => void look(left - 1), 100); // the write is still on its way
+      else looking = ""; // not there: the next draw asks again
+    };
+    void look(30);
+  }
+  // The same area with a new stamp: its previous picture is shown until the new one has been read.
+  return areaPicture?.stamp.startsWith(`${v.area}:`) ? areaPicture.text : "";
+}
+
 function render(s: MapState): void {
   if (!s.views || !s.size) return;
   const v = s.views.map;
@@ -225,7 +261,8 @@ function render(s: MapState): void {
   if (s.local && v.on && v.area >= 0 && v.area <= 6) s.zoom = home;
   const now = planNow(s);
   if (now && !now.plan.zoomed) s.zoom = null;
-  s.where.textContent = drawAreaMap(s.canvas, v, room.width - s.sideWidth, room.height, s.size.mm * 2.5, s.zoom, s.size.mm * 3.6);
+  const map = { ...v, picture: pictureText(v, s.tools) };
+  s.where.textContent = drawAreaMap(s.canvas, map, room.width - s.sideWidth, room.height, s.size.mm * 2.5, s.zoom, s.size.mm * 3.6);
   s.canvas.style.display = v.on ? "" : "none";
   s.out.disabled = !now?.plan.zoomed;
   s.in.disabled = !now || now.plan.samples * now.plan.scale >= ZOOM_MAX_CELL;
@@ -337,6 +374,7 @@ export const mapPanel: PagePanel<Pick<PanelViews, "map"> & Partial<PanelViews>> 
     const s = made && root.contains(made.canvas) ? made : buildMap(root);
     s.views = views;
     s.size = size;
+    s.tools = tools;
     s.fresh.act = tools ? () => tools.act({ forget: true }) : undefined;
     s.showGoals = tools ? () => tools.show("goals") : undefined;
     s.fresh.hidden = !tools || !views.map.on;
@@ -474,6 +512,7 @@ export const shopsPanel: PagePanel<Pick<PanelViews, "shops"> & Partial<PanelView
   id: "shops",
   title: "Shops",
   draw(root, views, size) {
+    if (views.guide?.drawing && root.querySelector(".sr-deck")) return;
     const draw = (force: boolean) => {
       if (views.shops.on && views.shops.shops.length) {
         if (
@@ -484,6 +523,7 @@ export const shopsPanel: PagePanel<Pick<PanelViews, "shops"> & Partial<PanelView
               views.shops.here,
               views.shops.negotiation,
               views.guide?.counter,
+              views.guide?.offer,
               views.guide?.selected,
               views.display,
               views.party?.[0]?.nuyen,
@@ -611,6 +651,11 @@ export const pagePanels: PagePanels<PanelViews> = {
     let goalsVersion = goals.version;
     let gameStyle: GameStyleView | null = null;
     let display: Readout | undefined;
+    /**
+     * The stamp of the area picture last stored. Null without a storage or once a write has failed: the picture then
+     * travels in the views.
+     */
+    let stored: string | null = setup.store ? "" : null;
     return {
       observe(ram, frame) {
         const views = panelViews(tracker, ram, log, book, goals, frame);
@@ -630,6 +675,15 @@ export const pagePanels: PagePanels<PanelViews> = {
         if (tracker.explored.version !== version) {
           version = tracker.explored.version;
           setup.keep(KEPT, tracker.record());
+        }
+        if (stored !== null && views.map.on) {
+          const { stamp, picture: text } = views.map;
+          if (stored !== stamp) {
+            stored = stamp;
+            areaPicture = { stamp, text };
+            void setup.store!.set(AREA_PICTURE, new TextEncoder().encode(`${stamp}\n${text}`)).catch(() => (stored = null));
+          }
+          views.map.picture = "";
         }
         if (display && views.guide?.screen === display.screen) views.display = display;
         return gameStyle ? { ...views, gameStyle } : views;

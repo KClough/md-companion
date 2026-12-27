@@ -1,0 +1,76 @@
+// SPDX-License-Identifier: GPL-3.0-only
+
+/// By the number the game's table gives; from 27 on the ones under a roof (their number and 25).
+pub static OUTSIDE: &[&str] = &[
+    "",
+    "",
+    "Tambry",
+    "Vermillion Manor",
+    "Mountains of Frost",
+    "Plain of Grief",
+    "Marheim",
+    "Witch's Castle",
+    "Graveyard",
+    "Stone Ring",
+    "Watchtower",
+    "Great Bog",
+    "Crystal Palace",
+    "Pixle Grove",
+    "Citadel of Doom",
+    "Burning Waste",
+    "Oasis",
+    "Azal",
+    "Fort",
+    "Small Keep",
+    "Old Castle",
+    "Log Cabin",
+    "Dark Tower",
+    "Lone Cabin",
+    "Tombs of Hemsath",
+    "Forbidden Keep",
+    "Hillside Cave",
+];
+pub static INSIDE: &[&str] = &[
+    "Indoors",
+    "Indoors",
+    "Small Chamber",
+    "Large Chamber",
+    "Long Passage",
+    "Twisting Tunnel",
+    "Fork in the Tunnel",
+    "In the Keep",
+    "In the Castle",
+    "King Mar's Castle",
+    "Temple Sanctuary",
+    "Spirit Plane",
+    "Large Room",
+    "Octagonal Room",
+    "Stone Corridor",
+    "Stone Maze",
+    "Small Building",
+    "Indoors",
+    "Tavern",
+    "Inn",
+    "Crypt",
+    "Cabin",
+    "Behind the Door",
+    "Priest's Chamber",
+];
+/// The stone rings by square, with the names the game gives them as places to travel to.
+pub static RINGS: &[(i32, i32, &str)] = &[
+    (0x36, 0x2b, "North of the Lake"),
+    (0x47, 0x4d, "Valley near Marheim"),
+    (0x4e, 0x66, "Southern Rivers"),
+    (0x42, 0x79, "Southern Coast"),
+    (0x0c, 0x55, "The Burning Waste"),
+    (0x4f, 0x28, "West of Grimwood"),
+    (0x6b, 0x26, "East of Grimwood"),
+    (0x49, 0x15, "Isle of Sorcery"),
+    (0x0c, 0x1a, "Mountains of Frost"),
+    (0x1a, 0x35, "West of Great Bog"),
+    (0x54, 0x3c, "East of Tambry"),
+];
+pub const STONE_RING: i32 = 9;
+/// Wide stretches of land: their name goes where the player came in, not to a middle still unseen.
+pub const WIDE: i32 = 24;
+pub static NEAR: &[[i32; 2]] = &[[-1, -1], [0, -1], [1, -1], [-1, 0], [1, 0], [-1, 1], [0, 1], [1, 1]];

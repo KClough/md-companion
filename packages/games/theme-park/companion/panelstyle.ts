@@ -13,6 +13,8 @@ export const text: PanelStyleText = {
   small: [".tp-board p", ".tp-key", ".tp-key *", ".tp-board.tp-small", ".tp-board.tp-small *"],
   muted: [".tp-row span", ".tp-board p"],
   buttons: [],
+  // Its 1 is narrow: close in every line.
+  digitColumns: [],
   accept: TP_STYLE.accept,
   extraCss: (on, surface) => `
  ${on} .tp-board {color:var(--gs-text);font-family:var(--gs-font),system-ui,sans-serif;line-height:1.25}
@@ -21,6 +23,8 @@ export const text: PanelStyleText = {
  ${on} .tp-board h3, ${on} .tp-row b, ${on} .tp-key strong {color:var(--gs-text);font-weight:normal}
  ${on} .tp-row {border-color:#ffffff40;padding:.12em .1em}
  ${on} .tp-board button {background:var(--gs-back);color:var(--gs-text);border:2px solid var(--gs-text);border-radius:0;min-height:calc(var(--mm) * 12)}
+ ${on} .tp-board .tg-tabs button {min-height:calc(var(--mm) * 9)}
+ ${on} .tp-board .tg-tabs button[aria-pressed=true], ${on} .tg-line.tg-on {background:var(--gs-text);color:var(--gs-back)}
  ${on} .tp-plot {background:var(--gs-back)}
  `,
 };

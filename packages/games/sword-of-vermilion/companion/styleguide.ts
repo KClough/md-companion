@@ -19,12 +19,12 @@ export const STYLE_GUIDE: StyleGuideData = {
   ],
   roles: {
     body: { scale: "body", where: "Party rows, equipment and travel hints", sample: [["Check equipment before leaving."]] },
-    small: { scale: "small", where: "Key and heading above the map", sample: [["Green entrance / Blue exit"]] },
+    small: { scale: "body", where: "Key and heading above the map", sample: [["Green entrance / Blue exit"]] },
     heading: { scale: "head", where: "Party title", sample: [["Party"]] },
     figures: { scale: "body", where: "Party health, magic and experience", sample: [["HP 24 / 33"]] },
     tab: { scale: "body", where: "Panel names", sample: [["Overworld"]] },
     button: { scale: "body", where: "Zoom and centre", sample: [["Centre"]] },
-    map: { scale: "small", where: "Map position", sample: [["18 squares seen, facing east"]] },
+    map: { scale: "body", where: "Names and signs on the map", sample: [["Facing east"]] },
   },
   meanings: { text: "White menu letters", back: "Blue menu background", screen: "Black around windows", window: "Travel hint background" },
 };

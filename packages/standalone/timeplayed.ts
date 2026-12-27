@@ -5,11 +5,13 @@
 // goes away, so a force quit loses at most that much and never adds time.
 
 export const PLAYED_KEY = "psc.timePlayed";
+/** When each game was last started from the list (a JSON map of game id to milliseconds): the list's order "Recently played". */
+export const PLAYED_AT_KEY = "psc.playedAt";
 const SAVE_EVERY_MS = 30_000;
 // A gap longer than this between two checks (the page frozen, the clock jumped) counts as this much, not the whole gap.
 const MAX_GAP_MS = 60_000;
 
-/** The totals in seconds by game id; anything unreadable is left out. */
+/** The totals in seconds by game id (or the times of PLAYED_AT_KEY); anything unreadable is left out. */
 export function parsePlayed(text: string | null): Record<string, number> {
   const out: Record<string, number> = {};
   try {
@@ -22,7 +24,7 @@ export function parsePlayed(text: string | null): Record<string, number> {
   return out;
 }
 
-/** An import never lowers a total: the larger of the two for each game. */
+/** An import never lowers a total, nor a time of last play: the larger of the two for each game. */
 export function mergePlayed(have: string | null, incoming: string): string {
   const out = parsePlayed(have);
   for (const [id, s] of Object.entries(parsePlayed(incoming))) out[id] = Math.max(out[id] ?? 0, s);

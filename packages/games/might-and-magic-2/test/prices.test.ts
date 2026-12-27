@@ -12,7 +12,7 @@ import { SERVICES } from "../places.ts";
 import { PARTY, partyView } from "../panels.ts";
 
 const found = findGames().find((g) => g.known.game.id === "might-and-magic-2");
-const T: PriceTables = { scale: [1, 5, 2, 3, 2], donation: [100, 500, 200, 300, 200] };
+const T: PriceTables = { scale: [1, 5, 2, 3, 2], donation: [100, 500, 200, 300, 200], divide: [], hits: [], need: [], learns: [] };
 const member = (over: Partial<ReturnType<typeof partyView>[number]> = {}) =>
   ({
     name: "Ana",
@@ -81,7 +81,7 @@ test("a ROM in the library gives the tables the routines use, and the donations 
   skip: found ? false : "no Might and Magic ROM found",
 }, () => {
   const t = readPriceTables(new Uint8Array(readFileSync(found!.path)));
-  assert.deepEqual(t, T);
+  assert.deepEqual([t!.scale, t!.donation], [T.scale, T.donation]);
   for (let area = 0; area < 5; area++) {
     const temple = SERVICES.find((s) => s.area === area && s.kind === "temple");
     assert.ok(temple?.what.includes(`a donation of ${t!.donation[area]};`), `town ${area}'s donation agrees with the board`);

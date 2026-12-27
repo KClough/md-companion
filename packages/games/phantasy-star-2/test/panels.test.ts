@@ -94,12 +94,12 @@ test("the floor is drawn by the shared map panel: a stair a way out, a chest a r
   assert.equal(v.area.width, 10);
   assert.deepEqual(v.area.party, { x: 0, y: 0, facing: 0 }, "facing down");
   assert.deepEqual(v.area.places, [{ x: 2, y: 0, to: -1 }]);
-  assert.equal(v.areaTitle, "Map 23");
+  assert.equal(v.areaTitle, "Shure 1F");
   assert.equal(floorArea({ on: true, map: 1, width: 2, height: 1, cells: "12", party: null, chests: [], stairs: [[1, 0]] }).cells, "13");
   const town = dungeonRam();
   word(town, MAP_INDEX, 4);
   const t = panelViews()(town);
-  assert.equal(t.areaTitle, "Map 4");
+  assert.equal(t.areaTitle, "Paseo");
   assert.equal(t.area.on, true);
   assert.deepEqual(t.spot?.party, { x: 24, y: 24, angle: 90 }, "the leader's cell centre, facing down");
 });
@@ -109,7 +109,7 @@ test("the page host posts the same floor the Node host serves", async () => {
   assert.ok(ps2.pagePanels?.observe);
   assert.deepEqual(
     ps2.pagePanels.panels.map((p) => p.id),
-    ["map", "party"],
+    ["map", "party", "guide"],
   );
   const posted: PanelMessage[] = [];
   const store = { get: async () => null, set: async () => {}, keys: async () => [] };

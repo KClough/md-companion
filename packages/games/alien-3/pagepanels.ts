@@ -251,9 +251,10 @@ const map: PagePanel<Views> = {
   },
 };
 export const pagePanels: PagePanels<Views> = {
-  oneScreenTabs: { inset: 104 },
+  // The tracker's screen is in the wide view's top right corner and the energy bar in the bottom right one.
+  oneScreenTabs: { clear: { top: 48, bottom: 41 } },
   style: look.css + style,
-  observe: (c) => observer(c.store),
+  observe: (c) => observer(c.store, c.rom),
   panels: [map, status].map((p) => look.wrap(p)),
   dress: (p) => look.wrap(p),
   displaySettings: [look.display],

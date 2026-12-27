@@ -36,6 +36,8 @@ const sample = (over: Partial<SecondSample> = {}): SecondSample => ({
   worstMs: 9,
   frame: 600,
   place: "",
+  pictures: { lengthMs: 1000, ticks: 60, game: 60, shown: 60, held: 0, skipped: 0, skippedLong: 0, longestGap: 17 },
+  even: false,
   stood: false,
   ...over,
 });
@@ -48,6 +50,18 @@ test("a bucket gives mean and worst frames per second, and ms per frame split th
   const text = r.text([]);
   // 100 frames in 2 s: 50.0 fps, worst second 40; 800 ms / 100 frames = 8.00; 50 ms / 100 draws = 0.50; 10 ms / 3 timed = 3.33.
   assert.match(text, /^2 \| 50\.0 \/ 40 \| 8\.00, 0\.50, 3\.33 \| 30\.0 \| Sonic \| fill \| zoom 2 \| 640 x 360$/m);
+});
+
+test("rates are divided by the real length of the second, and skipped pictures are split by the gap before them", () => {
+  const r = new TestReport(clock().now);
+  const pictures = { lengthMs: 1016, ticks: 60, game: 61, shown: 59, held: 1, skipped: 1, skippedLong: 1, longestGap: 33.4 };
+  r.second(sample({ frames: 61, pictures }));
+  r.second(sample({ frames: 61, pictures, even: true }));
+  const text = r.text([]);
+  // 61 frames in 1.016 s: 60.0 a second; 60 refreshes: 59.1; 59 pictures: 58.1.
+  assert.match(text, /^1 \| 60\.0 \/ 60 \|.*640 x 360$/m);
+  assert.match(text, /^1 \| 60\.0 \/ 60 \|.*640 x 360 \| even scrolling$/m);
+  assert.equal(text.split("\n").filter((l) => l === "59.1 | 58.1 | 1 | 1, 1 | 33").length, 2);
 });
 
 test("different settings make different buckets, and past the cap they are counted together", () => {
@@ -151,6 +165,24 @@ test("folder paths are cut to the file name", () => {
     scrubPaths("at https://appassets.androidplatform.net/player.ts:1:2"),
     "at https://appassets.androidplatform.net/player.ts:1:2",
   );
+  // Folders the list of known places never had, and names with spaces: nobody's name is left.
+  const win = (...parts: string[]) => parts.join("\\");
+  for (const [line, want] of [
+    ["at /media/anna/x/a.js:3:9", "at …/a.js:3:9"],
+    ["at f (/run/media/anna/My Games/a.js:3:9)", "at f (…/a.js:3:9)"],
+    [`open '${win("C:", "Users", "Anna Example", "a.js")}' failed`, "open '…/a.js' failed"],
+    [win("C:", "Users", "Anna Example"), "…"],
+    [`could not open ${win("C:", "Users", "Anna Example")} in boot.js`, "could not open …"],
+    [win("C:", "Users", "O'Anna", "a.js"), "…/a.js"],
+    ["cannot read /home/anna", "cannot read …"],
+    ["cannot read '/media/anna.example'", "cannot read '…"],
+    ["file:///home/Anna%20Example/a.js:1", "…/a.js:1"],
+    [win("", "", "server", "anna", "a.js"), "…/a.js"],
+    ["save read failed: /save/battery", "save read failed: /save/battery"],
+    ["640 x 360 | 60.0 / 59 | app://play/boot.js:1:2", "640 x 360 | 60.0 / 59 | app://play/boot.js:1:2"],
+  ])
+    assert.equal(scrubPaths(line), want);
+  assert.equal(errorLine("cannot open /media/anna/games", "at g (/media/anna/b.js:1:1)"), "cannot open … | at g (…/b.js:1:1)");
   const r = new TestReport(clock().now);
   r.set("ROM", ["C:", "Users", "someone", "roms", "Phantasy Star IV.md"].join("/"));
   assert.ok(!r.text([]).includes("someone"));

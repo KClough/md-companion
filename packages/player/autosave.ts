@@ -6,6 +6,7 @@
 // never loads anything by itself.
 
 import type { MenuChoice } from "./menu.ts";
+import type { StateCopy } from "./types.ts";
 
 /** The Autosave row: how often, in minutes of play. */
 export const AUTOSAVE_CHOICES: MenuChoice[] = [
@@ -96,7 +97,7 @@ export function autosaveDue(m: AutosaveMoment): boolean {
 }
 
 /** One autosave, as the server lists it. */
-export interface AutoInfo {
+export interface AutoInfo extends StateCopy {
   auto: number;
   savedAt: number | null;
   thumb: boolean;
@@ -105,6 +106,24 @@ export interface AutoInfo {
 /** The autosaves that exist, newest first. */
 export function autosNewestFirst(list: AutoInfo[]): AutoInfo[] {
   return list.filter((a) => a.savedAt !== null).sort((a, b) => (b.savedAt as number) - (a.savedAt as number));
+}
+
+/** The autosave "Continue from autosave" loads: the newest of the copy of the game being played. */
+export function autoToContinue(autos: readonly AutoInfo[]): AutoInfo | undefined {
+  return autos.find((a) => !a.other);
+}
+
+/** Leaving writes the Exit state, an autosave and the cartridge's save within a moment of each other: this far apart is the same moment. */
+export const SAME_MOMENT_MS = 5000;
+
+/**
+ * True when something was saved after the Exit state: the last play ended without writing it (the
+ * page stopped, the power went), so starting from it would go back behind that newer save. A time
+ * later than `now` comes from a clock that was ahead and says nothing about the order: it is left out.
+ */
+export function exitIsOld(exit: number | null | undefined, others: (number | null | undefined)[], now: number): boolean {
+  if (typeof exit !== "number") return false;
+  return others.some((at) => typeof at === "number" && at > exit + SAME_MOMENT_MS && at <= now + SAME_MOMENT_MS);
 }
 
 /** Which of the files the next autosave goes into: an unused one, else the oldest. */

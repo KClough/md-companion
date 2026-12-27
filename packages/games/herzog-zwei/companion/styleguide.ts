@@ -26,13 +26,13 @@ export const STYLE_GUIDE: StyleGuideData = {
     [200, ""],
   ],
   roles: {
-    body: { scale: "body", where: "the Status rows, the Buy panel's units and orders, notes", sample: [["Armour "], ["Bases held"]] },
-    small: { scale: "small", where: "the Map panel's key", sample: [["Your outposts are blue"]] },
-    heading: { scale: "head", where: "the Buy panel's headings and the Status panel's sides", sample: [["You "], ["Computer"]] },
+    body: { scale: "body", where: "the Status rows, everything on the Buy panel, notes", sample: [["Armour "], ["Bases held"]] },
+    small: { scale: "body", where: "the Map panel's key", sample: [["Your outposts are red"]] },
+    heading: { scale: "head", where: "the Status panel's sides", sample: [["You "], ["Computer"]] },
     figures: { scale: "body", where: "the Status figures and the Buy panel's costs", sample: [["10440", "figure"]] },
     tab: { scale: "body", where: "the tab names", sample: [["Status"]] },
-    button: { scale: "body", where: "Lift, Drop and the Buy panel's buttons", sample: [["Lift"]] },
-    map: { scale: "small", where: "the Map panel's key", sample: [["The box is the console's view"]] },
+    button: { scale: "body", where: "Lift, Drop, Look and the Status panel's button", sample: [["Lift"]] },
+    map: { scale: "body", where: "the Map panel's key", sample: [["The box is the console's view"]] },
   },
   meanings: {
     text: "labels and rows: the order menu's cyan",

@@ -37,6 +37,7 @@ for (const release of found)
             view.viewWidth = width;
             view.viewHeight = height;
             view.panelsAtEdges = edges;
+            view.barAcross = false;
             return { game, view, width, height, edges, compared: 0 };
           }),
         );

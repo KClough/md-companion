@@ -40,6 +40,21 @@ export const CAMERA_Y = 0xee7c;
 export const BG_X = [0xee8c];
 export const BG_Y = 0xee90;
 export const LAYOUT = 0x8000;
+/** The camera's least y, negative where an act goes round from its foot to its top, and the mask its y is kept to. */
+export const MIN_Y = 0xee18;
+export const WRAP_Y = 0xeeaa;
+export const MIN_X = 0xee14;
+/**
+ * Angel Island 1 opens with a flight over land of its own. At this camera x the game puts in the jungle's colours and
+ * lets the camera go back no more ($1C488); the flight's land left of it would show in colours that are not its own.
+ */
+export const JUNGLE_X = 0x1308;
+/** Cells: the flight's land, where the jungle begins, and how far apart the rock wall it begins with is the same again. */
+const FLIGHT_CELLS = [18 * 16, 38 * 16];
+const WALL_CELLS = 4 * 16;
+/** Rows of cells of the flight's land: above and below it the game has nothing. */
+const FLIGHT_ROWS = [7 * 16, 9 * 16];
+export const inJungle = (ram: Uint8Array): boolean => word(ram, ZONE) !== 0 || word(ram, MIN_X) >= JUNGLE_X;
 export const CHUNKS = 0x0000;
 export const BLOCKS = 0x9000;
 
@@ -77,7 +92,14 @@ export function layoutCell(ram: Uint8Array, layer: number, cellX: number, cellY:
   return blank(word(ram, BLOCKS + (bw & 0x3ff) * 8 + (cy * 2 + cx) * 2) ^ (xf ? 0x800 : 0) ^ (yf ? 0x1000 : 0));
 }
 
+/** How many cells high an act is that goes round from its foot to its top (the camera's least y is negative there), or 0. */
+export function goesRound(ram: Uint8Array): number {
+  return word(ram, MIN_Y) & 0x8000 ? (word(ram, WRAP_Y) + 1) >> 3 : 0;
+}
+
 export function blockAt(ram: Uint8Array, layer: number, cellX: number, cellY: number): number | null {
+  const round = layer ? 0 : goesRound(ram);
+  if (round) cellY = ((cellY % round) + round) % round;
   if (cellY < 0 || (cellX < 0 && !layer)) return null;
   const row = cellY >> 4;
   if (row >= word(ram, LAYOUT + 4 + layer * 2) || row >= 32) return null;
@@ -113,6 +135,9 @@ export const LEVEL: ChunkedLevel = {
   cameraY: CAMERA_Y,
   backgroundX: BG_X,
   backgroundY: BG_Y,
+  // With it the far land carries on over and under the picture (ActMap keeps that to plain rows): sky
+  // over a sky, not a black band. Its width is left out: `blockAt` goes round it row by row.
+  backgroundSize: (ram) => ({ columns: 0, rows: Math.min(32, word(ram, LAYOUT + 6)) * 16 }),
   steadyRows: true,
   matchForegroundCamera: false,
 };
@@ -141,12 +166,64 @@ export const OBJECTS = {
   idBytes: 4,
 } satisfies ObjectTable;
 
+/** `rowShift` of a row that matches no camera. */
+const REPEATED = 0x7fffffff;
+
 // Read the table on the first rendered line: the rings label flashes and
 // changes the index of the lives counter even while standing still.
 class ActMap extends ChunkedLevelMap {
+  readonly skipsUnseen = true;
   edges = false;
   width = 320;
   height = 224;
+  private plainTop = 0;
+  private plainBottom = 0;
+  override update(): boolean {
+    if (!super.update()) return false;
+    this.plainTop = this.plain(this.rowsFrom);
+    this.plainBottom = this.plain(this.rowsFrom + this.rowsCount - 1);
+    return true;
+  }
+  /** The cell a row of the far plane is made of from end to end, or 0. */
+  private plain(row: number): number {
+    const v = this.machine.vdp.vram;
+    const at = 0xe000 + (row & 31) * 128;
+    const first = word(v, at);
+    for (let x = 2; x < 128; x += 2) if (word(v, at + x) !== first) return 0;
+    return first;
+  }
+  /**
+   * Over and under the picture a far row the game never redraws, or one past the far land's end, is
+   * not known. There the picture's own edge row carries on, and only where it is one plain cell.
+   */
+  override tile(layer: number, cellX: number, cellY: number): number {
+    const k = cellY - this.rowsFrom;
+    if (layer === 0) return this.near(cellX, cellY);
+    if (k >= 0 && k < this.rowsCount) return super.tile(layer, cellX, cellY);
+    // Under the flight the sea goes on as it is just above.
+    if (k >= this.rowsCount && !inJungle(this.machine.ram))
+      return super.tile(layer, cellX, this.rowsFrom + 2 * this.rowsCount - 1 - k) ^ 0x1000;
+    const known = cellY >= 0 && cellY < this.backgroundRows && this.rowShift[k < 0 ? 0 : this.rowsCount - 1] !== REPEATED;
+    return known ? super.tile(layer, cellX, cellY) : k < 0 ? this.plainTop : this.plainBottom;
+  }
+  /**
+   * The land itself, but for Angel Island: left of act 1's jungle its rock wall carries on, and the flight's land
+   * goes on up and down with its last four rows; left of act 2, where the fire was, its own rock carries on, for the
+   * far plane there still holds pieces of the flames.
+   */
+  private near(cellX: number, cellY: number): number {
+    const { ram } = this.machine;
+    if (word(ram, ZONE) === 0 && cellX >= 0 && cellX < FLIGHT_CELLS[1]) {
+      if (inJungle(ram)) cellX += Math.ceil((FLIGHT_CELLS[1] - cellX) / WALL_CELLS) * WALL_CELLS;
+      else if (cellX >= FLIGHT_CELLS[0]) {
+        const [top, foot] = FLIGHT_ROWS;
+        if (cellY < top) cellY = top + (cellY & 3);
+        else if (cellY >= foot) cellY = foot - 4 + (cellY & 3);
+      }
+    }
+    if (cellX < 0 && word(ram, ZONE) === 1) cellX = (cellY < 7 * 16 ? 48 : 32) + (cellX & 15);
+    return super.tile(0, cellX, cellY);
+  }
   override ready() {
     this.spriteSet.fill(0);
     if (!super.ready()) return false;

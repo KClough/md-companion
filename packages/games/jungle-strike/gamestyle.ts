@@ -16,7 +16,7 @@ import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis, buttonMask } from "../../machine/src/genesis.ts";
 import { u32 } from "../shared/bytes.ts";
 import type { GameStyleFacts } from "../shared/gamestyle.ts";
-import { GAME_STYLE_EVENT, gameStyleWatch, readGameStyle } from "../shared/gamestyle.ts";
+import { GAME_STYLE_EVENT, gameStyleWatch, hiddenPace, readGameStyle } from "../shared/gamestyle.ts";
 
 const MARKS: Record<number, string> = {
   37: "!",
@@ -54,7 +54,10 @@ export const JUNGLE_STYLE: GameStyleFacts = {
 const HELICOPTER = 0x29e8;
 /** Retry interval (ms) until the look has been read (briefings and take-off ignore Start). */
 const STYLE_EVERY_MS = 3000;
-/** Hidden frames run per live frame while opening the pause screen on the copy. */
+/**
+ * Hidden frames run per live frame while opening the pause screen on the copy, as long as the device has no look
+ * stored (see hiddenPace).
+ */
 const PER_FRAME = 4;
 /** Start press and settle wait (the pause screen's palette settles by frame 24 after Start). */
 const PRESS_FRAMES = 6;
@@ -72,6 +75,7 @@ export function jungleStyleWatch(now: () => number = () => performance.now()) {
     let left = 0;
     let lastStart = -Infinity;
     let sent = "";
+    const pace = hiddenPace(feed, PER_FRAME);
 
     const flightReady = () => (u32(machine.ram, HELICOPTER) & 0xffffff) !== 0;
 
@@ -81,7 +85,7 @@ export function jungleStyleWatch(now: () => number = () => performance.now()) {
         if (feed.holding) return;
         const t = now();
         if (phase === 0) {
-          if (sent !== "" || t - lastStart < STYLE_EVERY_MS || !flightReady()) return;
+          if (feed.lookSame || sent !== "" || t - lastStart < STYLE_EVERY_MS || !flightReady()) return;
           if (readGameStyle(JUNGLE_STYLE, machine.vdp)) return;
           lastStart = t;
           if (!hidden) hidden = new Genesis(machine.rom, { render: false });
@@ -90,22 +94,22 @@ export function jungleStyleWatch(now: () => number = () => performance.now()) {
           left = PRESS_FRAMES;
         }
         const m = hidden!;
-        for (let n = 0; n < PER_FRAME && phase > 0; n++) {
+        for (let n = pace(); n > 0 && phase > 0; n--) {
           m.setButtons(0, phase === 1 ? buttonMask("Start") : 0);
           m.runFrame();
           if (--left > 0) continue;
           if (phase === 1) {
             phase = 2;
             left = WAIT_FRAMES;
-          } else {
-            phase = 0;
-            const look = readGameStyle(JUNGLE_STYLE, m.vdp);
-            if (!look) break;
-            const key = JSON.stringify(look);
-            if (key !== sent) {
-              sent = key;
-              feed.push(GAME_STYLE_EVENT, { ...look });
-            }
+            continue;
+          }
+          phase = 0;
+          const look = readGameStyle(JUNGLE_STYLE, m.vdp);
+          if (!look) break;
+          const key = JSON.stringify(look);
+          if (key !== sent) {
+            sent = key;
+            feed.push(GAME_STYLE_EVENT, { ...look });
           }
         }
       },

@@ -18,7 +18,7 @@
 
 import { createAudioOutput } from "./audio.ts";
 import { debugAddress } from "./autosave.ts";
-import { NavRepeater, keyName, newKeyMap, newPadMap, padActions, padFor } from "./controls.ts";
+import { NavRepeater, keyName, padActions, padFor } from "./controls.ts";
 import { MenuNav } from "./menu.ts";
 import { TV_FILTER_DEFAULT } from "./filters.ts";
 import { TYPEBAR_STYLE } from "./typebar.ts";
@@ -38,6 +38,7 @@ import { saveRecords } from "./records.ts";
 import { saveStates } from "./saves.ts";
 import { speedControl } from "./speedcontrol.ts";
 import { rewindControl } from "./rewindcontrol.ts";
+import { storedMaps } from "./bindings.ts";
 import { menuControl } from "./menucontrol.ts";
 import { padInput } from "./pad.ts";
 import { keyboardInput } from "./keyboard.ts";
@@ -57,7 +58,7 @@ import { touchControls } from "./touch.ts";
 
 // What callers outside this folder import from the player, kept here where they expect it.
 export type { ExtraSetting, PlayerHandle, PlayerPlace, QuickView, TweakNow, Transport } from "./types.ts";
-export { houseSettingOn, loadedHouseValue, readOutcome, settledPrompt, tweakPrompt, tweakRows } from "./tweaks.ts";
+export { aidSetting, houseSettingOn, loadedHouseValue, readOutcome, settledPrompt, tweakPrompt, tweakRows } from "./tweaks.ts";
 export { aidPlacement } from "./aid.ts";
 export type { AidMark } from "./aid.ts";
 
@@ -142,28 +143,10 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     extraSettings,
     viewChoices,
   } = playerSettings({ game, place, query });
-  const keyMap = newKeyMap(!!game.sixButton);
-  keyMap.load(remembered("keys"));
-  const padMap = newPadMap();
-  padMap.load(remembered("pad"));
-  const keepMaps = () => {
-    let keys = keyMap.save();
-    if (keys && input.mapKeyLent && keyMap.get("map").join() === input.mapKeyLent) {
-      const diff = JSON.parse(keys) as Record<string, string[]>;
-      delete diff.map;
-      keys = Object.keys(diff).length ? JSON.stringify(diff) : null;
-    }
-    const pad = padMap.save();
-    if (keys) remember("keys", keys);
-    else forget("keys");
-    if (pad) remember("pad", pad);
-    else forget("pad");
-  };
+  const input = newInputState();
+  const { keyMap, padMap, keepMaps, useTweaks } = storedMaps({ game, input, remembered, remember, forget });
   /** The key now set for one of the player's own functions, as printed, for texts that name it. */
   const keyOf = (action: string) => keyName(action, keyMap);
-  /** A controller button's name inside a sentence: "the left shoulder", but "Y" and "Start" as they are. */
-  const padThe = (label: string) =>
-    label.length <= 1 || label === "Start" || /^(Button|D-pad)/.test(label) ? label : `the ${label[0].toLowerCase()}${label.slice(1)}`;
 
   // Sound: the machine makes samples at the rate the browser plays them.
   const audio = createAudioOutput();
@@ -178,7 +161,6 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
   if (debug) debug.sfAudio = audio;
 
   const state = newPlayerState();
-  const input = newInputState();
   /** Where the menu is: open or not, its pages and the focus (menu.ts). */
   const nav = new MenuNav();
   const records = newSaveRecords();
@@ -215,6 +197,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     noticeEl,
     noSaveEl,
     withoutSaving: place.withoutSaving,
+    messages: () => settings.messages,
     superseded: () => {
       closeMenu();
       hintEl.hidden = true;
@@ -226,6 +209,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
 
   const display = playerDisplay({
     game,
+    tall: place.tall,
     state,
     settings,
     part,
@@ -245,7 +229,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
   // A first visit with television-shaped pixels starts with the filter that suits them (filters.ts).
   if (present && remembered("filter") === null && settings.shape === "tv") settings.filter = TV_FILTER_DEFAULT;
 
-  const { slotEvent, saveBattery, syncViewRecord, flushSaves, hasPending } = saveRecords({
+  const { slotEvent, saveBattery, putBackBattery, syncViewRecord, flushSaves, hasPending } = saveRecords({
     state,
     records,
     send,
@@ -257,7 +241,8 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     savedOk,
   });
 
-  const { houseRefused, syncHouseRules } = tweakPatches({ state, settings, houseRules, log, say });
+  const tweakParts = { game, state, settings, houseRules, useTweaks, log, say };
+  const { houseRefused, padGame, syncHouseRules, syncTweakButtons, tweakAt } = tweakPatches(tweakParts);
 
   const powerOn = powerControl({
     game,
@@ -269,7 +254,6 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     history,
     settings,
     query,
-    timed,
     debug,
     audio,
     display,
@@ -285,7 +269,6 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     applyCompanion: (mode, fromUser) => applyCompanion(mode, fromUser),
     refreshAutos: () => refreshAutos(),
     finishRewind: () => finishRewind(),
-    welcome: () => welcome(),
     notice,
     say,
     log,
@@ -333,7 +316,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
 
   // On-screen buttons (touch.ts).
   const touch = touchControls({
-    game,
+    game: padGame,
     settings,
     part,
     root,
@@ -474,6 +457,8 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
   const saves = saveStates({
     canSave: () => unreadable.size === 0,
     state,
+    records,
+    putBackBattery,
     clock,
     settings,
     query,
@@ -494,6 +479,8 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     finishRewind,
     jumpingFrom,
     afterJump,
+    tweakAt,
+    askInGame: (question, run) => menu.askInGame(question, run),
     menuOpen: () => nav.isOpen,
     menuPage: () => nav.page,
     renderMenu: () => renderMenu(),
@@ -501,6 +488,9 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
   const { slots, autos, autosaveOk, autosaving, undo, refreshSlots, chooseSlot, slotWhen, stepStateSlot, saveState, loadState } = saves;
   const { undoLoadState, undoSaveState, loadAuto, refreshAutos, autosave, quickLoad } = saves;
   const { exitInfo, saveExitState, loadExitState, loadExitOnStart } = saves;
+  const leaving = () => Promise.all([saveExitState(), flushSaves()]).then(() => {});
+  // The PC program asks for the same before its window closes or another game starts (apps/desktop/main.ts).
+  (window as unknown as Record<string, unknown>).megadriveSaveNow = leaving;
 
   const { applyCompanion, toggleCompanion, toggleFullscreen, closePanels } = windowControl({
     game,
@@ -519,7 +509,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
   showInfo();
 
   const menu = menuControl({
-    game,
+    game: padGame,
     place,
     state,
     input,
@@ -547,6 +537,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
       quickView: quickView(),
       present,
       presentMode,
+      autoZoomNow: display.autoNow,
       report,
       atTitle,
       canOpenWindow,
@@ -556,11 +547,11 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
       undo,
       autos: autos(),
       exitInfo: exitInfo(),
+      autosavePaused: saves.autosavePaused(),
       autosaveOk,
       keyMap,
       padMap,
       keyOf,
-      padThe,
     }),
     runItem: (id) => runItem(id),
     setSetting: (key, value) => setSetting(key, value),
@@ -590,10 +581,10 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     loadPictures,
     log,
   });
-  const { ask, confirmYes, welcome, renderMenu, openMenu, closeMenu, menuBack, setDevice, menuInput, changeSetting } = menu;
+  const { ask, confirmYes, renderMenu, openMenu, closeMenu, menuBack, setDevice, menuInput, changeSetting } = menu;
   const { bind, endCapture, captureKey, capturePad } = menu;
 
-  const link = companionLink({ state, send, log });
+  const link = companionLink({ state, send, log, companion: place.companion });
 
   const { markNow, saveReport, syncMarkButton } = markReport({
     state,
@@ -626,6 +617,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     remember,
     keepMaps,
     lendQuickKey,
+    syncTweakButtons,
     ask,
     confirmYes,
     renderMenu,
@@ -649,9 +641,10 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     powerOn,
     startFailed,
     // Leaving the game (Change game, Quit app, the Saves page): the Exit state too, when it is on.
-    flushSaves: () => Promise.all([saveExitState(), flushSaves()]).then(() => {}),
+    flushSaves: leaving,
     saveFailed: () => saves.exitFailed() || hasPending(),
     willSaveExit: saves.willSaveExit,
+    comesBack: saves.comesBack,
     saveState,
     loadState,
     loadExitState,
@@ -690,7 +683,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     quickLoad,
     stepStateSlot,
     toggleCompanion,
-    stepPanels: (delta) => loop.panelStep?.(delta),
+    stepPanels: (delta, alone) => loop.panelStep?.(delta, alone),
     stepDown,
     stepHeld,
     stepUp,
@@ -723,7 +716,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     togglePause,
     toggleFast,
     toggleCompanion,
-    stepPanels: (delta) => loop.panelStep?.(delta),
+    stepPanels: (delta) => loop.panelStep?.(delta, true),
     markNow,
     saveState,
     quickLoad,
@@ -761,6 +754,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     audio,
     audioL,
     audioR,
+    playing: place.playing,
     link,
     titleButtons: TITLE_BUTTONS,
     pollPads,
@@ -813,6 +807,8 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
     machine: () => state.machine,
     saveState: (slot) => (SLOT_NAME.test(slot) ? saveState(slot) : Promise.resolve(false)),
     loadState: (slot) => (SLOT_NAME.test(slot) ? loadState(slot) : Promise.resolve(false)),
+    askingToLoad: () => menu.isAsking(),
+    otherCopy: saves.otherCopy,
     stateSlot: () => settings.slot,
     setStateSlot: (slot) => {
       if (!SLOT_NAME.test(slot)) return false;
@@ -847,6 +843,7 @@ export function mountPlayer(host: HTMLElement, game: GameModule = NO_GAME, place
       loop.betweenFrames = fn;
     },
     padActions: (pad) => padActions(pad, padMap),
+    boundTo: (action) => ({ key: keyMap.codes(action).length ? keyName(action, keyMap) : "", button: padFor(action, padMap) }),
     setPanelStep: (fn) => {
       loop.panelStep = fn;
     },

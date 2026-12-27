@@ -8,7 +8,7 @@
 //   each of the three houses, 0 from mission 3 on (those missions have no quota). The other houses
 //   hold another number there (0), and one in +$1E.
 // - The ROM names houses 0 to 2 at $A697C: HARKONNEN, ATREIDES, ORDOS. Mission 9's other house is
-//   house 4, which has no name there.
+//   house 4, the mentat's "Emperor Frederick"; house 3, the Atreides palace's men and the worms, the Fremen.
 // - Units: records of $8C bytes from $FF1000; one is in use when its first word is its own number
 //   and its flags long (+4) is not 0 (a harvester reads $00070001: its first byte alone is 0).
 //   Types 19-24 are projectiles, not counted; sandworms (25) belong to house 3 and are counted on
@@ -23,7 +23,7 @@ import { u16 as word, u32 as long } from "../shared/bytes.ts";
 export const HOUSES = 0x4d10;
 export const HOUSE_BYTES = 0x46;
 const HOUSE_COUNT = 6;
-export const HOUSE_NAMES = ["Harkonnen", "Atreides", "Ordos"];
+export const HOUSE_NAMES = ["Harkonnen", "Atreides", "Ordos", "Fremen", "Emperor"];
 
 export interface HouseStatus {
   house: number;

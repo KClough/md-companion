@@ -18,7 +18,10 @@ import { u16 } from "../shared/bytes.ts";
 import { NameBook, NAME_KINDS } from "./names.ts";
 import { PanelModel, liveBattle } from "./panels.ts";
 import { attackReach, battleExtras, terrainGrid } from "./forecast.ts";
-import { battleArea, battleLeader, chests, itemInfo, placeName, spellInfo } from "./romdata.ts";
+import { MITHRIL, finds, promotions, smith, smithOrders } from "./guide.ts";
+import { FLAG_BYTES, RECRUITS } from "./story.ts";
+import { BATTLE_COUNT, MAP } from "./memory-map.ts";
+import { PROMOTION_LEVEL, FIRST_PROMOTED, battleArea, battleLeader, chests, itemInfo, placeName, spellInfo } from "./romdata.ts";
 import { PICTURE_NAME, enemySprite, memberSprite, packPicture, pictureOf } from "./art.ts";
 import type { JournalLine, LiveShop, LiveView, PanelView } from "./panels.ts";
 import { speakerName } from "./portraits.ts";
@@ -47,11 +50,21 @@ export interface PictureSource {
 const SHOP_PAGE = 0xb130;
 const SHOP_PLACE = 0xb132;
 /** A shop's list on screen, six to a page, and the item the marker stands on. */
-function shopNow(ram: Uint8Array): LiveShop {
+function shopNow(ram: Uint8Array, deals: boolean): LiveShop {
   const { items } = shopList(ram);
   const at = u16(ram, SHOP_PAGE) * 6 + u16(ram, SHOP_PLACE);
-  return { items, chosen: items[at] ?? null };
+  return { items, chosen: items[at] ?? null, ...(deals ? { deals } : {}) };
 }
+
+/** A list of members on screen: the row the marker stands on is the first one shown and its place from there. */
+const MEMBER_PAGE = 0xb136;
+const MEMBER_ROW = 0xb138;
+function memberMarked(ram: Uint8Array): number | null {
+  const at = u16(ram, MEMBER_PAGE) + u16(ram, MEMBER_ROW);
+  return at < Math.min(32, u16(ram, MAP.listLength.addr)) ? ram[MAP.list.addr + at] : null;
+}
+
+const hexOf = (b: Uint8Array): string => Array.from(b, (v) => v.toString(16).padStart(2, "0")).join("");
 
 const RECENT = 60;
 /** A map copy's file name: map and hash (host.ts checks names against this). */
@@ -96,6 +109,10 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
   /** Above 0 while an attack's scene is on show. Text and a moment between turns come up inside one, so it ends only when they have stayed. */
   private attacking = 0;
   private shop: LiveShop | null = null;
+  private marked: number | null = null;
+  private orders: number[] = [];
+  /** What the shop's Deals held when last opened: the log knows only a shop's own stock. */
+  private deals: number[] = [];
   private liveMade: { ram: Uint8Array; scene: string; order: number[] | null; live: Pick<LiveView, "battle" | "shop"> } | null = null;
   /** The newest map copy of each map, from the log; and of each battle's field. */
   private pictures = new Map<number, PictureSource>();
@@ -286,6 +303,21 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
     if (!this.attacking) this.before = snapshot;
     this.ram = snapshot;
     this.take(this.tracker.update(frame, snapshot));
+    // The last one marked stays on show through the questions that follow.
+    const now = this.tracker.scene;
+    this.marked = now.endsWith(", member)") ? memberMarked(snapshot) : /^(shop|church)/.test(now) ? this.marked : null;
+    if (now === "shop (deals list)") {
+      const { items } = shopList(snapshot);
+      if (items.join() !== this.deals.join()) {
+        this.deals = items;
+        this.viewSerial++;
+      }
+    }
+    const orders = this.playing ? smithOrders(snapshot) : [];
+    if (orders.join() !== this.orders.join()) {
+      this.orders = orders;
+      this.viewSerial++;
+    }
   }
 
   /** The panels' view of the log on show. */
@@ -300,6 +332,22 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
       if (found.length && ram) m.chests = found.map((c) => ({ ...c, taken: flag(ram, c.flag) }));
       for (const c of found) if (c.item !== null) items.add(c.item);
     }
+    const stored = view.storage?.items ?? [];
+    view.promotions = promotions(rom, view.roster, stored);
+    view.smith = smith(rom, view.roster, stored, this.orders);
+    view.leaders = Array.from({ length: BATTLE_COUNT }, (_, n) => n).filter((n) => battleLeader(rom, n) !== null);
+    for (const p of view.promotions)
+      for (const w of p.ways) {
+        this.names.allow("class", w.to);
+        if (w.item !== null) items.add(w.item);
+      }
+    for (const f of view.smith.forgings) for (const w of f.weapons) items.add(w.item);
+    for (const i of [MITHRIL, ...this.orders, ...this.deals]) items.add(i);
+    if (view.secrets) {
+      view.finds = finds(rom);
+      for (const f of view.finds) this.names.allow("item", f.item);
+      for (const r of RECRUITS) this.names.allow("ally", r.id);
+    }
     const facts: NonNullable<PanelView["facts"]> = { items: {}, spells: {} };
     const spell = (index: number, level: number) => {
       const info = spellInfo(rom, index, level);
@@ -313,6 +361,7 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
       this.names.allow("item", i);
     }
     for (const m of view.roster) for (const s of m.spells) for (let l = 1; l <= s.level; l++) spell(s.index, l);
+    for (const p of view.promotions) for (const w of p.ways) for (const l of w.spells) spell(l.spell.index, l.spell.level);
     for (const k of NAME_KINDS) for (const i of this.model.held[k]) this.names.allow(k, i);
     view.names = this.names.all();
     view.facts = facts;
@@ -367,8 +416,8 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
       }
     }
     // The list's memory is used for other lists while a buyer is chosen: the shop's own stays on show.
-    if (scene === "shop (buy list)") this.shop = shopNow(ram);
-    else if (scene !== "shop (buying)") this.shop = null;
+    if (scene === "shop (buy list)" || scene === "shop (deals list)") this.shop = shopNow(ram, scene === "shop (deals list)");
+    else if (!scene.startsWith("shop (buying")) this.shop = null;
     if (this.shop) live.shop = this.shop;
     this.liveMade = { ram, scene, order, live };
     return live;
@@ -387,7 +436,19 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
     } catch {
       // Memory that does not read as a battle: none is shown.
     }
-    return { connected, scene: this.tracker.scene, frame, map: s.map, position: s.position, money: s.money, ...now, playing };
+    return {
+      connected,
+      scene: this.tracker.scene,
+      frame,
+      map: s.map,
+      position: s.position,
+      money: s.money,
+      ...now,
+      marked: this.marked,
+      ready: s.party.some((m) => m.class < FIRST_PROMOTED && m.level >= PROMOTION_LEVEL),
+      ...(this.ram ? { flags: hexOf(this.ram.subarray(MAP.flags.addr, MAP.flags.addr + FLAG_BYTES)) } : {}),
+      playing,
+    };
   }
 
   /** The journal on show (lines of the log, oldest first). */
@@ -425,12 +486,12 @@ export class CompanionSession<L extends PlaythroughLog = PlaythroughLog> {
   }
 
   /**
-   * The player's own name for a map, a portrait or the playthrough (empty clears it).
+   * The player's own name for a map, a portrait or the playthrough (empty clears it), or "secrets": "on" to show what is hidden.
    * "bad" when the request is malformed, "none" when there is no playthrough yet.
    */
   label(request: unknown): "ok" | "bad" | "none" {
     const b = request && typeof request === "object" ? (request as { what?: unknown; index?: unknown; label?: unknown }) : null;
-    const what = b && (b.what === "map" || b.what === "speaker" || b.what === "playthrough") ? b.what : null;
+    const what = b && (b.what === "map" || b.what === "speaker" || b.what === "playthrough" || b.what === "secrets") ? b.what : null;
     const index = b && typeof b.index === "number" && Number.isInteger(b.index) && b.index >= 0 && b.index < 1000 ? b.index : null;
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this removes or rejects
     const control = /[\u0000-\u001f]/g;

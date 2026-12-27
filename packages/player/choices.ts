@@ -42,6 +42,15 @@ export const OFF_ON: MenuChoice[] = [
   { value: "off", label: "Off" },
   { value: "on", label: "On" },
 ];
+export const MESSAGES: MenuChoice[] = [
+  { value: "all", label: "All" },
+  { value: "problems", label: "Only problems and answers" },
+];
+/**
+ * Whether a short message comes over the picture. "news" is what nobody asked for; a message made without
+ * a kind (a problem, or the answer to a choice or a press) always comes.
+ */
+export const messageShown = (choice: string, kind?: "news"): boolean => choice !== "problems" || kind !== "news";
 export const TOUCH: MenuChoice[] = [
   { value: "auto", label: "Auto" },
   { value: "on", label: "On" },

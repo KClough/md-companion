@@ -86,7 +86,7 @@ test("padded: an overdump of a known build is that build, the extra bytes named"
   assert.equal(r.support, "known-unverified");
   assert.equal(r.version, "US");
   assert.match(r.message, /recognised by its contents; the 32768 bytes after its end are an overdump/);
-  assert.match(r.message, /with the wide view and tweaks/);
+  assert.match(r.message, /with widescreen and tweaks/);
 });
 
 test("header-hacked: a changed header and checksum still find the build", () => {
@@ -115,7 +115,7 @@ test("other-layout: a known build says it has the extras when that build was mea
   const facts: CartridgeFacts = { ...FACTS, builds: FACTS.builds!.map((b) => (b.name === "Japan" ? { ...b, extras: true } : b)) };
   const r = identifyCartridge(facts, JAPAN);
   assert.equal(r.version, "Japan");
-  assert.match(r.message, /It plays, with the wide view and tweaks/);
+  assert.match(r.message, /It plays, with widescreen and tweaks/);
   assert.doesNotMatch(r.message, /not yet available/);
 });
 
@@ -123,15 +123,15 @@ test("other-layout: a known build of another layout plays without extras", () =>
   const r = id(JAPAN);
   assert.equal(r.support, "known-unverified");
   assert.equal(r.version, "Japan");
-  assert.match(r.message, /^Invented Game, Japan version .* It plays; the wide view and tweaks are not yet available for this version\.$/);
+  assert.match(r.message, /^Invented Game, Japan version .* It plays; widescreen and tweaks are not yet available for this version\.$/);
   // Moved code under our own product code and no known build: judged by size and checksum, no extras.
   const moved = BASE.slice();
   moved[0x2004] ^= 1;
   moved[0x8000] ^= 1;
   const r2 = id(fixSum(moved));
   assert.equal(r2.support, "known-unverified");
-  assert.match(r2.message, /not yet checked here.* The wide view and tweaks are not available for it\.$/);
-  assert.equal(r2.extras, false, "the chooser notes it: no wide view or Tweaks");
+  assert.match(r2.message, /not yet checked here.* Widescreen and tweaks are not available for it\.$/);
+  assert.equal(r2.extras, false, "the chooser notes it: no widescreen or Tweaks");
   const longer = new Uint8Array(SIZE + 0x100);
   longer.set(moved);
   assert.equal(id(longer).support, "unsupported");
@@ -143,7 +143,7 @@ test("unrelated: another product code, or the digits inside a longer number, is 
   assert.equal(id(new Uint8Array(0x100)).support, "not-this-game");
 });
 
-test("the wide view is offered only on the supported build's layout", () => {
+test("widescreen is offered only on the supported build's layout", () => {
   const made: WideViewRules = {
     viewWidth: 0,
     viewHeight: 0,

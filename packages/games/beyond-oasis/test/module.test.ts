@@ -82,7 +82,7 @@ test("the module is the catalogue line with its six-button pad, registered with 
   assert.equal(known.host, "packages/games/beyond-oasis/host.ts");
   assert.deepEqual(
     known.pagePanels!.panels.map((p) => p.id),
-    ["map", "status", "items", "spirits"],
+    ["map", "status", "items", "spirits", "area", "foes", "weapons", "gems"],
   );
 });
 

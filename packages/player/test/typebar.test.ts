@@ -112,4 +112,8 @@ test("the typing notice stays while the field has focus and clears on return to 
   buttons.refreshInputLine();
   assert.equal(inputWarnEl.textContent, "");
   assert.equal(infoEl.hidden, true);
+  // A handheld whose other screen has the focus: what to do there, and no window.
+  Object.assign(page, { hasFocus: () => false, documentElement: { dataset: { defaults: "handheld" } } });
+  buttons.refreshInputLine();
+  assert.equal(inputWarnEl.textContent, "Tap the game to use the buttons.");
 });

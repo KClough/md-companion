@@ -49,4 +49,13 @@ export function changed(host: HTMLElement, value: unknown): boolean {
   drawn.set(host, key);
   return true;
 }
+/**
+ * The words on a setting's button: `name: value`, or short words that keep the row of buttons one line
+ * high (the name's first word stays). The full words are said to a screen reader and under a mouse.
+ */
+export function sayLevel(button: HTMLElement, name: string, value: string, short = `${name}: ${value}`): void {
+  button.textContent = short;
+  button.title = `${name}: ${value}`;
+  button.setAttribute("aria-label", button.title);
+}
 export const part = (box: HTMLElement, selector: string) => box.querySelector<HTMLElement>(selector)!;

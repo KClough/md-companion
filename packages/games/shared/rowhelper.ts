@@ -124,6 +124,9 @@ export function rowHelper<V>(o: {
       root.hidden = true;
       document.body.appendChild(root);
       let choice = besideChoice(stored);
+      /** What the box was last drawn from, and for how many checks in a row that has not changed. */
+      let drawnFor: { views: V; at: string } | null = null;
+      let still = 0;
       function place(): void {
         const views = host.views() as V | null;
         const at = views && besideShown(choice, host.elsewhere(), host.covered()) ? o.place(views) : null;
@@ -132,7 +135,15 @@ export function rowHelper<V>(o: {
         const dpr = window.devicePixelRatio || 1;
         const box = picture && at ? helperBox({ picture, place: at, screen, dpr }) : null;
         root.hidden = !box;
-        if (!box || !views) return;
+        if (!box || !views) {
+          drawnFor = null;
+          return;
+        }
+        // Unchanged: drawn again only on the first few checks and then once a second, as its font may load late.
+        const same = JSON.stringify([picture, at, screen, dpr]);
+        still = drawnFor?.views === views && drawnFor.at === same ? still + 1 : 0;
+        if (still > 5 && still % 10) return;
+        drawnFor = { views, at: same };
         const mm = sizeMm(box.size, o.letterMm, dpr);
         root.dataset.form = box.form;
         root.style.setProperty("--mm", `${mm}px`);
@@ -147,6 +158,7 @@ export function rowHelper<V>(o: {
       return {
         setChoice(value: string) {
           choice = besideChoice(value);
+          drawnFor = null;
           place();
         },
       };

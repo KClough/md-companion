@@ -1,0 +1,13 @@
+Third-party code and fonts in this crate, which cargo fetches:
+
+taffy 0.17 (flex and grid layout)            MIT
+ab_glyph 0.2, ab_glyph_rasterizer 0.1,
+owned_ttf_parser 0.25 (glyph outlines)       Apache-2.0
+ttf-parser 0.25                              MIT or Apache-2.0
+slotmap 1                                    Zlib
+smallvec 1, rustc-hash 2, version_check 0.9  MIT or Apache-2.0
+notosans 0.1                                 MIT or Apache-2.0
+  with Noto Sans Regular and Bold 1.04       Apache-2.0
+
+Both font files name the Apache License 2.0 and are those of the Noto project of January 2014. The crate notosans has the
+SIL Open Font License 1.1 beside them, which the project chose for later versions, in 2015.

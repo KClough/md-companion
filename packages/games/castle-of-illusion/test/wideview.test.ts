@@ -10,7 +10,7 @@ import { drawWide, wideRenderer } from "../../../wideview/render.ts";
 import { findGames } from "../../library.ts";
 import { cartridgeImage } from "../../romfile.ts";
 import { game } from "../module.ts";
-import { LAYER, UPSIDE_DOWN, bounds, cellEntry, inPlay, planeMismatches, recordSane, wideView } from "../wideview.ts";
+import { LAYER, UPSIDE_DOWN, bounds, cellEntry, inPlay, planeMismatches, recordSane, treeLeft, wideView } from "../wideview.ts";
 
 function put16(mem: Uint8Array, at: number, value: number): void {
   mem[at & 0xffff] = (value >> 8) & 0xff;
@@ -64,6 +64,41 @@ test("map reader decodes 16x16 metatiles and wraps plane B sideways", () => {
   put16(ram, 0x0800 + 4 * 8, 0x4210);
   assert.equal(cellEntry(ram, 1, -2, 2), 0x4210);
   assert.equal(cellEntry(ram, 1, 62, 2), 0x4210);
+});
+
+test("the tree's room is shown from its map's first column, other rooms from where the camera stops", () => {
+  const ram = makeRecords();
+  // The camera held 160 pixels into a map 512 long; metatile 1 everywhere, all four cells $6001.
+  put16(ram, LAYER[0] + 0x0e, 32);
+  put16(ram, LAYER[0] + 0x22, 160);
+  put16(ram, LAYER[0] + 0x26, 192);
+  ram.fill(1, 0x2000, 0x2000 + 32 * 16);
+  for (let q = 0; q < 4; q++) put16(ram, 8 + q * 2, 0x6001);
+  assert.deepEqual(
+    [-1, 0, 19, 20, 63, 64].map((x) => cellEntry(ram, 0, x, 4)),
+    [0, 0x6001, 0x6001, 0x6001, 0x6001, 0],
+  );
+  // Any other least x: not the tree's room.
+  put16(ram, LAYER[0] + 0x22, 176);
+  assert.deepEqual(
+    [0, 21, 22, 63, 64].map((x) => cellEntry(ram, 0, x, 4)),
+    [0, 0, 0x6001, 0x6001, 0],
+  );
+  // A picture 480 wide starts at the map's first pixel, moves with the camera, and shakes with it.
+  assert.deepEqual(
+    [160, 176, 192].map((x) => x - treeLeft(160, x)),
+    [0, 16, 32],
+  );
+  assert.deepEqual(
+    [157, 163].map((x) => x - treeLeft(160, x)),
+    [0, 3],
+  );
+  // A narrower one lies inside the room; a wider one has black on both sides.
+  assert.deepEqual(
+    [160, 192].map((x) => x - treeLeft(80, x)),
+    [80, 112],
+  );
+  assert.equal(treeLeft(368, 160), 248);
 });
 
 test("guard rejects locked one-screen rooms (bosses) and upside-down mode", () => {

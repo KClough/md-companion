@@ -133,6 +133,7 @@ const DISPLAY = [
 ];
 
 export class SonicMap extends ChunkedLevelMap {
+  readonly skipsUnseen = true;
   constructor(machine: Genesis) {
     super(machine, LEVEL);
   }

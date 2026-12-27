@@ -6,10 +6,10 @@ import test from "node:test";
 import { consolePicture } from "../../standalone/margin.ts";
 import { GAMES } from "../index.ts";
 
-test("only Phantasy Star IV has a box beside a list's row", () => {
+test("only these games have a box beside a list's row", () => {
   assert.deepEqual(
     GAMES.filter((k) => k.pagePanels?.beside).map((k) => k.game.id),
-    ["phantasy-star-4"],
+    ["phantasy-star-4", "phantasy-star-3", "ys-3", "shining-in-the-darkness", "sword-of-vermilion", "light-crusader", "monster-world-4"],
   );
 });
 

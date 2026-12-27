@@ -4,8 +4,9 @@
 
 import { u16, u32 } from "../shared/bytes.ts";
 import { battleOf, type BattleView } from "./battle.ts";
-import { inBattle, leaderX, leaderY, MAP, partyOf, RECORD, RECORD_BYTES } from "./bot/read.ts";
-import { areasOf, doorsOf, isThere, mapHeader, wayToGoal, type Door } from "./doors.ts";
+import { campView, type CampView } from "./camp.ts";
+import { inBattle, inGame, leaderX, leaderY, MAP, partyOf, RECORD, RECORD_BYTES } from "./bot/read.ts";
+import { areasKept, doorsOf, isThere, mapHeader, wayToGoal, type Door } from "./doors.ts";
 import { goalsBefore, GOALS, talkEntry, talkTable } from "./goals.ts";
 import { mapName } from "./mapnames.ts";
 import { FEET, memberName, type NextLevel } from "./panels.ts";
@@ -45,8 +46,12 @@ export interface PS4More {
   party: Fighter[];
   /** In battle: the battle (battle.ts). */
   battle: BattleView | null;
-  /** Outside battle: the fourteen combinations. */
+  /** In the game's own menu: the thing under the cursor and what each member would have after it (camp.ts). */
+  camp?: CampView;
+  /** Outside battle: the fourteen combinations; in both, only those the player asked to see. */
   combos: ComboLine[];
+  /** What shows the combinations: one tap on the Battle page, or the Abilities setting. Absent: neither. */
+  combosBy?: "tap" | "setting";
   /** Each member's whole sheet, the bag, and the Hunters' Guild's jobs. */
   sheets: MemberSheet[];
   bag: BagView;
@@ -90,7 +95,7 @@ export function doorLabel(here: number, to: number): string | null {
 const FLOOR = /\b(B\d|\dF)$/;
 
 /** Where a door's label goes: its spot, or for a whole edge the middle of the floor along that edge. */
-function doorPlace(door: Door, plan: ReturnType<typeof areasOf>, width: number, height: number): { x: number; y: number } {
+function doorPlace(door: Door, plan: ReturnType<typeof areasKept>, width: number, height: number): { x: number; y: number } {
   const clampX = (x: number) => Math.max(BLOCK, Math.min(width - BLOCK, x));
   const clampY = (y: number) => Math.max(BLOCK, Math.min(height - BLOCK, y));
   if (!door.edge) {
@@ -123,7 +128,7 @@ function doorPlace(door: Door, plan: ReturnType<typeof areasOf>, width: number, 
 export function doorLabels(rom: Uint8Array, ram: Uint8Array, map: number, width: number, height: number, goal: number | null): DoorLabel[] {
   const doors = doorsOf(rom, map).filter((d) => isThere(ram, d));
   if (!doors.length) return [];
-  const plan = areasOf(rom, map);
+  const plan = areasKept(rom, map);
   const feetY = leaderY(ram) + FEET;
   const way = goal === null ? null : wayToGoal(rom, ram, map, { x: Math.floor(leaderX(ram) / BLOCK), y: Math.floor(feetY / BLOCK) }, goal);
   const out: DoorLabel[] = [];
@@ -183,6 +188,18 @@ function doorsHere(rom: Uint8Array, ram: Uint8Array, art: { width: number; heigh
   return width > 0 && height > 0 ? doorLabels(rom, ram, map, width, height, entry) : [];
 }
 
+const NO_GAME_YET: Omit<PS4More, "colours"> = {
+  before: [],
+  doors: [],
+  party: [],
+  battle: null,
+  combos: [],
+  sheets: [],
+  bag: { meseta: 0, used: 0, size: 0, lines: [] },
+  quests: [],
+  portraits: {},
+};
+
 /**
  * Everything Phantasy Star IV's own panels need, for this moment. `known` is what the party has found out
  * (discovery.ts).
@@ -196,8 +213,12 @@ export function moreOf(
   cache: Map<number, string | null>,
   next: NextLevel | null = null,
   options: Guidance = { guidance: "full", quests: "full", abilities: "all" },
+  /** Combinations were asked for with one tap on the Battle page. */
+  tapped = false,
 ): PS4More | null {
   if (!tablesFit(rom)) return null;
+  // At the title and in its story there is no party yet, or only what an earlier game left in memory.
+  if (!inGame(ram)) return { ...NO_GAME_YET, colours: portraitColours(rom) };
   const guide = options.guidance === "full";
   const entry = options.guidance === "off" ? null : goalEntry(rom, ram);
   const battle = inBattle(ram) ? battleOf(rom, ram, known, scale ?? 1, guide) : null;
@@ -223,9 +244,11 @@ export function moreOf(
     if (p) portraits[id] = p;
   }
   const all = options.abilities === "all";
-  const combos = options.abilities === "learned" ? [] : (battle?.combos ?? combosOf(rom, ram)).filter((c) => all || c.ready);
+  const combosBy = options.abilities !== "learned" ? ("setting" as const) : tapped ? ("tap" as const) : null;
+  const combos = !combosBy ? [] : (battle?.combos ?? combosOf(rom, ram)).filter((c) => all || c.ready);
   if (battle) battle.combos = combos;
   const sheets = sheetsOf(rom, ram, next);
+  const camp = battle ? null : campView(rom, ram, guide);
   if (!all) for (const member of sheets) member.learns = [];
   return {
     ...(entry !== null && GOALS[entry] ? { goal: GOALS[entry] } : {}),
@@ -233,7 +256,9 @@ export function moreOf(
     doors: !guide || battle ? [] : doorsHere(rom, ram, art, entry),
     party,
     battle,
+    ...(camp ? { camp } : {}),
     combos,
+    ...(combosBy ? { combosBy } : {}),
     sheets,
     bag: bagOf(rom, ram, guide),
     quests: options.quests === "full" ? questsOf(rom, ram) : [],

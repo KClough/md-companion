@@ -9,13 +9,14 @@ import { mapName } from "../mapnames.ts";
 import { esc, memberCard, narrowOf, paint, rootOf } from "./look.ts";
 import { mapPanelOf } from "./pagepanels.ts";
 import { pickMember } from "./partypanel.ts";
+import { drawCamp } from "./shop.ts";
 
 const CSS = `
 .p4-map .zone { position: relative; flex: 1; min-height: 0; }
-.p4-map .zone[hidden], .p4-map .scroll[hidden], .p4-map .party[hidden] { display: none; }
+.p4-map .zone[hidden], .p4-map > .scroll[hidden], .p4-map .party[hidden], .p4-map .camp[hidden] { display: none; }
 .p4-map .ps4-head:not(.column) { height: calc(var(--u) * 12); }
 .p4-map .ps4-menu { max-width: 100%; }
-.p4-map .ps4-menu .dim { white-space: normal; text-align: center; }
+.p4-map .ps4-menu .hint { white-space: normal; text-align: center; }
 .p4-map .ps4-head button { text-align: center; }
 .p4-map .ps4-head.column { height: calc(var(--u) * 12); }
 .p4-map .zone .ps4-where { font-size: calc(var(--u) * 4.4); white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2;
@@ -25,7 +26,7 @@ const CSS = `
 .p4-map .zone .ps4-where:empty::before, .p4-map .zone .ps4-where.place::before { display: none; }
 .p4-map .zone .ps4-where.place { padding-left: 0; }
 .p4-map .zone .ps4-where.whole { position: absolute; display: block; }
-.p4-map .scroll:not([hidden]) { display: grid; place-items: center; }
+.p4-map > .scroll:not([hidden]) { display: grid; place-items: center; }
 .p4-map.narrow .ps4-head.column, .p4-map.narrow .ps4-head:not(.column) { height: calc(var(--u) * 15); }
 .p4-map.narrow .party .small .row { flex-direction: column; align-items: stretch; }
 .p4-map.narrow .party .small .face { align-self: center; }
@@ -49,6 +50,8 @@ const exploredMap = mapPanelOf("phantasy-star-4", mapName, {
   goalPanel: "quests",
 });
 
+const CAMP_TITLE = { item: "Items", equip: "Equip", remove: "Equip", technique: "Techniques", skill: "Skills" } as const;
+
 function strip(more: PS4More, size: PanelSize, interactive: boolean): string {
   const narrow = narrowOf(size);
   return more.party
@@ -64,11 +67,12 @@ function strip(more: PS4More, size: PanelSize, interactive: boolean): string {
 
 export const ps4MapPanel: PagePanel<PanelViews> = {
   ...sharedMap,
-  tabLabel: (views) => (views.goal && views.area.on ? (mapName(views.area.map) ?? null) : null),
+  tabLabel: (views) =>
+    views.more?.camp ? CAMP_TITLE[views.more.camp.kind] : views.goal && views.area.on ? (mapName(views.area.map) ?? null) : null,
   draw(host, views, size, tools) {
     const root = rootOf(host, "p4-map", size, CSS);
     if (!root.firstElementChild) {
-      root.innerHTML = `<div class="zone"><div class="map" style="height:100%"></div><span class="chests"></span></div><div class="scroll"></div><div class="party"></div>`;
+      root.innerHTML = `<div class="zone"><div class="map" style="height:100%"></div><span class="chests"></span></div><div class="scroll"></div><div class="party"></div><div class="camp" hidden></div>`;
       root.querySelector(".party")!.addEventListener("click", (e) => {
         const b = (e.target as HTMLElement).closest<HTMLElement>("[data-member]");
         if (!b || !tools) return;
@@ -76,13 +80,20 @@ export const ps4MapPanel: PagePanel<PanelViews> = {
         tools.show("party");
       });
     }
-    const [zone, card, bottom] = root.children as unknown as [HTMLElement, HTMLElement, HTMLElement];
+    const [zone, card, bottom, camp] = root.children as unknown as [HTMLElement, HTMLElement, HTMLElement, HTMLElement];
     const more = views.more;
+    // In a list of the game's own menu nobody walks: the thing under the cursor takes the page, and the map comes
+    // back as it was. Not in the map laid over the game (drawn without tools), which was asked for as a map.
+    camp.hidden = !more?.camp || !tools;
+    if (more?.camp && tools) {
+      zone.hidden = card.hidden = bottom.hidden = true;
+      return drawCamp(camp, more.camp, more, size);
+    }
     // No checklist over a scene. Clear the previous map as it may belong to a different save.
     const story = views.scene === "other" && !views.loading && !views.art?.party;
     zone.hidden = story;
     card.hidden = !story;
-    paint(card, story ? '<span class="dim">The map returns when you can move.</span>' : "");
+    paint(card, story ? "<span>The map returns when you can move.</span>" : "");
     // Not in a short column, where it would leave the map a slit: Party has a place of its own there.
     const showStrip = !!more && more.party.length > 0 && size.height > size.mm * (narrowOf(size) ? 110 : 60);
     bottom.hidden = !showStrip;

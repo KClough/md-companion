@@ -35,7 +35,7 @@ export interface Copy {
   extras: boolean;
 }
 
-export const PLAIN_NOTE = "Plays without wide view or Tweaks";
+export const PLAIN_NOTE = "Plays without widescreen or Tweaks";
 
 /** A plain player of its own for a copy no game here can use: its id and title, the plain module. */
 export function plainKnown(id: string, title: string): KnownGame {
@@ -57,21 +57,27 @@ export function copyNote(known: KnownGame, identity: GameIdentity): string {
   const parts: string[] = [];
   const v = identity.version;
   if (v && v !== "unknown region") parts.push(/^[A-Za-z]+$/.test(v) ? `${v} version` : v);
-  if (hasOwnFeatures(known) && identity.extras === false) parts.push("no wide view or Tweaks");
+  if (hasOwnFeatures(known) && identity.extras === false) parts.push("no widescreen or Tweaks");
   return parts.join(", ");
 }
 
 /**
- * The small tag on a list entry: what this game adds to a plain emulator ("Wide view", "Tweaks",
- * "Panels" on the PC). "" for a game with none, or a copy that gets none of them.
+ * The small tag on a list entry: what this game adds to a plain emulator, two words at most, the
+ * ones worth most first: "Widescreen", "Touch" (taps on the picture play the game), "Tweaks",
+ * "Right stick", "Second screen" (pages of its own beside the game). On the PC server (`companion`)
+ * "Panels", for a game with a companion there, comes after them in place of "Second screen". "" for
+ * a game with none; a copy that gets no extras keeps only what works on any copy.
  */
 export function featureTag(known: KnownGame, extras: boolean, companion: boolean): string {
+  const { game } = known;
   const parts: string[] = [];
-  if (extras && typeof known.game.wideView === "function") parts.push("Wide view");
-  if (extras && (known.game.houseRules?.length ?? 0) > 0) parts.push("Tweaks");
-  if (known.game.rightStick) parts.push("Right stick");
-  if (companion && known.host) parts.push("Panels");
-  return parts.join(" + ");
+  if (extras && typeof game.wideView === "function") parts.push("Widescreen");
+  // Input that acts on taps on the picture alone is on by itself on a touch screen (MenuInput.onWithTouch).
+  if (extras && game.menuInput?.onWithTouch && !game.menuInput.typingOnly) parts.push("Touch");
+  if (extras && (game.houseRules?.length ?? 0) > 0) parts.push("Tweaks");
+  if (game.rightStick) parts.push("Right stick");
+  if (extras && !companion && known.pagePanels) parts.push("Second screen");
+  return [...parts.slice(0, 2), ...(companion && known.host ? ["Panels"] : [])].join(" + ");
 }
 
 /**
@@ -116,7 +122,7 @@ export function classify(rom: Uint8Array): { ok: true; copy: Copy } | { ok: fals
       plain: true,
       rank: 0.5,
       version: "",
-      note: changed ? `${changed}: plays without wide view or Tweaks` : PLAIN_NOTE,
+      note: changed ? `${changed}: plays without widescreen or Tweaks` : PLAIN_NOTE,
       extras: false,
     },
   };

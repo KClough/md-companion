@@ -19,7 +19,7 @@
 //            shop of 4-byte entries: the spell, the highest level taught and the price a level.
 //   Decks ($57400): shop 6 is deck shop 0 and any other (the Crime Mall) deck shop 1. The decks
 //            at $1AB196, $70 bytes per shop of 14-byte entries (the deck, then its price as a
-//            long at +2), named at $1AB100 (24 bytes each); the programs at $1AB276, $30 bytes
+//            long at +2), named at $1AB118 (24 bytes each; the name before it is the deck no shop sells); the programs at $1AB276, $30 bytes
 //            per shop (combat, defence, mask and sense, $10 each) of 2-byte entries, named at
 //            $1AB378 (10 bytes each).
 //   Cyberware ($57F40, shop less 7): the prices at $1AB060, 8 longs per shop, in the order of
@@ -41,7 +41,7 @@ export const MAGIC_ITEMS = 0x1aaef8;
 export const MAGIC_SPELLS = 0x1aaf40;
 export const SPELL_FIRST = 50;
 export const DECKS = 0x1ab196;
-export const DECK_NAMES = 0x1ab100;
+export const DECK_NAMES = 0x1ab118;
 export const PROGRAMS = 0x1ab276;
 export const PROGRAM_NAMES = 0x1ab378;
 export const CYBER_PRICES = 0x1ab060;
@@ -145,6 +145,22 @@ export function itemList(rom: Uint8Array, at: number, rating: boolean): ShopItem
     out.push({ name: itemName(rom, item), price, note, ...(item < 12 ? { capacity: rom[ITEMS + item * ITEM_BYTES + 0x24] } : {}) });
   }
   return out;
+}
+
+/**
+ * The catalogue's place (shopList) for the list `list` of the shop open now ($FFF0B8) and the row in it, or -1
+ * where the catalogue holds none: the lists that sell for the player, fit a gun or work on the deck itself.
+ * `kind` is $FFF0B7 ($FF guns, 0 magic, 1 cyberware, 2 decks). The programs' three lists are one there, so
+ * a program's row is the one in its own list.
+ */
+export function shopRow(shop: number, kind: number, list: number, row: number): { section: number; row: number } {
+  let section = -1;
+  // The gun counter's order is guns, armour, kit; the catalogue's is guns, kit, armour.
+  if (kind === 0xff) section = shop < 3 ? ([0, 2, 1][list] ?? -1) : -1;
+  else if (kind === 0) section = list < 3 ? list : -1;
+  else if (kind === 1) section = 0;
+  else if (kind === 2) section = list > 3 ? -1 : (list === 3 ? 0 : 1) + (shop === 2 ? 3 : 0);
+  return { section, row: section < 0 ? -1 : row };
 }
 
 const caches = new WeakMap<Uint8Array, Shop[]>();

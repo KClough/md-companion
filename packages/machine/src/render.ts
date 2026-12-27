@@ -55,6 +55,43 @@ export const PLANE_CELLS = [32, 64, 32, 128];
 /** 3-bit colour channel to 8 bits (linear steps of 34). */
 const LEVEL = [0, 34, 68, 102, 136, 170, 204, 238];
 
+/** Spreads the low four 4-bit pixels of a tile row over the four bytes of a word, in the same order. */
+function spread(bits: number): number {
+  return (bits & 0x0f) | ((bits & 0xf0) << 4) | ((bits & 0xf00) << 8) | ((bits & 0xf000) << 12);
+}
+
+/**
+ * Draws pixels of one row of a tile into a line buffer, columns `i` to `end` (inside one cell), starting with the
+ * row's pixel `at`. `bits` is the row as `tileRowBits` gives it, before the flip in `entry`.
+ */
+export function tileRow(dst: DataView, i: number, end: number, entry: number, bits: number, at: number): void {
+  const flags = ((entry >> 8) & 0x80) | ((entry >> 9) & 0x30);
+  const flip = (entry & 0x0800) !== 0;
+  if (end - i === 8) {
+    // The whole row, four pixels to a word. A flipped row is written with the bytes in the opposite order.
+    const all = Math.imul(flags, 0x01010101);
+    if (flip) {
+      dst.setInt32(i, all | spread(bits), true);
+      dst.setInt32(i + 4, all | spread(bits >>> 16), true);
+    } else {
+      dst.setInt32(i, all | spread(bits >>> 16), false);
+      dst.setInt32(i + 4, all | spread(bits), false);
+    }
+    return;
+  }
+  for (; i < end; i++, at++) dst.setUint8(i, flags | ((bits >>> ((flip ? at : 7 - at) << 2)) & 0x0f));
+}
+
+/**
+ * Puts line-buffer pixels `top` over `under`, one byte each, one or four at a time. `top` shows where it is opaque,
+ * unless only `under` has priority. `under` must be 0 where it is transparent.
+ */
+function over(under: number, top: number): number {
+  const shows = ((top & 0x0f0f0f0f) + 0x7f7f7f7f) & (top | ~under) & 0x80808080;
+  const mask = ((shows << 1) - (shows >>> 7)) | 0; // all eight bits of each byte that shows
+  return (under & ~mask) | (top & mask);
+}
+
 /** The console's own picture, drawn one scanline at a time from the video chip's state. */
 export class Renderer {
   /** Pixels of margin round the console's picture in `pixels`: 0 here; a wider view sets them. */
@@ -89,23 +126,46 @@ export class Renderer {
    */
   spriteLimit = true;
 
+  /**
+   * True for a frame whose picture nobody will see, because another follows before the screen is drawn again: its
+   * lines are not drawn (the first may be, as it sets the size). A bigger picture is skipped only where the game's
+   * source allows it (`MapSource.skipsUnseen`), as some games' rules depend on the frames before.
+   */
+  unseen = false;
+
   protected readonly vdp: Vdp;
   // Per-line layers: bit 7 priority, bits 5-0 palette entry (0 in the low four bits = transparent).
   protected planeA = new Uint8Array(0);
   protected planeB = new Uint8Array(0);
   protected sprites = new Uint8Array(0);
+  // Views of the same buffers that read and write several pixels at once.
+  protected planeAView = new DataView(new ArrayBuffer(0));
+  protected planeBView = new DataView(new ArrayBuffer(0));
+  protected spritesView = new DataView(new ArrayBuffer(0));
   // Interlace mode 2: the first field's colours of the row being drawn.
   protected fieldRow = new Uint32Array(0);
   // The 64 colours at normal brightness, then shadowed (64-127), then highlighted (128-191).
   protected readonly rgb = new Uint32Array(192);
+  // `pixels` and `rgb` as signed words: read unsigned, an opaque colour is too big for a JavaScript engine's 32-bit
+  // integers and becomes a floating-point number.
+  protected pixelWords: Int32Array = new Int32Array(0);
+  protected readonly rgbWords = new Int32Array(this.rgb.buffer);
   // What `rgb` was built from: rebuilt only when the palette or the levels change.
   protected readonly cramSeen = new Uint16Array(64);
+  // Both palettes as 32-bit words, two colours each.
+  protected readonly cramWords: Int32Array;
+  protected readonly cramSeenWords = new Int32Array(this.cramSeen.buffer);
   protected readonly levelsSeen = new Int32Array(8).fill(-1);
   protected readonly littleEndian = new Uint8Array(new Uint32Array([1]).buffer)[0] === 1;
   protected readonly black: number;
+  protected readonly vramView: DataView;
+  protected readonly satView: DataView;
 
   constructor(vdp: Vdp) {
     this.vdp = vdp;
+    this.vramView = new DataView(vdp.vram.buffer);
+    this.satView = new DataView(vdp.sat.buffer);
+    this.cramWords = new Int32Array(vdp.cram.buffer);
     this.black = this.littleEndian ? 0xff000000 : 0x000000ff;
     this.allocate();
   }
@@ -122,6 +182,10 @@ export class Renderer {
       this.planeA = new Uint8Array(outWidth);
       this.planeB = new Uint8Array(outWidth);
       this.sprites = new Uint8Array(outWidth);
+      this.planeAView = new DataView(this.planeA.buffer);
+      this.planeBView = new DataView(this.planeB.buffer);
+      this.spritesView = new DataView(this.sprites.buffer);
+      this.pixelWords = new Int32Array(this.pixels.buffer);
       this.fieldRow = new Uint32Array(outWidth);
     }
     return resized;
@@ -141,6 +205,7 @@ export class Renderer {
   /** Draws scanline `y` (0 to pictureHeight - 1) into `pixels`. */
   renderLine(y: number): void {
     if (y === 0) this.frameSize();
+    else if (this.unseen) return;
     this.consoleRow(y, y * this.outWidth, 0, this.outWidth, true, true);
   }
 
@@ -176,24 +241,13 @@ export class Renderer {
         if (field === 1) this.fieldRow.set(out.subarray(base + from, base + to));
         this.drawDoubleLayers(y, 2 * y + field, width, from, to);
       } else {
-        this.drawPlane(this.planeB, y, (reg[4] & 0x07) << 13, 1, from, to);
+        this.drawPlane(this.planeBView, y, (reg[4] & 0x07) << 13, 1, from, to);
         this.drawPlaneAOrWindow(y, width, from, to);
         this.drawSprites(y, width, from, to);
       }
 
-      const a = this.planeA;
-      const b = this.planeB;
-      const s = this.sprites;
-      const rgb = this.rgb;
-      if (reg[12] & 0x08) {
-        const back = reg[7] & 0x3f;
-        for (let i = from; i < to; i++) out[base + i] = rgb[this.shIndex(s[i], a[i], b[i], back)];
-      } else {
-        for (let i = from; i < to; i++) {
-          const c = this.front(s[i], a[i], b[i]);
-          out[base + i] = c < 0 ? backdrop : rgb[c];
-        }
-      }
+      if (reg[12] & 0x08) this.composeShaded(base, from, to);
+      else this.compose(base, from, to, backdrop);
       if (field === 1) {
         const first = this.fieldRow;
         for (let i = from; i < to; i++) {
@@ -211,17 +265,58 @@ export class Renderer {
     }
   }
 
+  /**
+   * Composes the line buffers into `pixels` in the console's priority order (the same as `front`), for output columns
+   * `from` to `to`.
+   */
+  protected compose(base: number, from: number, to: number, backdrop: number): void {
+    const a = this.planeAView;
+    const b = this.planeBView;
+    const s = this.spritesView;
+    const out = this.pixelWords;
+    const rgb = this.rgbWords;
+    // `over` gives 0 where nothing is opaque, and an opaque pixel is never colour 0, so entry 0 stands for the
+    // backdrop here.
+    const first = rgb[0];
+    rgb[0] = backdrop;
+    let i = from;
+    for (; i + 4 <= to; i += 4) {
+      let c = over(over(0, b.getInt32(i, true)), a.getInt32(i, true));
+      const sprites = s.getInt32(i, true);
+      if (sprites !== 0) c = over(c, sprites);
+      const at = base + i;
+      out[at] = rgb[c & 0x3f];
+      out[at + 1] = rgb[(c >> 8) & 0x3f];
+      out[at + 2] = rgb[(c >> 16) & 0x3f];
+      out[at + 3] = rgb[(c >> 24) & 0x3f];
+    }
+    for (; i < to; i++) out[base + i] = rgb[over(over(over(0, b.getUint8(i)), a.getUint8(i)), s.getUint8(i)) & 0x3f];
+    rgb[0] = first;
+  }
+
+  /** The same in shadow/highlight mode. */
+  protected composeShaded(base: number, from: number, to: number): void {
+    const a = this.planeA;
+    const b = this.planeB;
+    const s = this.sprites;
+    const out = this.pixelWords;
+    const rgb = this.rgbWords;
+    const back = this.vdp.reg[7] & 0x3f;
+    for (let i = from; i < to; i++) out[base + i] = rgb[this.shIndex(s[i], a[i], b[i], back)];
+  }
+
   protected loadPalette(): void {
     const cram = this.vdp.cram;
     const lv = this.levels;
-    const cramSeen = this.cramSeen;
+    const words = this.cramWords;
+    const seen = this.cramSeenWords;
     const levelsSeen = this.levelsSeen;
     let same = true;
     for (let k = 0; k < 8 && same; k++) same = levelsSeen[k] === lv[k];
-    for (let i = 0; i < 64 && same; i++) same = cramSeen[i] === cram[i];
+    for (let i = 0; i < 32 && same; i++) same = seen[i] === words[i];
     if (same) return;
     for (let k = 0; k < 8; k++) levelsSeen[k] = lv[k];
-    cramSeen.set(cram);
+    this.cramSeen.set(cram);
     const half = lv[7] >> 1;
     for (let i = 0; i < 64; i++) {
       const v = cram[i];
@@ -272,14 +367,12 @@ export class Renderer {
 
   /** The eight pixels (4 bits each, leftmost highest) of row `fineY` of a name-table entry's tile, before horizontal flip. */
   protected tileRowBits(entry: number, fineY: number): number {
-    const vram = this.vdp.vram;
-    const at = (((entry & 0x7ff) << 5) + ((entry & 0x1000 ? 7 - fineY : fineY) << 2)) & 0xffff;
-    return (vram[at] << 24) | (vram[(at + 1) & 0xffff] << 16) | (vram[(at + 2) & 0xffff] << 8) | vram[(at + 3) & 0xffff];
+    return this.vramView.getInt32(((entry & 0x7ff) << 5) + ((entry & 0x1000 ? 7 - fineY : fineY) << 2));
   }
 
+  /** The word of video memory at an even address. */
   protected word(addr: number): number {
-    const vram = this.vdp.vram;
-    return (vram[addr & 0xffff] << 8) | vram[(addr + 1) & 0xffff];
+    return this.vramView.getUint16(addr & 0xfffe);
   }
 
   /** Colour (0-15) of one pixel of a tile, from its name-table entry. */
@@ -291,7 +384,7 @@ export class Renderer {
   }
 
   /** A scrolling plane into a line buffer, for output columns `from` to `to`. `which`: 0 for plane A, 1 for plane B. */
-  protected drawPlane(dst: Uint8Array, y: number, nameTable: number, which: number, from: number, to: number): void {
+  protected drawPlane(dst: DataView, y: number, nameTable: number, which: number, from: number, to: number): void {
     const vdp = this.vdp;
     const reg = vdp.reg;
     const planeW = PLANE_CELLS[reg[16] & 3];
@@ -304,25 +397,22 @@ export class Renderer {
     const hRow = hScrollRow(hMode, y);
     const hScroll = this.word(hTable + hRow * 4 + which * 2) & 0x3ff;
     const columnScroll = (reg[11] & 4) !== 0;
-    const left = this.left;
-    let lastCol = -1;
-    let entry = 0;
-    let lastRow = -1;
-    for (let i = from; i < to; i++) {
-      const x = i - left;
-      let vIndex = which;
-      if (columnScroll) vIndex += Math.min(19, Math.max(0, x >> 4)) << 1;
-      const py = (y + (vdp.vsram[vIndex] & 0x3ff)) & maskY;
+    const vsram = vdp.vsram;
+    let py = (y + (vsram[which] & 0x3ff)) & maskY;
+    // One cell at a time (less at the ends, and where the next column's scroll begins).
+    for (let i = from; i < to; ) {
+      const x = i - this.left;
       const px = (x - hScroll) & maskX;
-      const col = px >> 3;
-      const row = py >> 3;
-      if (col !== lastCol || row !== lastRow) {
-        entry = this.word(nameTable + ((row * planeW + col) << 1));
-        lastCol = col;
-        lastRow = row;
+      const at = px & 7;
+      let end = i + 8 - at;
+      if (columnScroll) {
+        py = (y + (vsram[which + (Math.min(19, Math.max(0, x >> 4)) << 1)] & 0x3ff)) & maskY;
+        end = Math.min(end, i + 16 - (x & 15));
       }
-      const c = this.tilePixel(entry, px & 7, py & 7);
-      dst[i] = ((entry >> 8) & 0x80) | ((entry >> 9) & 0x30) | c;
+      if (end > to) end = to;
+      const entry = this.word(nameTable + (((py >> 3) * planeW + (px >> 3)) << 1));
+      tileRow(dst, i, end, entry, this.tileRowBits(entry, py & 7), at);
+      i = end;
     }
   }
 
@@ -349,19 +439,59 @@ export class Renderer {
     }
     const left = this.left;
     if (winTo <= winFrom) {
-      this.drawPlane(this.planeA, y, nameA, 0, from, to);
+      this.drawPlane(this.planeAView, y, nameA, 0, from, to);
       return;
     }
-    if (left + winFrom > from) this.drawPlane(this.planeA, y, nameA, 0, from, Math.min(to, left + winFrom));
-    if (left + winTo < to) this.drawPlane(this.planeA, y, nameA, 0, Math.max(from, left + winTo), to);
+    if (left + winFrom > from) this.drawPlane(this.planeAView, y, nameA, 0, from, Math.min(to, left + winFrom));
+    if (left + winTo < to) this.drawPlane(this.planeAView, y, nameA, 0, Math.max(from, left + winTo), to);
     const h40 = width === 320;
     const nameW = h40 ? (reg[3] & 0x3c) << 10 : (reg[3] & 0x3e) << 10;
     const tableW = h40 ? 64 : 32;
-    const row = y >> 3;
-    const dst = this.planeA;
-    for (let x = Math.max(winFrom, from - left); x < winTo && left + x < to; x++) {
-      const entry = this.word(nameW + ((row * tableW + (x >> 3)) << 1));
-      dst[left + x] = ((entry >> 8) & 0x80) | ((entry >> 9) & 0x30) | this.tilePixel(entry, x & 7, y & 7);
+    const rowAt = nameW + (((y >> 3) * tableW) << 1);
+    const last = Math.min(winTo, to - left);
+    for (let x = Math.max(winFrom, from - left); x < last; ) {
+      const at = x & 7;
+      const end = Math.min(last, x + 8 - at);
+      const entry = this.word(rowAt + ((x >> 3) << 1));
+      tileRow(this.planeAView, left + x, left + end, entry, this.tileRowBits(entry, y & 7), at);
+      x = end;
+    }
+  }
+
+  /**
+   * Draws row `row` of a sprite into a line buffer, its left edge at column `x`, for columns `from` to `to`: its
+   * first `cells` cells, where no earlier sprite in the list has a pixel. `size` and `attr` are as the chip keeps
+   * them; `mark` is added to the flag bits of its pixels.
+   */
+  protected spriteRow(
+    dst: Uint8Array,
+    tiles: Uint8Array,
+    x: number,
+    from: number,
+    to: number,
+    row: number,
+    size: number,
+    attr: number,
+    cells: number,
+    mark: number,
+  ): void {
+    const cellsH = ((size >> 2) & 3) + 1;
+    const cellsV = (size & 3) + 1;
+    if (attr & 0x1000) row = cellsV * 8 - 1 - row;
+    const flip = (attr & 0x0800) !== 0;
+    const flags = ((attr >> 8) & 0x80) | ((attr >> 9) & 0x30) | mark;
+    for (let c = 0; c < cells; c++, x += 8) {
+      if (x + 8 <= from || x >= to) continue;
+      // Sprite tiles run down each column, then across.
+      const t = ((attr & 0x7ff) + (flip ? cellsH - 1 - c : c) * cellsV + (row >> 3)) & 0x7ff;
+      const at = (t << 5) + ((row & 7) << 2);
+      const bits = (tiles[at] << 24) | (tiles[at + 1] << 16) | (tiles[at + 2] << 8) | tiles[at + 3];
+      if (bits === 0) continue;
+      const end = Math.min(to, x + 8);
+      for (let i = Math.max(from, x); i < end; i++) {
+        const p = (bits >>> ((flip ? i - x : 7 - i + x) << 2)) & 0x0f;
+        if (p !== 0 && (dst[i] & 0x0f) === 0) dst[i] = flags | p;
+      }
     }
   }
 
@@ -381,42 +511,25 @@ export class Renderer {
     let index = 0;
     let sawNonZeroX = false;
     const satMask = (vdp.reg[12] & 1) !== 0 ? 0x3ff : 0x1ff;
-    const sat = vdp.sat;
+    const sat = this.satView;
     for (let n = 0; n < maxSprites; n++) {
-      const at = table + index * 8;
-      const satAt = (index * 8) & satMask;
-      // Nine bits of Y (interlace mode 2 keeps ten: drawDoubleSprites).
-      const sy = (((sat[satAt] << 8) | sat[satAt + 1]) & 0x1ff) - 128;
-      const size = sat[satAt + 2];
-      const link = sat[satAt + 3] & 0x7f;
-      const cellsH = ((size >> 2) & 3) + 1;
-      const cellsV = (size & 3) + 1;
-      if (y >= sy && y < sy + cellsV * 8) {
+      // Y, size and link in one word. Nine bits of Y (interlace mode 2 keeps ten: drawDoubleSprites).
+      const head = sat.getInt32((index * 8) & satMask);
+      const row = y + 128 - ((head >> 16) & 0x1ff);
+      const size = (head >> 8) & 0xff;
+      const link = head & 0x7f;
+      if (row >= 0 && row < (size & 3) * 8 + 8) {
+        const at = table + index * 8;
         const attr = this.word(at + 4);
         const rawX = this.word(at + 6) & 0x1ff;
         // A sprite at horizontal position 0 hides the rest of the list on this line.
         if (rawX === 0 && sawNonZeroX) break;
         if (rawX !== 0) sawNonZeroX = true;
         if (++onLine > maxPerLine) break;
+        const cells = Math.min(((size >> 2) & 3) + 1, pixelsLeft >> 3);
         // The console keeps 9 bits of the position, so a sprite far to the right wraps round.
-        const sx = rawX - 128;
-        let row = y - sy;
-        if (attr & 0x1000) row = cellsV * 8 - 1 - row;
-        const flags = ((attr >> 8) & 0x80) | ((attr >> 9) & 0x30);
-        const tile = attr & 0x7ff;
-        const spriteWidth = cellsH * 8;
-        for (let k = 0; k < spriteWidth; k++) {
-          if (pixelsLeft-- <= 0) break;
-          const i = sx + k + left;
-          if (i < from || i >= to) continue;
-          if (dst[i] & 0x0f) continue; // an earlier sprite in the list is in front
-          const col = attr & 0x0800 ? spriteWidth - 1 - k : k;
-          // Sprite tiles run down each column, then across.
-          const t = (tile + (col >> 3) * cellsV + (row >> 3)) & 0x7ff;
-          const byte = vdp.vram[((t << 5) + ((row & 7) << 2) + ((col & 7) >> 1)) & 0xffff];
-          const c = col & 1 ? byte & 0x0f : byte >> 4;
-          if (c) dst[i] = flags | c;
-        }
+        this.spriteRow(dst, vdp.vram, rawX - 128 + left, from, to, row, size, attr, cells, 0);
+        pixelsLeft -= cells * 8;
         if (pixelsLeft <= 0) break;
       }
       if (link === 0 || link >= maxSprites) break;

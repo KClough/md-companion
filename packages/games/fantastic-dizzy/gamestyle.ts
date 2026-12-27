@@ -16,7 +16,7 @@
 // $80 on, the figures shifted down a row onto the letters' baseline, nine empty tiles as the frame.
 import type { GameWatch, WatchFeed } from "../../machine/src/game.ts";
 import { Genesis, buttonMask } from "../../machine/src/genesis.ts";
-import { layoutFrame, GAME_STYLE_EVENT, type GameStyleFacts, type GameStyleView, readGameStyle } from "../shared/gamestyle.ts";
+import { layoutFrame, GAME_STYLE_EVENT, type GameStyleFacts, type GameStyleView, hiddenPace, readGameStyle } from "../shared/gamestyle.ts";
 import { u16 } from "../shared/bytes.ts";
 import { IN_PLAY } from "./companion.ts";
 
@@ -102,19 +102,26 @@ export function readDizzyStyle(
 const STARTS = [300, 504, 708, 912];
 const LETTERS_AT = 450;
 const FIGURES_AT = 1250;
+/**
+ * With a look stored, the hidden console starts only after this live frame, once the live one has had time for its
+ * own opening screens.
+ */
+const TITLE_FRAMES = 600;
 
 export function styleWatch(machine: Genesis, feed: WatchFeed): GameWatch {
   let look: GameStyleView | null | undefined;
   let hidden: Genesis | null = null;
   let text: { vram: Uint8Array; cram: Uint16Array; base: number } | null = null;
   let resend = false;
+  const pace = hiddenPace(feed, 1);
   return {
     afterFrame() {
       if (feed.holding) return;
       if (resend && look) feed.push(GAME_STYLE_EVENT, { ...look });
       resend = false;
       if (look === undefined) {
-        // One hidden frame for each frame of play, until both are read (about 21 seconds).
+        // Until both are read: about 21 seconds when the device has no look stored.
+        if (feed.lookSame || (feed.lookKept && machine.frame < TITLE_FRAMES) || !pace()) return;
         const m = (hidden ??= new Genesis(machine.rom, { sound: false }));
         const f = m.frame;
         m.setButtons(0, STARTS.some((s) => f >= s && f < s + 8) ? buttonMask("Start") : 0);

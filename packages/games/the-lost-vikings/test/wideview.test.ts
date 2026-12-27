@@ -115,7 +115,7 @@ for (const version of ["US (dump)", "Europe (dump)"]) {
           touch: true,
           count: pagePanels.panels.length + 1,
           picture: { left: 0, right: 1280, gamePx: 2 },
-          inset: pagePanels.oneScreenTabs?.inset ?? 0,
+          clear: pagePanels.oneScreenTabs?.clear,
           side: pagePanels.oneScreenTabs?.side,
           top: pagePanels.oneScreenTabs?.top,
         })!;

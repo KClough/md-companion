@@ -1,27 +1,28 @@
 // "Second screen theme: Game / Standard" for Light Crusader (packages/games/shared/panelstyle.ts).
 //
-// Draws the Jump and Status panels and the margin in the game's status strip: the menu's white
+// Draws the Jump, Map and Status panels and the margin in the game's status strip: the menu's white
 // capitals on the strip's dark blue, inside its red and gold bevel, with figures in the bevel's
 // gold and warnings in its red, all read while the game runs (gamestyle.ts).
 
 import { panelStyle } from "../../shared/panelstyle.ts";
 import type { PanelStyleText } from "../../shared/panelstyle.ts";
-import { LC_STYLE, lcLookFits } from "../gamestyle.ts";
+import { LC_STYLE, boxLook, lcLookFits } from "../gamestyle.ts";
 
 export const LC_PANEL_TEXT: PanelStyleText = {
   bodyMm: 5,
   headMm: 6.2,
-  heads: [".lc.status .place", ".lc.side > b"],
-  small: [".lc .stat .k", ".lc .elem .k", ".lc .legend", ".lc .note"],
-  muted: [".lc .label", ".lc .note", ".lc .stat .k", ".lc .elem .k", ".lc .legend"],
+  heads: [".lc .place", ".lc.side > b"],
+  small: [".lc .stat .k", ".lc .landhead", ".lc .elem .k", ".lc .legend", ".lc .note"],
+  muted: [".lc .label", ".lc .note", ".lc .stat .k", ".lc .landhead", ".lc .elem .k", ".lc .legend"],
   buttons: [".lc button"],
-  accept: lcLookFits,
+  accept: (look) => lcLookFits(look) || boxLook(look),
   extraCss: (on, surface) => `
   ${on} .lc { color: var(--gs-text); line-height: 1.25; font-family: var(--gs-font), system-ui, sans-serif; }
-  ${on}, ${on} button, ${surface} .pp-nav, ${surface} .pp-nav button, ${surface} .pp-tabs button, ${surface} .pp-list button { text-transform: uppercase; }
+  ${on}, ${on} button, ${on} .compare-table, ${on} .ps4-helper, ${surface} .pp-nav, ${surface} .pp-nav button, ${surface} .pp-tabs button, ${surface} .pp-list button { text-transform: uppercase; }
   ${on} .lc .stat, ${on} .lc .elem { background: transparent; border: 0; border-bottom: 2px solid var(--gs-red, #cc0000); border-radius: 0; }
-  ${on} .lc .stat .v, ${on} .lc b, ${on} .lc .elem .v, ${on} .lc.status .place { color: var(--gs-gold, #eeee00); font-weight: normal; }
-  ${on} .lc .stat .k, ${on} .lc .elem .k, ${on} .lc .legend, ${on} .lc .note { line-height: 1.3; }
+  ${on} .lc .stat .v, ${on} .lc b, ${on} .lc .elem .v, ${on} .lc .place { color: var(--gs-gold, #eeee00); font-weight: normal; }
+  ${on} .lc .stat .k, ${on} .lc .landhead, ${on} .lc .elem .k, ${on} .lc .legend, ${on} .lc .note { line-height: 1.3; }
+  ${on} .lc .mapkey { line-height: 1; color: var(--gs-text); }
   ${on} .lc .stat .v.air { color: var(--gs-sky, #66ccee); }
   ${on} .lc .stat .v.drop { color: var(--gs-orange, #ee8800); }
   ${on} .lc .stat .v.pit { color: #ff6b5e; }

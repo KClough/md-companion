@@ -67,7 +67,7 @@ test("the real game: the whole font unpacked from the ROM, as the title unpacks 
   assert.notEqual(Array.from(glyphs(look)[ALL.indexOf("O")]!.rows).join(), Array.from(glyphs(look)[ALL.indexOf("0")]!.rows).join());
 
   const m = new Genesis(rom, { sound: true, render: false });
-  const obs = pagePanels.open!({ rom } as never);
+  const obs = pagePanels.open!({ rom, kept: {}, keep() {} });
   let sent: GameStyleView | null = null;
   const feed = {
     holding: false,

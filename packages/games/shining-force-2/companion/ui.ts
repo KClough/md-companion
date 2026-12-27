@@ -35,7 +35,7 @@ export interface PanelContext {
   /** The player's own name for a portrait, a member's name when known, or "Portrait n". */
   speaker(portrait: number | null): string;
   /** Saves the player's own name for a map, a portrait or the playthrough (empty clears it). */
-  setLabel(what: "map" | "speaker" | "playthrough", index: number, label: string): Promise<boolean>;
+  setLabel(what: "map" | "speaker" | "playthrough" | "secrets", index: number, label: string): Promise<boolean>;
 }
 
 const KIND_LABEL: Record<NameKind, string> = { item: "Item", class: "Class", spell: "Spell", ally: "Member", enemy: "Enemy" };
@@ -234,5 +234,5 @@ export function recapHtml(r: Recap, names: RecapNames, lines: readonly JournalLi
   const last = list(r.lastLines)
     .map((s) => lines.find((l) => l.seq === s))
     .filter((l): l is JournalLine => !!l);
-  return `<h2>Last time <span class="dim" style="font-weight:400;font-size:0.9rem">${esc(span)}</span></h2><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>${last.length ? `<div class="dim" style="margin-top:6px">The last lines:</div><ul>${last.map((l) => `<li>${l.speaker !== null ? `<b>${esc(names.speaker(l.speaker))}:</b> ` : ""}${esc(l.text.replace(/\n/g, " "))}</li>`).join("")}</ul>` : ""}`;
+  return `<h2>Last time <span style="font-weight:400">${esc(span)}</span></h2><ul>${items.map((i) => `<li>${i}</li>`).join("")}</ul>${last.length ? `<div style="margin-top:6px">The last lines:</div><ul>${last.map((l) => `<li>${l.speaker !== null ? `<b>${esc(names.speaker(l.speaker))}:</b> ` : ""}${esc(l.text.replace(/\n/g, " "))}</li>`).join("")}</ul>` : ""}`;
 }

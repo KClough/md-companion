@@ -1,0 +1,59 @@
+# Saved states, format version 3
+
+A saved state is one file: a header, a list of parts, and a trailer. All integers are little-endian. Checksums are
+CRC-32C (Castagnoli). Version 2 was the format of the TypeScript app; the crate `mdarchive` reads it.
+
+## Header
+
+| Field | Size |
+| --- | --- |
+| `MDSTATE` and a zero byte | 8 |
+| Format version (3) | 4 |
+| Length of the ROM identifier, then the identifier in UTF-8 | 4 + length |
+| Length of the program version, then the version in UTF-8; for people, not evaluated | 4 + length |
+
+## Part
+
+| Field | Size |
+| --- | --- |
+| Length of the name, 1 to 255 | 1 |
+| Name | length |
+| Kind of the values; bit 7 set: the part is needed | 1 |
+| Number of values | 4 |
+| Checksum of the values | 4 |
+| Values | number x size of the kind |
+
+Kinds: 1 `u8`, 2 `u16`, 3 `u32`, 4 `u64`, 5 `i32`, 6 `i64`, 7 `f32`, 8 `f64`, 9 UTF-8 text, counted in bytes.
+
+## Trailer
+
+| Field | Size |
+| --- | --- |
+| Zero byte (no part has a name of length 0) | 1 |
+| Number of parts | 4 |
+| Checksum of the header, of every part without its values, and of the trailer up to here | 4 |
+
+## Names
+
+| Name | Contents |
+| --- | --- |
+| `machine/...` | The console, for example `machine/vdp/vram`. `engine/tests/state.txt` lists these parts |
+| `game/...` | What the game's own code remembers from earlier frames |
+| `tag` | Identifier of the playthrough |
+| `view` | The explored map |
+| `picture` | A PNG image |
+
+The name of a list's element contains its index, counted from 0: `machine/sound/ym/ch/2/op/0/env`.
+
+## Compatibility
+
+1. The name and meaning of a part never change. A value with a new meaning gets a new name.
+2. A reader refuses a state with a needed part it does not know. It ignores other unknown parts. (Development versions
+   before the first release wrote twelve needed parts that have been dropped; `IGNORED` in `engine/src/state.rs` lists
+   them.)
+3. A reader refuses a state without one of the needed `machine/` parts, or with another kind or number of values than it
+   expects. The exceptions are the cartridge's save RAM, `machine/battery` and `machine/eeprom/...`: if they do not
+   fit, the console keeps its own. The same applies to parts added after the first release, which older states lack.
+4. If the `game/` parts are missing or do not fit, the game's code starts without them.
+5. A value that can be computed from others is not stored.
+6. The format version increases only when older readers can no longer parse the file.

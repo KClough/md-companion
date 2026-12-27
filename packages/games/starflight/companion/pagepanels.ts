@@ -60,8 +60,8 @@ export const pagePanels: PagePanels<SessionView> = {
   follow: followPanel,
   displaySettings: [LOOK.display, ...DISPLAY_SETTINGS],
   dress: (p) => LOOK.wrap(p),
-  // On a planet's surface the wide view puts the game's gauge 10 to 16 game pixels from the right
-  // edge (the renderer keeps a moved panel's distance from its nearest edge): the squares that open
-  // the panels over the game keep clear of it, in every scene, so they never jump.
-  oneScreenTabs: { inset: 18 },
+  // On a planet's surface the wide view puts the game's gauge along most of the right edge, so the
+  // squares that open the panels over the game stand at the left one, under the window the game has
+  // in that corner (its last row is 83), in every scene, so they never jump.
+  oneScreenTabs: { side: "left", clear: { top: 84 } },
 };

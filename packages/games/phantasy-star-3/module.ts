@@ -7,8 +7,7 @@ import { wideViewForBuilds } from "../shared/builds.ts";
 import { houseRules } from "./houserules.ts";
 import { wideView } from "./wideview.ts";
 import type { CartridgeFacts } from "../identify.ts";
-import { gameStyleWatch } from "../shared/gamestyle.ts";
-import { ps3Style } from "./gamestyle.ts";
+import { styleWatch } from "./gamestyle.ts";
 import { watch as artWatch } from "./artmap.ts";
 
 /**
@@ -55,7 +54,7 @@ export const game: GameModule = {
   // "Second screen theme: Game", the field's or the battle's (gamestyle.ts).
   watch(machine, sink) {
     const art = artWatch(machine, sink);
-    const style = gameStyleWatch(ps3Style)(machine, sink);
+    const style = styleWatch(machine, sink);
     return {
       afterFrame() {
         art.afterFrame();

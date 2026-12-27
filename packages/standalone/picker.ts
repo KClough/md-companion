@@ -1,12 +1,13 @@
 // The ROM picker page: the files chosen, what each became, and an archive's list of ROMs.
 
-import { quitAction } from "../player/menu.ts";
 import { ARCHIVE_WORDS } from "../archive/index.ts";
-import { answerCopy, answerPick, keepPicked, likelyExtras, storedGames } from "./library.ts";
+import { likelyExtras } from "../games/shown.ts";
+import { pageFoot } from "./foot.ts";
+import { answerCopy, answerPick, keepPicked, storedGames } from "./library.ts";
 import type { ArchiveQuestion, PickLine } from "./library.ts";
 import type { KeyStore } from "./routes.ts";
 import type { FolderRoms, RomFile, RomFolderApi } from "./desktop.ts";
-import { ask, dialogOf, esc, nav, setNavAgain } from "./nav.ts";
+import { ask, dialogOf, esc, footAgain, nav, quitRow, setNavAgain, wireQuit } from "./nav.ts";
 import { folderBridge } from "./savesfolder.ts";
 
 /** More files than this ticked at once are added with no questions: the best copy of each game in an archive. */
@@ -25,7 +26,6 @@ export function picker(
   folder: FolderRoms | null = null,
 ): void {
   document.title = "Add games";
-  const quit = quitAction();
   const intro =
     api && folder
       ? "Choose your ROM folder, then tick the games to add. Your files are never changed."
@@ -33,20 +33,23 @@ export function picker(
   host.innerHTML = `<main class="psc-page"><h1>Add games</h1>
 <p>${message ? `${esc(message)} ` : ""}${esc(intro)}</p>
 <input type="file" multiple hidden data-id="file">
-<ul><li><button class="psc-item" data-id="choose"><span class="t">Choose files</span><span class="n"></span></button></li>
+<ul><li><button class="psc-item" data-id="every" hidden><span class="t"></span><span class="n">Every file in your ROM folder that has not been looked at yet.</span></button></li>
+<li><button class="psc-item" data-id="extras" hidden><span class="t"></span><span class="n">Their names look like games with widescreen, panels or Tweaks here.</span></button></li>
+<li><button class="psc-item" data-id="choose"><span class="t">Choose files</span><span class="n"></span></button></li>
 <li><button class="psc-item" data-id="folder" hidden><span class="t">Choose a ROM folder</span><span class="n"></span></button></li>
 <li><button class="psc-item" data-id="once" hidden><span class="t">Play a file once</span><span class="n">Play a game file without adding it to the list.</span></button></li>
 <li><a class="psc-item" href="/?choose=1" data-id="done"${haveGames ? "" : " hidden"}><span class="t">Back to the games</span></a></li></ul>
 <ul data-id="report"></ul>
 <ul><li><a class="psc-item" href="/?saves=1" data-id="saves"><span class="t">Import saves</span><span class="n">From a saves file this app exported.</span></a></li>
-<li><a class="psc-item" href="/?about=1" data-id="about"><span class="t">About</span><span class="n">App name, version and licence.</span></a></li>${quit ? `<li><button class="psc-item" data-id="quit"><span class="t">Quit app</span></button></li>` : ""}</ul></main>`;
+<li><a class="psc-item" href="/?about=1" data-id="about"><span class="t">About</span><span class="n">App name, version and licence.</span></a></li>${quitRow()}</ul></main>`;
   const part = (id: string) => host.querySelector(`[data-id="${id}"]`) as HTMLElement;
   const input = part("file") as HTMLInputElement;
   const done = part("done");
   const report = part("report");
   const quitBtn = host.querySelector<HTMLElement>('[data-id="quit"]');
-  if (quitBtn && quit) quitBtn.addEventListener("click", () => quit());
+  wireQuit(host);
   const items = () => [
+    ...["every", "extras"].map(part).filter((row) => !row.hidden),
     part("choose"),
     ...(part("folder").hidden ? [] : [part("folder")]),
     ...(part("once").hidden ? [] : [part("once")]),
@@ -56,7 +59,16 @@ export function picker(
     part("about"),
     ...(quitBtn ? [quitBtn] : []),
   ];
-  setNavAgain(() => nav(items(), 1));
+  /** Where "Add games" (or "Choose files") stands: a row never starts on "Add all". */
+  const own = () => items().indexOf(part("choose"));
+  /** The mark on this row; B goes back to the games once there are some. */
+  const move = (start = 0) => nav(items(), start, done.hidden ? {} : { back: () => done.click() });
+  pageFoot();
+  // After a question the mark is where it was.
+  setNavAgain(() => {
+    const at = items().findIndex((row) => row.classList.contains("sel"));
+    move(at < 0 ? own() : at);
+  });
 
   /** Says what became of each file, and wires the questions some lines ask. */
   const show = async (lines: PickLine[], summary = "") => {
@@ -71,7 +83,7 @@ export function picker(
           li.innerHTML = said.map((x) => esc(x.text)).join("<br>");
           li.className = `line ${said.every((x) => x.ok) ? "good" : "bad"}`;
           done.hidden = false;
-          nav(items(), 1);
+          move(own() + 1);
         };
         li.querySelector("[data-choice]")!.addEventListener("click", () => void choose());
         continue;
@@ -82,7 +94,7 @@ export function picker(
           const said = await answerCopy(store, l.ask!, button.dataset.choice as "both" | "new");
           const li = report.querySelector(`[data-line="${i}"]`)!;
           li.innerHTML = `${esc(l.text)}. ${esc(said)}`;
-          nav(items(), 1);
+          move(own() + 1);
         });
       }
     }
@@ -90,7 +102,7 @@ export function picker(
     // Start on "Back to the games", or on the first question when there is one.
     const asks = report.querySelectorAll(".psc-item").length;
     const back = items().indexOf(done);
-    nav(items(), asks ? back + 1 : Math.max(0, back));
+    move(asks ? back + 1 : Math.max(0, back));
     // An archive whose best is not clear: its list opens at once (the first such archive).
     const first = lines.findIndex((l) => l.pick);
     if (first >= 0) report.querySelector<HTMLElement>(`[data-line="${first}"] [data-choice]`)!.click();
@@ -108,7 +120,9 @@ export function picker(
     }
     // "" on Android until the player grants a folder: Add games then asks for one first.
     const where = () => api.folders?.().roms ?? "your ROM folder";
-    const describe = (files: RomFile[]) => {
+    let whole: RomFile[] = [];
+    let extras: RomFile[] = [];
+    const describe = async (files: RomFile[]) => {
       choose.querySelector(".t")!.textContent = "Add games";
       choose.querySelector(".n")!.textContent = !where()
         ? "Choose a ROM folder, then tick the games to add."
@@ -117,23 +131,38 @@ export function picker(
           : "Your ROM folder holds no game files yet.";
       change.querySelector(".t")!.textContent = where() ? "Change ROM folder" : "Choose a ROM folder";
       change.querySelector(".n")!.textContent = where() ? `Now: ${where()}` : "None chosen yet";
+      whole = await folder.fresh(files);
+      extras = whole.filter((f) => likelyExtras(f.name));
+      const rows = [
+        ["every", `Add all ${whole.length.toLocaleString("en")}`, whole.length > 1],
+        ["extras", `Add the ${extras.length.toLocaleString("en")} with extras`, extras.length > 1 && extras.length < whole.length],
+      ] as const;
+      for (const [id, label, offered] of rows) {
+        part(id).hidden = !offered;
+        part(id).querySelector(".t")!.textContent = label;
+      }
     };
     const none = () =>
       `No game files were found in ${where()} or the folders inside it. MD Companion reads .md, .gen, .bin, .smd, .sgd and .68k files, and ${ARCHIVE_WORDS} that holds one.`;
-    describe([]);
-    void folder.files().then(describe);
     let busy = false;
+    void describe([]);
+    void folder.files().then(async (files) => {
+      await describe(files);
+      const marked = items().find((row) => row.classList.contains("sel"));
+      // The two rows on top have come in above the mark: it stays on the row it was on.
+      if (!busy && marked && !document.querySelector("dialog")) move(Math.max(0, items().indexOf(marked)));
+    });
     change.addEventListener("click", () => {
       if (busy) return;
       void api.chooseRomFolder().then(async (chosen) => {
         if (!chosen) return;
         const files = await folder.files(true);
-        describe(files);
+        await describe(files);
         report.innerHTML =
           (files.length
             ? `<li class="line good">${esc(count(files.length, "game file"))} found in ${esc(chosen)}. Choose Add games to tick the ones you want.</li>`
             : `<li class="line bad">${esc(none())}</li>`) + savesHint();
-        nav(items(), 0);
+        move(own());
       });
     });
     choose.addEventListener("click", async () => {
@@ -141,47 +170,58 @@ export function picker(
       const first = !where();
       if (first && !(await api.chooseRomFolder())) return;
       const files = await folder.files(true);
-      describe(files);
+      await describe(files);
       if (!files.length) {
         report.innerHTML = `<li class="line bad">${esc(none())}</li>`;
-        nav(items(), 1);
+        move(own() + 1);
         return;
       }
-      const ticked = await pickFromFolder(files, where());
-      if (!ticked.length) return;
+      await addFiles(await pickFromFolder(files, where()), first);
+    });
+    part("every").addEventListener("click", () => void addFiles(whole));
+    part("extras").addEventListener("click", () => void addFiles(extras));
+    const addFiles = async (ticked: RomFile[], first = false) => {
+      if (busy || !ticked.length) return;
       busy = true;
       // Read and recognised one file at a time, so the page stays live and Stop works between files.
       const quiet = ticked.length > ASK_UP_TO;
       let stop = false;
-      report.innerHTML = `<li class="line" data-id="progress"></li><li><button class="psc-item" data-id="stop"><span class="t">Stop adding</span><span class="n">Games added so far are kept.</span></button></li>`;
+      report.innerHTML = `<li class="line" data-id="progress">Adding ${count(ticked.length, "file")}</li><li><button class="psc-item" data-id="stop" data-does="Stop adding"><span class="t">Stop adding</span><span class="n">Games added so far are kept.</span></button></li>`;
       part("stop").addEventListener("click", () => {
         stop = true;
       });
+      host.querySelector(".sel")?.classList.remove("sel"); // the row that started it: one mark on the page
       nav([part("stop")], 0);
-      const lines: PickLine[] = [];
       let looked = 0;
-      for (const file of ticked) {
-        if (stop) break;
-        const name = file.name.slice(file.name.lastIndexOf("/") + 1);
-        part("progress").textContent = `Adding ${(looked + 1).toLocaleString("en")} of ${ticked.length.toLocaleString("en")}: ${name}`;
-        await new Promise((painted) => setTimeout(painted, 0));
-        const bytes = await api.readRom(file.name).catch(() => null);
-        looked++;
-        if (!bytes) {
-          lines.push({
-            name,
-            ok: false,
-            text: `${name}: could not be read. Check the file and that the ROM folder still opens, then try Add games again.`,
-          });
-          continue;
+      const lines = await folder.sorting(async () => {
+        const said: PickLine[] = [];
+        const read: RomFile[] = [];
+        for (const file of ticked) {
+          if (stop) break;
+          const name = file.name.slice(file.name.lastIndexOf("/") + 1);
+          part("progress").textContent = `Adding ${(looked + 1).toLocaleString("en")} of ${ticked.length.toLocaleString("en")}: ${name}`;
+          await new Promise((painted) => setTimeout(painted, 0));
+          const bytes = await api.readRom(file.name).catch(() => null);
+          looked++;
+          if (!bytes) {
+            said.push({
+              name,
+              ok: false,
+              text: `${name}: could not be read. Check the file and that the ROM folder still opens, then try Add games again.`,
+            });
+            continue;
+          }
+          // Unpacked once: the same ROMs are recognised and kept.
+          const unpacked = await folder.adding(file, bytes);
+          const kept = await keepPicked(store, [{ name, bytes, looked: unpacked }], { several: quiet ? "all" : "ask" });
+          if (!kept.some((l) => l.pick)) read.push(file); // an archive still to be asked about is not done with
+          // Many files at once: the better copy is simply played, and no file's bytes are held for a question.
+          for (const line of kept) said.push(quiet ? { name: line.name, ok: line.ok, text: line.text, added: line.added } : line);
         }
-        // Unpacked once: the same ROMs are recognised and kept.
-        const unpacked = await folder.adding(file, bytes);
-        const said = await keepPicked(store, [{ name, bytes, looked: unpacked }], { several: quiet ? "all" : "ask" });
-        // Many files at once: the better copy is simply played, and no file's bytes are held for a question.
-        for (const line of said) lines.push(quiet ? { name: line.name, ok: line.ok, text: line.text, added: line.added } : line);
-      }
+        return { read, said };
+      });
       busy = false;
+      await describe(await folder.files());
       const added = lines.filter((l) => l.added).length;
       const refused = lines.filter((l) => !l.ok);
       const summary = [
@@ -195,13 +235,13 @@ export function picker(
       const shown = lines.length > 12 ? lines.filter((l) => !l.ok || l.ask || l.pick) : lines;
       await show([...shown.filter((l) => l.ok), ...shown.filter((l) => !l.ok)], summary);
       if (first) report.insertAdjacentHTML("beforeend", savesHint());
-    });
-    nav(items());
+    };
+    move(own());
     return;
   }
 
   part("choose").addEventListener("click", () => input.click());
-  nav(items());
+  move();
   input.addEventListener("change", async () => {
     const files = await Promise.all(
       [...(input.files ?? [])].map(async (f) => ({ name: f.name, bytes: new Uint8Array(await f.arrayBuffer()) })),
@@ -267,9 +307,7 @@ async function pickFromFolder(files: RomFile[], where: string): Promise<RomFile[
   let dir = "";
   let extrasOnly = false;
   const d = dialogOf(`<form method="dialog" class="psc-folder"><h2 data-id="where"></h2>
-<p>Tick the games to add, then choose Add selected. Likely supported: the name looks like a game with a wide view, panels or Tweaks here (checked when added).</p>
-<input class="psc-item" type="search" data-id="filter" placeholder="Type part of a name to narrow the list" autocomplete="off" spellcheck="false">
-<div class="psc-buttons"><button type="button" class="psc-item" data-id="extras"></button><button type="button" class="psc-item" data-id="all"></button></div>
+<div class="psc-buttons psc-tools"><input class="psc-item" type="search" data-id="filter" placeholder="Type part of a name" autocomplete="off" spellcheck="false"><button type="button" class="psc-item" data-id="extras"></button><button type="button" class="psc-item" data-id="all"></button></div>
 <ul class="psc-scroll" data-id="rows"></ul>
 <div class="psc-buttons"><button class="psc-item" value="add" data-id="add"></button><button class="psc-item" value=""><span class="t">Cancel</span></button></div></form>`);
   const part = (id: string) => d.querySelector(`[data-id="${id}"]`) as HTMLElement;
@@ -282,6 +320,7 @@ async function pickFromFolder(files: RomFile[], where: string): Promise<RomFile[
     part("all").textContent =
       shown.length && shown.every((f) => ticked.has(f.name)) ? "Untick all shown" : `Tick all shown (${shown.length.toLocaleString("en")})`;
     part("extras").textContent = extrasOnly ? "Show every game file" : "Show only likely supported";
+    footAgain();
   };
   const draw = (focus: "rows" | "keep" = "rows") => {
     const view = folderRows(files, dir, filter.value, extrasOnly);
@@ -316,7 +355,11 @@ async function pickFromFolder(files: RomFile[], where: string): Promise<RomFile[
     const items = [...d.querySelectorAll<HTMLElement>(".psc-item")];
     const first = items.findIndex((el) => rows.contains(el));
     const at = focus === "keep" ? items.indexOf(filter) : first >= 0 ? first : items.indexOf(part("add"));
-    nav(items, Math.max(0, at), { back: () => d.close("") });
+    nav(items, Math.max(0, at), {
+      back: () => d.close(""),
+      backWord: "Cancel",
+      start: { word: () => (ticked.size ? `Add ${ticked.size.toLocaleString("en")}` : ""), run: () => d.close("add") },
+    });
     if (focus === "keep") filter.focus();
   };
   rows.addEventListener("change", (e) => {
@@ -371,7 +414,12 @@ async function pickFromArchive(q: ArchiveQuestion): Promise<number[]> {
   const d = dialogOf(`<form method="dialog"><h2>${esc(q.archive)}: which to add?</h2><ul class="psc-scroll">${rows}</ul>
 <div class="psc-buttons"><button class="psc-item" value="add"><span class="t">Add selected</span></button><button class="psc-item" value=""><span class="t">Cancel</span></button></div></form>`);
   const boxes = [...d.querySelectorAll<HTMLInputElement>("input[data-i]")];
-  const said = await ask(d, 0);
+  const ticked = () => boxes.filter((b) => b.checked).length;
+  for (const b of boxes) b.addEventListener("change", footAgain);
+  const said = await ask(d, 0, {
+    backWord: "Cancel",
+    start: { word: () => (ticked() ? `Add ${ticked()}` : ""), run: () => d.close("add") },
+  });
   return said === "add" ? boxes.filter((b) => b.checked).map((b) => Number(b.dataset.i)) : [];
 }
 

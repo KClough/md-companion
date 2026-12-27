@@ -23,6 +23,8 @@ export function createCompanionHost(options: { rom: Uint8Array; dataDir: string 
   // An unreadable record starts empty and the file is left as it is this session.
   const visited = readKept(file("visited.json"));
   if (visited.value !== null) kept["visited.json"] = visited.value;
+  const guide = readKept(file("guide.json"));
+  if (guide.value !== null) kept["guide.json"] = guide.value;
   const logic = openCompanion({
     rom: options.rom,
     kept,

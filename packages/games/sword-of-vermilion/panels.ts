@@ -6,6 +6,10 @@
 // cave only his own square) and the sectors and cave rooms the game's map givers have revealed
 // ($FFC820, one byte per sector, cave rooms from $FFC8B0).
 
+import { TOWNS, TOWNS_SEEN, caveName, caveSigns, roadSigns, townOf, townSigns } from "./atlas.ts";
+import type { Atlas, Sign } from "./atlas.ts";
+import type { FightView, SovCompare } from "./compare.ts";
+import type { StoryView } from "./story.ts";
 import type { GameStyleView } from "../shared/gamestyle.ts";
 import type { Explored } from "../shared/explored.ts";
 import { CAVE_ROOMS, GROUND_LETTER, SECTOR, SECTORS_X, SECTORS_Y, WORLD_H, WORLD_W, groundOf } from "./world.ts";
@@ -63,6 +67,32 @@ export interface MapView {
   seen: number;
   /** Sectors (overworld) or rooms revealed by the game. */
   revealed: number;
+  /** Ways out, stairs, locked doors and shut chests, once the player asked for them. */
+  signs?: Sign[];
+  /** Towns by name on the land: those he has been to or whose gate he has seen. */
+  towns?: { x: number; y: number; name: string }[];
+  /** Where the story leads, once the player asked how. */
+  goal?: { x: number; y: number; name: string };
+}
+
+/** What the player asked to be told, each at a tap of its own and kept. */
+export interface Guide {
+  /** Where to look and what to bring, beside the goal. */
+  how: boolean;
+  /** Ways out, stairs, doors and chests on the maps. */
+  signs: boolean;
+  /** Towns he has not been to, by name. */
+  towns: boolean;
+}
+export const QUIET: Guide = { how: false, signs: false, towns: false };
+
+/** The whole land for the page of the towns. */
+export interface LandView {
+  /** WORLD_W by WORLD_H squares as letters, each followed by how many, in base 36 (`unpackLand`). */
+  squares: string;
+  towns: { x: number; y: number; name: string; been: boolean }[];
+  hero: { x: number; y: number } | null;
+  goal: { x: number; y: number; name: string } | null;
 }
 
 export interface PartyView {
@@ -94,10 +124,18 @@ export interface PartyView {
 
 export interface SovViews {
   gameStyle?: GameStyleView;
+  /** The look of the game's own blue box, while a comparison shows. */
+  passingStyle?: GameStyleView;
   on: boolean;
   map: MapView;
   party: PartyView;
   travel: ReturnType<typeof travel>;
+  guide?: Guide;
+  story?: StoryView;
+  fight?: FightView;
+  land?: LandView;
+  /** What the choice on the console's screen changes, a thing found or a level gained (compare.ts); absent otherwise. */
+  compare?: SovCompare;
 }
 
 export const OFF_MAP: MapView = {
@@ -167,14 +205,14 @@ function townPlan(ram: Uint8Array) {
   // The town gate numbers are 0..15. House layouts may repeat. Only show a
   // house if the whole floor fits the console, and never keep marks for it.
   if (state === 2 ? id >= 16 : width !== 20 || height !== 14) return null;
-  const name = state === 2 ? (id === 0 ? "Wyclif" : id === 1 ? "Parma" : "Town") : state === 4 ? "Indoors" : "Upstairs";
+  const name = state === 2 ? TOWNS[townOf(id)]!.name : state === 4 ? "Indoors" : "Upstairs";
   const visible = {
     x0: Math.ceil(left / 16),
     y0: Math.ceil(top / 16),
     x1: Math.floor((left + 320) / 16) - 1,
     y1: Math.floor((top + 224) / 16) - 1,
   };
-  return { width, height, x, y, name, visible, record: state === 2 ? 1 + CAVE_ROOMS + id : null };
+  return { id, width, height, x, y, name, visible, record: state === 2 ? 1 + CAVE_ROOMS + id : null };
 }
 
 // The step test at $39C0 accepts high nibbles 0,2,3,E,F. The open
@@ -196,7 +234,7 @@ function street(kind: number): string {
   }
 }
 
-function townMap(ram: Uint8Array, seen: Explored, plan: NonNullable<ReturnType<typeof townPlan>>): MapView {
+function townMap(ram: Uint8Array, seen: Explored, plan: NonNullable<ReturnType<typeof townPlan>>, guide: Guide): MapView {
   const { width, height, x, y, name, record } = plan;
   const rows: string[] = [];
   for (let r = 0; r < height; r++) {
@@ -217,6 +255,7 @@ function townMap(ram: Uint8Array, seen: Explored, plan: NonNullable<ReturnType<t
     sector: null,
     seen: record === null ? width * height : seen.count(record),
     revealed: 0,
+    ...(guide.signs && record !== null ? { signs: townSigns(ram, plan.id) } : {}),
   };
 }
 
@@ -260,11 +299,84 @@ export function markSeen(ram: Uint8Array, seen: Explored): number {
 
 const facingOf = (ram: Uint8Array): Facing => FACINGS[(u16(ram, FACING) >> 1) & 3];
 
+const inSector = (ram: Uint8Array) => {
+  const [x, y, sx, sy] = [POS_X, POS_Y, SECTOR_X, SECTOR_Y].map((a) => u16(ram, a)) as [number, number, number, number];
+  return x < SECTOR && y < SECTOR && sx < SECTORS_X && sy < SECTORS_Y ? { x: sx * SECTOR + x, y: sy * SECTOR + y } : null;
+};
+
+/** One letter a square of the whole land, " " where nothing is known. */
+function landRow(ram: Uint8Array, world: World, seen: Explored, r: number): string {
+  let s = "";
+  for (let c = 0; c < WORLD_W; c++) {
+    const square = world.overworld[r * WORLD_W + c]!;
+    const known = square !== 0xfe && (ram[MAP_REVEALED + (r >> 4) * SECTORS_X + (c >> 4)] || seen.has(OVERWORLD_MAP, c, r));
+    s += known ? GROUND_LETTER[groundOf(square)] : " ";
+  }
+  return s;
+}
+const sectorsOpen = (ram: Uint8Array) => {
+  let n = 0;
+  for (let i = 0; i < SECTORS_X * SECTORS_Y; i++) if (ram[MAP_REVEALED + i]) n++;
+  return n;
+};
+/** The towns the page may name. */
+const townsOn = (ram: Uint8Array, rows: (r: number) => string, all: boolean) =>
+  TOWNS.map((t, i) => ({ ...t, been: ram[TOWNS_SEEN + i] !== 0 })).filter((t) => all || t.been || rows(t.y)[t.x] !== " ");
+
+/** The land kept between two looks: it only changes when a square is seen or a map given. */
+export class Land {
+  private key = "";
+  private rows: string[] = [];
+  private squares = "";
+
+  read(ram: Uint8Array, world: World, seen: Explored): { rows: string[]; squares: string } {
+    const open = Array.from(ram.subarray(MAP_REVEALED, MAP_REVEALED + SECTORS_X * SECTORS_Y), (v) => (v ? 1 : 0)).join("");
+    const key = `${seen.count(OVERWORLD_MAP)}/${open}`;
+    if (key !== this.key) {
+      this.key = key;
+      this.rows = Array.from({ length: WORLD_H }, (_, r) => landRow(ram, world, seen, r));
+      this.squares = packLand(this.rows);
+    }
+    return { rows: this.rows, squares: this.squares };
+  }
+}
+/** Letters and how many of each, " " as "_". */
+export const packLand = (rows: string[]): string =>
+  rows.join("").replace(/(.)\1*/g, (run) => `${run[0] === " " ? "_" : run[0]}${run.length.toString(36)};`);
+export function unpackLand(squares: string): string[] {
+  const all = squares
+    .split(";")
+    .map((run) => (run[0] === "_" ? " " : (run[0] ?? "")).repeat(Number.parseInt(run.slice(1) || "0", 36)))
+    .join("");
+  return Array.from({ length: WORLD_H }, (_, r) => all.slice(r * WORLD_W, (r + 1) * WORLD_W));
+}
+export function landView(ram: Uint8Array, land: { rows: string[]; squares: string }, guide: Guide, goal: LandView["goal"]): LandView {
+  return {
+    squares: land.squares,
+    towns: townsOn(ram, (r) => land.rows[r]!, guide.towns),
+    // In a cave the squares are the room's: his place on the land is kept apart.
+    hero: ram[IN_CAVE] ? keptPlace(ram) : inSector(ram),
+    goal: guide.how ? goal : null,
+  };
+}
+function keptPlace(ram: Uint8Array): { x: number; y: number } | null {
+  const [x, y, sx, sy] = [0xc66a, 0xc66c, 0xc66e, 0xc670].map((a) => u16(ram, a)) as [number, number, number, number];
+  return x < SECTOR && y < SECTOR && sx < SECTORS_X && sy < SECTORS_Y ? { x: sx * SECTOR + x, y: sy * SECTOR + y } : null;
+}
+
 /** The automap now: the hero's map with what was seen and what the game revealed. */
-export function readMap(ram: Uint8Array, world: World, seen: Explored): MapView {
+export function readMap(
+  ram: Uint8Array,
+  world: World,
+  seen: Explored,
+  guide: Guide = QUIET,
+  atlas: Atlas | null = null,
+  land = new Land(),
+  goal: MapView["goal"] | null = null,
+): MapView {
   if (!playing(ram)) return OFF_MAP;
   const plan = townPlan(ram);
-  if (plan) return townMap(ram, seen, plan);
+  if (plan) return townMap(ram, seen, plan, guide);
   if ([1, 3, 5, 0x1f].includes(u16(ram, GAMEPLAY_STATE))) return OFF_MAP;
   const x = u16(ram, POS_X);
   const y = u16(ram, POS_Y);
@@ -290,31 +402,14 @@ export function readMap(ram: Uint8Array, world: World, seen: Explored): MapView 
       sector: null,
       seen: seen.count(caveMap(room)),
       revealed: open ? 1 : 0,
+      ...(guide.signs && atlas ? { signs: caveSigns(ram, atlas, squares, room) } : {}),
     };
   }
-  const sx = u16(ram, SECTOR_X);
-  const sy = u16(ram, SECTOR_Y);
-  let revealed = 0;
-  const openSector = new Uint8Array(SECTORS_X * SECTORS_Y);
-  for (let i = 0; i < openSector.length; i++)
-    if (u8(ram, MAP_REVEALED + i)) {
-      openSector[i] = 1;
-      revealed++;
-    }
-  const rows: string[] = [];
-  for (let r = 0; r < WORLD_H; r++) {
-    let s = "";
-    const sectorRow = (r >> 4) * SECTORS_X;
-    for (let c = 0; c < WORLD_W; c++) {
-      const square = world.overworld[r * WORLD_W + c];
-      s += square !== 0xfe && (openSector[sectorRow + (c >> 4)] || seen.has(OVERWORLD_MAP, c, r)) ? GROUND_LETTER[groundOf(square)] : " ";
-    }
-    rows.push(s);
-  }
+  const { rows } = land.read(ram, world, seen);
   const state = u16(ram, GAMEPLAY_STATE);
   const inTown = u8(ram, FIRST_PERSON) !== 0xff && state >= 1 && state <= 6;
-  const hero =
-    x < SECTOR && y < SECTOR && sx < SECTORS_X && sy < SECTORS_Y ? { x: sx * SECTOR + x, y: sy * SECTOR + y, facing: facingOf(ram) } : null;
+  const spot = inSector(ram);
+  const hero = spot ? { ...spot, facing: facingOf(ram) } : null;
   return {
     on: true,
     place: inTown ? "town" : "overworld",
@@ -323,9 +418,12 @@ export function readMap(ram: Uint8Array, world: World, seen: Explored): MapView 
     height: WORLD_H,
     rows,
     hero,
-    sector: hero ? { x: sx, y: sy } : null,
+    sector: hero ? { x: hero.x >> 4, y: hero.y >> 4 } : null,
     seen: seen.count(OVERWORLD_MAP),
-    revealed,
+    revealed: sectorsOpen(ram),
+    towns: townsOn(ram, (r) => rows[r]!, guide.towns).map(({ x, y, name }) => ({ x, y, name })),
+    ...(guide.signs && atlas ? { signs: roadSigns(ram, atlas, hero) } : {}),
+    ...(guide.how && goal ? { goal } : {}),
   };
 }
 
@@ -381,7 +479,7 @@ export function travel(ram: Uint8Array, map: MapView, p: PartyView) {
   const battle = state === 0x0f || state === 0x10;
   const place = battle
     ? "Battle"
-    : (map.local ?? (map.place === "cave" ? `Cave ${map.room}` : map.place === "overworld" && map.on ? "Overworld" : ""));
+    : (map.local ?? (map.place === "cave" ? caveName(map.room ?? -1) : map.place === "overworld" && map.on ? "Overworld" : ""));
   let hint = "";
   if (!p.on || (!battle && !map.local && u8(ram, FIRST_PERSON) !== 0xff)) return { place: "", hint: "" };
   if (battle) hint = "Tap C to strike.";

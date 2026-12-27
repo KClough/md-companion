@@ -129,7 +129,7 @@ test("a foe's packed record is read", () => {
     { name: f.name, hp: f.hp, xp: f.xp, ac: f.ac, damage: f.damage, speed: f.speed, attacks: f.attacks, magic: f.magic },
     { name: "Foe 7", hp: 12, xp: 250, ac: 4, damage: 60, speed: 9, attacks: 3, magic: 20 },
   );
-  assert.deepEqual(f.resists, ["Fire", "Cold", "Poison"]);
+  assert.deepEqual(f.resists, ["Fire", "Acid", "Sleep"]);
   assert.deepEqual([f.touch, f.special, f.specialChance], ["touch 0", "special 2", 86]);
   assert.deepEqual(
     [f.undead, f.missile, f.advances, f.regenerates, f.friends, f.gold, f.gems, f.itemLevel],
@@ -140,7 +140,19 @@ test("a foe's packed record is read", () => {
 
 test("an item's record is read and its kind follows the table's runs", () => {
   const t = readTables(madeUp())!;
-  assert.deepEqual(t.items[5], { index: 5, name: "Thing 5", kind: "weapon", barred: 0x10, power: 9, bonus: "Luck +15", value: 150 });
+  assert.deepEqual(t.items[5], {
+    index: 5,
+    name: "Thing 5",
+    kind: "weapon",
+    barred: 0x10,
+    power: 9,
+    bonus: "Luck +15",
+    stat: 5,
+    amount: 15,
+    wearable: true,
+    use: 0,
+    value: 150,
+  });
   assert.deepEqual(
     [itemKind(65), itemKind(66), itemKind(92), itemKind(111), itemKind(115), itemKind(127), itemKind(155), itemKind(160)],
     ["weapon", "two-handed weapon", "missile weapon", "other", "shield", "armour", "helm", "other"],
@@ -241,7 +253,7 @@ test("an item is compared with what a member wears in the same place", () => {
 test("the condition byte in words", () => {
   assert.deepEqual(
     [conditionOf(0), conditionOf(0x40), conditionOf(0x44), conditionOf(0x81)],
-    ["Good", "Unconscious", "Unconscious, Silenced", "Dead"],
+    ["Good", "Unconscious", "Unconscious, Diseased", "Dead"],
   );
 });
 

@@ -92,10 +92,14 @@ test("reading a ROM by a path name is refused", () => {
   assert.equal(readRomFile(folder, ".."), null);
   assert.equal(readRomFile(folder, "a\\b.gen"), null);
   assert.equal(readRomFile(folder, "C:game.gen"), null);
-  for (const climb of ["../b.gen", "a/../../b.gen", "a//b.gen", "/b.gen", "a/./b.gen", "a/C:b.gen"]) {
+  for (const climb of ["../b.gen", "a/../../b.gen", "a//b.gen", "/b.gen", "a/./b.gen", "a/C:b.gen", "a/.. /b.gen", "a/.../b.gen"]) {
     assert.equal(safeRomPath(climb), null, climb);
     assert.equal(readRomFile(folder, climb), null, climb);
   }
+  // Two dots inside a name are no climb.
+  writeFileSync(join(folder, "Ecco Jr..7z"), new Uint8Array([7]));
+  assert.deepEqual(readRomFile(folder, "Ecco Jr..7z"), new Uint8Array([7]));
+  assert.ok(listRomFiles(folder).some((f) => f.name === "Ecco Jr..7z"));
 });
 
 test("a path below the ROM folder is listed only when it can be read back: 600 characters, not 601", () => {
@@ -133,6 +137,12 @@ test("the ROM folder is listed by name with its folders, and one file inside a f
   assert.deepEqual(readRomFile(folder, "Japan/c.ZIP"), new Uint8Array([5, 6, 7]));
   assert.deepEqual(readRomFile(folder, "Japan/Deep/d.bin"), new Uint8Array([8]));
   assert.equal(readRomFile(folder, "Japan"), null, "a folder is not a file");
+  assert.equal(readRomFile(folder, "notes.txt"), null, "not a game file");
+  // A link inside the folder that leads out of it is refused; a ROM folder that is itself a link is not.
+  const out = (path: string) => (path.endsWith("b.gen") ? join(tmpdir(), "elsewhere", "b.gen") : path);
+  assert.equal(readRomFile(folder, "b.gen", out), null);
+  const moved = (path: string) => path.replace(folder, join(tmpdir(), "elsewhere"));
+  assert.deepEqual(readRomFile(folder, "b.gen", moved), new Uint8Array([1, 2]));
   // The endings listed here are the page's own: every ROM ending and every archive ending.
   for (const name of ["a.md", "a.gen", "a.bin", "a.smd", "a.sgd", "a.68k", "a.zip", "a.7z", "a.txt", "a.exe", "a.png"])
     assert.equal(GAME_FILE.test(name), ROM_EXTENSION.test(name) || ARCHIVE_EXTENSION.test(name), name);

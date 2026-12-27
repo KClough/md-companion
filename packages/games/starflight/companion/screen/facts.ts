@@ -3,10 +3,13 @@
 // in Node (test/screen.test.ts).
 
 import { ELEMENT_NAMES } from "../../core/ram/trade.ts";
+import { FUEL_ELEMENT } from "../../core/ram/map-rev01.ts";
+import { sayGoal } from "../../goal.ts";
 import { richnessNow } from "../../core/ram/decode.ts";
-import { verdict } from "../../core/session/planner.ts";
+import { fuelFor, verdict } from "../../core/session/planner.ts";
 import type { Point } from "../../core/session/planner.ts";
 import type { Lead } from "../../core/session/leads.ts";
+import type { PlanetRef } from "../../core/session/tracker.ts";
 import type { PlanetState, TravelPlanet, TravelSystem } from "../../core/session/travel.ts";
 import { numberSystemObjects } from "../../core/session/travel.ts";
 import { STARPORT_SHAPE } from "../../art.ts";
@@ -84,7 +87,7 @@ export function whereText(v: V, art: Art | null): string {
   if (m === "starport") return ROOMS[s.location.screen ?? ""] ?? "Starport";
   if (m === "meeting") return "Encounter";
   if (m === "space") return at ? `Hyperspace ${place(at)}` : "Hyperspace";
-  const planet = m === "flight" ? null : (s.planet ?? s.lastPlanet);
+  const planet = m === "flight" ? null : planetNow(s);
   if (planet && at) {
     const name = planetName(v, art, at, planet.index ?? null, planet.x, planet.y);
     return m === "orbit" ? `In orbit: ${name}` : `On ${name.toLowerCase()}`;
@@ -166,6 +169,20 @@ export const element = (v: V, e: number): { name: string; price: number | null }
   price: v.state?.trade?.prices[e] ?? null,
 });
 
+/** The planet the ship is at. In orbit none until the tracker knows which: the last one's page is never shown for the next. */
+export const planetNow = (s: NonNullable<V["state"]>): PlanetRef | null =>
+  s.planet ?? (s.location.inOrbit && s.location.class !== "surface" ? null : s.lastPlanet);
+
+/** Whether landing there crushes the ship: null until the game's Analysis has told its gravity, or when it cannot be known. */
+export function crushes(v: V, p: TravelPlanet | null): boolean | null {
+  const at = p?.minerals?.place;
+  return v.perils && at != null && p!.readouts.GRAVITY ? v.perils.crush.includes(at) : null;
+}
+
+/** Its elements that the Scan has named, as numbers in the hold's order; the game keeps one more to itself. */
+export const namedOre = (p: TravelPlanet | null): number[] =>
+  [...new Set(p?.minerals?.elements)].filter((e) => p!.readouts.LITHOSPHERE?.includes((ELEMENT_NAMES[e] ?? "").toUpperCase()));
+
 export interface OrePlanet {
   system: TravelSystem;
   planet: PlanetFacts;
@@ -174,15 +191,26 @@ export interface OrePlanet {
   minerals: number | null;
   away: number | null;
 }
-/** Every scanned planet by what its best element sells for, then by how much is left. */
+/** How many planets with ore the list leaves out, and why: not analysed yet, or deadly. */
+export function oreLeftOut(v: V, art: Art | null): { unread: number; deadly: number } {
+  const all = (v.campaign.travel?.systems ?? []).flatMap((s) => planetsOf(v, art, s)).filter((p) => namedOre(p.log).length);
+  return {
+    unread: all.filter((p) => crushes(v, p.log) == null).length,
+    deadly: all.filter((p) => crushes(v, p.log) != null && !canLand(v, p.log)).length,
+  };
+}
+/** Known to be no danger to the ship, on the ground or in orbit. */
+export const canLand = (v: V, p: TravelPlanet | null): boolean => crushes(v, p) === false && p!.minerals!.place !== v.perils!.melts;
+
+/** Every planet with ore the Scan has named where the ship can land, by what its best element sells for, then by how much is left. */
 export function orePlanets(v: V, art: Art | null): OrePlanet[] {
   const ship = shipAt(v),
     out: OrePlanet[] = [];
   for (const system of v.campaign.travel?.systems ?? [])
     for (const planet of planetsOf(v, art, system)) {
-      const found = planet.log?.minerals;
-      if (!found) continue;
-      const elements = [...new Set(found.elements)].map((e) => element(v, e)).sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
+      const named = namedOre(planet.log);
+      if (!named.length || !canLand(v, planet.log)) continue;
+      const elements = named.map((e) => element(v, e)).sort((a, b) => (b.price ?? 0) - (a.price ?? 0));
       out.push({
         system,
         planet,
@@ -193,6 +221,32 @@ export function orePlanets(v: V, art: Art | null): OrePlanet[] {
       });
     }
   return out.sort((a, b) => b.best - a.best || (b.minerals ?? 0) - (a.minerals ?? 0));
+}
+
+/** What the goal still takes, in one line (goal.ts), or "". Never the ship's fuel. */
+export function goalLine(v: V, art: Art | null): string {
+  const g = v.goal,
+    t = v.state?.trade;
+  if (!g || g.done) return "";
+  const aboard = (t?.hold ?? []).reduce(
+    (n, tenths, e) => (e === FUEL_ELEMENT ? n : n + Math.floor((tenths * (t!.prices[e] ?? 0)) / 10)),
+    0,
+  );
+  const known = orePlanets(v, art)
+    .filter((o) => o.minerals !== 0)
+    .flatMap((o) =>
+      o.elements
+        .filter((e) => e.price && e.name !== ELEMENT_NAMES[FUEL_ELEMENT])
+        .map((e) => ({ name: e.name, price: e.price!, where: `${place(o.system)} ${o.planet.name.toLowerCase()}`, away: o.away })),
+    );
+  return sayGoal(g, aboard, known);
+}
+
+/** Winning this fight takes the fuel that would still fly the ship home. */
+export function strands(v: V, takes: number): boolean {
+  const p = planInputs(v),
+    home = p && fuelFor(Math.hypot(p.g.x - p.home.x, p.g.y - p.home.y), p.R);
+  return !!p && !!home && takes > 0 && p.fuel >= home && p.fuel - takes / 10 < home;
 }
 
 export interface Trip {

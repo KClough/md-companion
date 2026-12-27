@@ -7,6 +7,8 @@ import type { Command, GameMessage, PanelMessage, SlotInfo, ViewsMessage } from 
 import { kitPanels } from "./kitpanels.ts";
 import { panelTabPreferences } from "./paneltabprefs.ts";
 import { SessionFollower } from "./remote.ts";
+import { tallLower } from "./tallpages.ts";
+import { NOT_WHOLE } from "./wholegame.ts";
 import {
   EDGE_CHECK_COLOURS,
   NOBODY_SENDING,
@@ -25,6 +27,8 @@ export interface PanelPageOptions extends Pick<SurfaceOptions, "storeFor"> {
   picture?: (gameId: string, slot: number) => Promise<Uint8Array | null>;
   /** True for a game with Tweaks (its module's house rules): its panels then include the Tweaks. */
   hasTweaks?: (gameId: string) => boolean;
+  /** Loads what a game's panels need, before its first message is drawn. Resolves at once when nothing is missing. */
+  whole?: (gameId: string) => Promise<void>;
 }
 
 export interface PanelFeedOptions extends PanelPageOptions, Pick<SurfaceOptions, "show" | "trailing" | "remember" | "nav" | "onBack"> {
@@ -181,6 +185,15 @@ export class PanelFeed {
     }
   }
 
+  /**
+   * The `watch` message for the followed game page: these panels still show, and the number of the views they have
+   * (0: none drawn).
+   */
+  watching(): PanelMessage | null {
+    const session = this.follower.session;
+    return session ? { kind: "watch", session, seen: this.surface.idling ? 0 : (this.views?.count ?? 0) } : null;
+  }
+
   /** Says so when the followed game page has been quiet for QUIET_MS (call once a second). */
   checkQuiet(): void {
     if (this.surface.idling || performance.now() - this.heardAt <= QUIET_MS) return;
@@ -199,6 +212,47 @@ export function greeter(post: (message: PanelMessage) => void): (message: PanelM
     if (m.kind !== "game" || greeted.has(m.session)) return;
     greeted.add(m.session);
     post({ kind: "hello" });
+  };
+}
+
+/**
+ * Passes on a game page's messages in order, holding them while that game's panels are loaded. If loading fails,
+ * `failed` is called and the message is dropped; the game's next one tries again.
+ */
+export function whenWhole(
+  whole: (gameId: string) => Promise<void>,
+  receive: (message: PanelMessage) => void,
+  failed: () => void,
+): (message: PanelMessage) => void {
+  const here = new Set<string>();
+  const waiting: PanelMessage[] = [];
+  let reading = false;
+  const next = () => {
+    while (waiting.length) {
+      const m = waiting[0];
+      if ((m.kind === "views" || m.kind === "game") && !here.has(m.game)) {
+        reading = true;
+        void whole(m.game)
+          .then(
+            () => here.add(m.game),
+            () => {
+              waiting.shift();
+              failed();
+            },
+          )
+          .then(() => {
+            reading = false;
+            next();
+          });
+        return;
+      }
+      waiting.shift();
+      receive(m);
+    }
+  };
+  return (message) => {
+    waiting.push(message);
+    if (!reading) next();
   };
 }
 
@@ -250,8 +304,10 @@ export function mountPanelPage(
     }
   };
   let trailing: HTMLElement | undefined;
-  // A standalone panel-only page (not a fixed-size second screen) keeps a visible Back button on the nav row too.
-  if (!query.has("size")) {
+  // A panel-only page opened in the game's place (a tab, a window, a device's one screen) has a way back to it. A second
+  // screen, named by its size, has none: the game is on the other one, and with no game running there is nothing to go back to.
+  const inGamesPlace = !query.has("size");
+  if (inGamesPlace) {
     const back = document.createElement("button");
     back.type = "button";
     back.className = "pp-back-nav";
@@ -273,7 +329,7 @@ export function mountPanelPage(
       ...options,
       show: query.get("show"),
       trailing,
-      onBack: goBack,
+      onBack: inGamesPlace ? goBack : undefined,
       onTitle: (title) => (document.title = title ? `${title}: panels` : "Companion panels"),
     },
     (m) => channel?.post(m),
@@ -287,8 +343,15 @@ export function mountPanelPage(
     goBack();
   });
   const greet = greeter((m) => channel?.post(m));
+  const tall = tallLower(document.body, sizeNow);
+  const receive = (message: PanelMessage) => {
+    // Under a table that covers the panels they are not drawn. They are asked for again within a second of its
+    // closing.
+    if (message.kind !== "views" || !tall.showing()) feed.receive(message);
+  };
+  const arrives = options.whole ? whenWhole(options.whole, receive, () => feed.surface.idle(NOT_WHOLE)) : receive;
   channel = openPanelChannel((message) => {
-    feed.receive(message);
+    arrives(message);
     greet(message);
   });
   if (!channel) {
@@ -296,7 +359,16 @@ export function mountPanelPage(
     return;
   }
   channel.post({ kind: "hello" });
-  setInterval(() => feed.checkQuiet(), 1000);
+  // The game page sends views only while it is told, once a second, that they are shown.
+  const watch = () => {
+    const message = tall.showing() ? null : feed.watching();
+    if (message) channel?.post(message);
+  };
+  setInterval(() => {
+    feed.checkQuiet();
+    watch();
+  }, 1000);
+  document.addEventListener("visibilitychange", watch);
   addEventListener("resize", () => feed.surface.resize(sizeNow()));
   if (query.get("edges") === "1") mountEdgeCheck(query, sizeNow);
 }

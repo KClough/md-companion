@@ -1,7 +1,7 @@
 {
   "name": "md-companion",
   "private": true,
-  "version": "0.70.0",
+  "version": "0.71.0",
   "description": "MD Companion: plays your own Mega Drive / Genesis games with a wider view and a second screen of maps, status and guides. You supply your own ROMs.",
   "license": "GPL-3.0-only",
   "type": "module",
@@ -18,9 +18,6 @@
     "bh": "node tools/dev/bh.ts",
     "tweakcheck": "node tools/dev/tweakcheck.ts",
     "bot": "node packages/bot/src/cli/run.ts",
-    "android": "node apps/android/build.ts",
-    "android:release": "node apps/android/build.ts --release",
-    "android:verify": "node apps/android/verify.ts",
     "desktop": "node apps/desktop/cli.ts",
     "desktop:pack": "node apps/desktop/pack.ts",
     "typecheck": "tsc -p tsconfig.json",
@@ -40,9 +37,9 @@
     "app-builder-lib": {
       "semver@~7.7.3": "7.8.6",
       "tar": "8.1.10",
-      "node-gyp": {
-        "tar": "7.5.24"
-      }
+      "node-gyp": "13.2.0",
+      "minimatch@^10.2.5": "11.0.10",
+      "minimatch@^9.0.3": "11.0.10"
     }
   }
 }

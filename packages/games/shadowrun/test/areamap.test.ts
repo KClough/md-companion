@@ -16,7 +16,7 @@ import { GRAPHICS, RECTS, areaCells, areaPicture, areaRects, areaStamp, markKind
 import { AREA, BLOCKS_GROUND, BLOCKS_UPPER, CAMERA_MAX_X, CAMERA_MAX_Y, CAMERA_X, CAMERA_Y, GRID_GROUND, ROW_BYTES } from "../map.ts";
 import { AreaTracker, NAME, RECORD, partyViews, seenCells, seenRuns } from "../panels.ts";
 import { MARGIN, UNSEEN, ZOOM_MAX_CELL, mapName, mapPixels, mapPlan, mapTitle, stepZoom } from "../companion/draw.ts";
-import { pagePanels } from "../companion/pagepanels.ts";
+import { AREA_PICTURE, pagePanels } from "../companion/pagepanels.ts";
 import { game } from "../module.ts";
 import { localPath } from "../../shared/localdata.ts";
 import { drawWide } from "../../../wideview/render.ts";
@@ -163,6 +163,30 @@ test("the tracker shows what the console's picture has been over, and marks only
   // No game under way, or no area in memory: nothing.
   assert.equal(tracker.observe(new Uint8Array(0x10000)).on, false);
   assert.equal(tracker.observe(new Uint8Array(0)).on, false);
+});
+
+test("in the page the picture goes to the storage under its stamp, and into the views only when that fails", async () => {
+  const { rom, ram } = madeUp();
+  const whole = new AreaTracker(rom).observe(ram);
+  const files = new Map<string, Uint8Array>();
+  let full = false;
+  const store = {
+    get: async (name: string) => files.get(name) ?? null,
+    set: async (name: string, bytes: Uint8Array) => {
+      if (full) throw new Error("no room");
+      files.set(name, bytes);
+    },
+    keys: async () => [...files.keys()],
+  };
+  const open = () => pagePanels.open!({ rom, kept: {}, keep: () => {}, store });
+  const v = open().observe(ram).map;
+  assert.equal(v.picture, "");
+  assert.equal(new TextDecoder().decode(files.get(AREA_PICTURE)), `${v.stamp}\n${whole.picture}`);
+  full = true;
+  const logic = open();
+  logic.observe(ram);
+  await new Promise((done) => setTimeout(done, 0));
+  assert.equal(logic.observe(ram).map.picture, whole.picture);
 });
 
 test("a hired runner's record joins the party list and the map only while it is in use", () => {

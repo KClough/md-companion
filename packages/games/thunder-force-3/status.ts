@@ -2,6 +2,7 @@ import type { PagePanels } from "../../companion-kit/src/pagepanels.ts";
 import { u16, u32 } from "../shared/bytes.ts";
 import { el } from "../shared/dom.ts";
 import { drewAlready } from "../shared/panelfit.ts";
+import { drawWeapons, harmText, WEAPON_STYLE, type Arms } from "../shared/weaponcards.ts";
 
 const PLANETS = ["Hydra", "Gorgon", "Seiren", "Haides", "Ellis"];
 
@@ -32,9 +33,64 @@ export function status(ram: Uint8Array) {
   };
 }
 
-export const pagePanels: PagePanels<ReturnType<typeof status>> = {
+/**
+ * The weapons in the game's own firing order (ROM table at $1954): what each does and the kinds of shot it
+ * fires. A kind's harm is read from the ROM's shot table ($1FFA, 16 bytes a kind from kind 4, fifth word),
+ * which a hit takes off the target's strength ($437A).
+ */
+const FIRES: Record<string, { does: string; kinds: number[] }> = {
+  "Twin Shot": { does: "Two shots ahead", kinds: [4] },
+  "Back Fire": { does: "Ahead and behind", kinds: [6, 7] },
+  Sever: { does: "Lasers ahead", kinds: [5] },
+  Lancer: { does: "Lasers ahead and behind", kinds: [8, 9] },
+  Wave: { does: "Waves ahead", kinds: [10, 11] },
+  Fire: { does: "Fire ahead, up and down", kinds: [4, 14, 15] },
+  Hunter: { does: "Seeks targets", kinds: [18] },
+};
+
+function harm(ram: Uint8Array, rom: Uint8Array | null, kinds: number[]): string | null {
+  // Only where the code that takes a hit off a target is the one that was read.
+  if (!rom || rom.length < 0x80000 || u16(rom, 0x437e) !== 0x936a) return null;
+  // The game adds half again in this case when it makes a shot ($1FD6).
+  const more = ram[0xf1ed] & 0x80 && !u16(ram, 0xf29e);
+  return harmText(
+    kinds.map((kind) => {
+      const base = u16(rom, 0x1ffa + (kind - 4) * 16 + 8);
+      return more ? base + (base >> 1) : base;
+    }),
+  );
+}
+
+export function arms(ram: Uint8Array, rom: Uint8Array | null): Arms | null {
+  if (!status(ram)) return null;
+  const bits = ram[0xf2bd];
+  const using = u16(ram, 0xf2ba);
+  const cards = [0, 1, 2, 3, 4].map((slot) => {
+    if (slot > 1 && !(bits & (1 << slot))) return { name: null, using: false, does: "", harm: null };
+    const name = weaponName(slot, bits);
+    return { name, using: slot === using, does: FIRES[name].does, harm: harm(ram, rom, FIRES[name].kinds) };
+  });
+  // Normal ($F10E zero) takes the weapon in use; Hard and Mania take every one ($41C2-$41E4).
+  let gone = "";
+  if (u16(ram, 0xf10e)) gone = bits ? "Every weapon you found" : "";
+  else if (using > 1) gone = weaponName(using, bits);
+  else if (bits & (1 << using)) gone = `${weaponName(using, bits)} (back to ${weaponName(using, 0)})`;
+  const claws = u16(ram, 0xa802) === 1;
+  const lost = [gone, claws ? "the claws" : ""].filter(Boolean).join(" and ");
+  const kept = gone ? " With the Keep weapons Tweak, weapons stay." : "";
+  return { cards, lost: lost ? `A lost ship takes: ${lost}.${kept}` : "A lost ship takes no weapon." };
+}
+
+type View = (NonNullable<ReturnType<typeof status>> & { arms: Arms }) | null;
+
+export const pagePanels: PagePanels<View> = {
   oneScreenTabs: { top: true },
-  views: () => status,
+  open: ({ rom }) => ({
+    observe(ram) {
+      const now = status(ram);
+      return now && { ...now, arms: arms(ram, rom)! };
+    },
+  }),
   panels: [
     {
       id: "status",
@@ -68,8 +124,10 @@ export const pagePanels: PagePanels<ReturnType<typeof status>> = {
         );
       },
     },
+    { id: "weapons", title: "Weapons", draw: (root, view, size) => drawWeapons(root, view && view.arms, size) },
   ],
-  style: `.tf3-status {overflow:auto;height:100%;font-size:calc(4.5 * var(--mm));line-height:1.6;font-variant-numeric:tabular-nums}
+  style: `${WEAPON_STYLE}
+    .tf3-status {overflow:auto;height:100%;font-size:calc(4.5 * var(--mm));line-height:1.6;font-variant-numeric:tabular-nums}
     .tf3-status div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 1em}
     .tf3-status b {white-space:nowrap}
     .tf3-status ul {margin:0;padding-left:1em;list-style:none}

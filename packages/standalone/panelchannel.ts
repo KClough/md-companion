@@ -3,9 +3,11 @@
 // the PC, or two web views of one app on Android. Its name is here and nowhere else.
 //
 // Messages (all JSON-safe):
-//   views  game page -> panels: the game's latest panel views, when they change and once a second
+//   views  game page -> panels: the game's latest panel views, when they change and a panel page is watching
 //   bye    game page -> panels: the game page is closing (the panels say so at once)
 //   hello  panel page -> game page: a panel page has opened; the game page answers with `views`
+//   watch  panel page -> game page: still showing this game's panels, and the count of the views it has, once a
+//          second; the game page answers with `views` when it has others
 //   act    panel page -> game page: something a panel asked the game's companion to do (the player
 //          naming a map); JSON-safe, checked by the game's own code (PageObserver.act)
 //   game   game page -> panels: what every game has whether or not it has panels (its state slots,
@@ -30,6 +32,8 @@ export interface ViewsMessage {
   /** The game's frame number when the snapshot was taken. */
   frame: number;
   views: unknown;
+  /** The number of these views, counted by the game page, so that a panel page can say which it has. */
+  count?: number;
   /** The game page's session (absent from a page older than the commands). */
   session?: string;
 }
@@ -57,6 +61,8 @@ export interface SlotInfo {
   savedAt: number | null;
   /** True when a small picture was kept with it. */
   thumb: boolean;
+  /** True when it is of another copy of the game than the one played (packages/player/othercopy.ts). */
+  other?: boolean;
 }
 
 /** One Tweak with its value now, as the game page's menu shows it. */
@@ -106,6 +112,7 @@ export type PanelMessage =
   | ViewsMessage
   | { kind: "bye"; game: string; session?: string }
   | { kind: "hello" }
+  | { kind: "watch"; session: string; seen: number }
   /** The game page's Panel left / Panel right button: the panel surface steps one panel, as a swipe does. */
   | { kind: "step"; delta: 1 | -1; session?: string }
   | { kind: "act"; game: string; action: unknown; session?: string }
@@ -138,7 +145,7 @@ function readSlots(v: unknown): SlotInfo[] | null {
       typeof s.thumb !== "boolean"
     )
       return null;
-    out.push({ slot: s.slot, savedAt: s.savedAt, thumb: s.thumb });
+    out.push({ slot: s.slot, savedAt: s.savedAt, thumb: s.thumb, ...(s.other === true ? { other: true } : {}) });
   }
   return out;
 }
@@ -182,9 +189,18 @@ export function readMessage(data: unknown): PanelMessage | null {
   if (m.kind === "bye" && typeof m.game === "string") return { kind: "bye", game: m.game, ...session };
   if (m.kind === "act" && typeof m.game === "string" && "action" in m) return { kind: "act", game: m.game, action: m.action, ...session };
   if (m.kind === "views" && typeof m.game === "string" && typeof m.title === "string" && typeof m.frame === "number" && "views" in m) {
-    return { kind: "views", game: m.game, title: m.title, frame: m.frame, views: m.views, ...session };
+    return {
+      kind: "views",
+      game: m.game,
+      title: m.title,
+      frame: m.frame,
+      views: m.views,
+      ...(typeof m.count === "number" ? { count: m.count } : {}),
+      ...session,
+    };
   }
   if (!isText(m.session, 64)) return null;
+  if (m.kind === "watch" && typeof m.seen === "number") return { kind: "watch", session: m.session, seen: m.seen };
   if (m.kind === "command" && typeof m.id === "number") {
     const command = readCommand(m.command);
     return command ? { kind: "command", session: m.session, id: m.id, command } : null;

@@ -14,7 +14,7 @@
 
 import type { TypingPrompt } from "../machine/src/game.ts";
 
-/** The name the Android app's bridge has in the page (apps/android MainActivity, packages/standalone/android.ts). */
+/** The name the Android app's bridge has in the page (packages/standalone/android.ts). */
 export const APP_BRIDGE = "megadriveApp";
 
 /** True when the bar is offered on this device at a prompt (see the file's note): the setting on, and a touch screen or the app. */

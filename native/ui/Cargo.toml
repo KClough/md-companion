@@ -1,0 +1,12 @@
+[package]
+name = "mdui"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+description = "The pages and menus of MD Companion: described once, laid out by flex and grid, drawn from one list of shapes."
+
+[dependencies]
+ab_glyph = "0.2"
+notosans = "0.1"
+taffy = { version = "0.17", default-features = false, features = ["std", "taffy_tree", "flexbox", "grid", "block_layout"] }

@@ -60,6 +60,8 @@ export class ForceView implements WideViewRules, MapSource {
   private readonly machine: Genesis;
   private readonly fog: FogOfWar;
   private expected = -1;
+  /** Plane B is the ground of the area in memory: no close-up of a fight, no menu over it all. */
+  matched = false;
   town: { key: number; columns: number; rows: number; version: number } | null = null;
   // Town and field ground only: a fight's battlefield is never fogged.
   private fogged = false;
@@ -250,6 +252,7 @@ export class ForceView implements WideViewRules, MapSource {
         }
       }
     }
+    this.matched = matches;
     const on = !this.forceConsole && w + h > 0 && matches;
     if (matches) {
       // Same signed plane-ring offsets as the renderer, including a partial step.

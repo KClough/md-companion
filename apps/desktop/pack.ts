@@ -1,18 +1,19 @@
 // Builds the page and packs the program into dist/desktop: for Windows x64 the folder "MD Companion",
 // holding a small MDCompanion.exe and the program in its App folder (it runs in place: nothing is
 // unpacked to the temporary folder, nothing written outside its own folder), or with --linux the
-// Linux x64 folder as MDCompanion-linux-x64.tar.gz for the Steam Deck. An AppImage needs symbolic
+// Linux x64 folder as MDCompanion-<version>-linux-x64.tar.gz. An AppImage needs symbolic
 // links while it is made, which Windows refuses, so the Linux build is an archive,
 // whose programs keep their "may run" mark. The packer downloads what it needs once into its cache.
-// Usage: node apps/desktop/pack.ts [--linux] [--out=<folder>] [--zip]   (or: npm run desktop:pack [-- --linux])
+// Usage: node apps/desktop/pack.ts [--linux] [--dev 0.71-dev1] [--out=<folder>] [--zip]   (or: npm run desktop:pack [-- --linux])
 // --out puts everything in another folder and leaves dist/desktop as it is. --zip also writes the
 // Windows download, MDCompanion-<version>-windows-x64.zip: the starter, App and the notices at its top.
+// --dev names a private build: that name is in the file name and in About, in place of the release number.
 import { spawnSync } from "node:child_process";
 import { copyFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { appVersion, checkElectronVersion, electronFuses, prepare, programFiles } from "./prepare.ts";
+import { appVersion, checkElectronVersion, devName, electronFuses, packVersion, prepare, programFiles } from "./prepare.ts";
 import { writeTarball } from "./tarball.ts";
 import { zipList } from "./ziplist.ts";
 
@@ -21,6 +22,7 @@ const builder = require("electron-builder") as typeof import("electron-builder")
 const { version } = require("electron/package.json") as { version: string };
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..");
 checkElectronVersion(version);
+const release = devName(process.argv) || appVersion();
 // The Tweak start check first: every Tweak still starts every verified copy of its game found through local/config.json.
 if (spawnSync(process.execPath, [resolve(root, "tools", "dev", "tweakcheck.ts")], { cwd: root, stdio: "inherit" }).status !== 0) {
   console.error("failed: the Tweak start check");
@@ -37,10 +39,10 @@ if (process.argv.includes("--zip") && existsSync(output) && readdirSync(output).
 }
 const icon = resolve(root, "apps", "desktop", "icon.ico");
 const dir = prepare();
-// electron-builder wants three numbers ("0.70" becomes "0.70.0"); About shows that.
+// electron-builder wants three numbers; About shows them.
 const pkgFile = resolve(dir, "package.json");
 const pkg = JSON.parse(readFileSync(pkgFile, "utf8")) as { version: string };
-pkg.version = pkg.version.split(".").concat("0", "0").slice(0, 3).join(".");
+pkg.version = packVersion(release);
 writeFileSync(pkgFile, `${JSON.stringify(pkg, null, 2)}\n`);
 const { Arch, Platform } = builder;
 await builder.build({
@@ -50,6 +52,9 @@ await builder.build({
     productName: "MD Companion",
     executableName: "MDCompanion",
     electronVersion: version,
+    // The checksums that came with the installed Electron: the cached download is checked against
+    // them, where the packer would otherwise fetch the same list from the internet each time.
+    ...(linux ? { electronDownload: { checksums: require("electron/checksums.json") as Record<string, string> } } : {}),
     electronFuses,
     directories: { app: dir, output },
     // Only the program's own files and the page: anything else left in the build folder stays out.
@@ -67,8 +72,11 @@ await builder.build({
 });
 if (linux) {
   // The unpacked folder is portable too: mdcompanion.cfg and its folders go beside MDCompanion.
-  const archive = resolve(output, "MDCompanion-linux-x64.tar.gz");
-  await writeTarball(resolve(output, "linux-unpacked"), "MD Companion", archive);
+  const unpacked = resolve(output, "linux-unpacked");
+  for (const notice of ["LICENSE.txt", "THIRD_PARTY.md"]) copyFileSync(resolve(dir, "www", notice), resolve(unpacked, notice));
+  copyFileSync(resolve(root, "apps", "desktop", "README-LINUX.txt"), resolve(unpacked, "README-LINUX.txt"));
+  const archive = resolve(output, `MDCompanion-${release}-linux-x64.tar.gz`);
+  await writeTarball(unpacked, "MD Companion", archive);
   console.log(archive);
 } else {
   // The folder a player copies: the starter beside App (the program, as electron-builder laid it out).
@@ -80,7 +88,7 @@ if (linux) {
   // The starter's own name and version, as Windows shows them under Properties > Details. Written
   // beside the packed folders, never in the folder the program is packed from.
   const info = resolve(output, "launcher-info.cs");
-  const four = `${pkg.version}.0`;
+  const four = `${pkg.version.split("-")[0]}.0`; // Windows takes numbers only
   const fields = { Title: "MD Companion", Product: "MD Companion", Company: "MD Companion", Version: four, FileVersion: four };
   const lines = Object.entries(fields).map(([k, v]) => `[assembly: System.Reflection.Assembly${k}("${v}")]`);
   writeFileSync(info, `${lines.join("\n")}\n`);
@@ -95,7 +103,7 @@ if (linux) {
   console.log(out);
   if (process.argv.includes("--zip")) {
     // The archiver that comes with Windows writes a .zip when the name ends in one.
-    const zip = resolve(output, `MDCompanion-${appVersion()}-windows-x64.zip`);
+    const zip = resolve(output, `MDCompanion-${release}-windows-x64.zip`);
     const tar = resolve(process.env.WINDIR ?? process.env.SystemRoot ?? "", "System32", "tar.exe");
     const list = resolve(output, "zip-files.mtree");
     writeFileSync(list, zipList(out));

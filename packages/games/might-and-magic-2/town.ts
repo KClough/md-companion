@@ -21,6 +21,7 @@ import { battleOf } from "./foes.ts";
 import { SERVICES, isTown, placeName, serviceAt } from "./places.ts";
 import type { NotesLevel, Service } from "./places.ts";
 import { areaOf, onMap } from "./panels.ts";
+import { smithPrice } from "./gear.ts";
 import type { PriceView } from "./prices.ts";
 
 const SHOP_TABLE = 0xbf9a6;
@@ -54,7 +55,7 @@ export function shopLists(rom: Uint8Array, tables: Tables | null): number[][][] 
 }
 
 /** What the party is doing: the panel surface follows it (companion/pagepanels.ts). */
-export type Scene = "none" | "walking" | "town" | "battle" | "rest";
+export type Scene = "none" | "walking" | "town" | "battle" | "rest" | "choosing";
 
 /** The scene of one snapshot: a fight, a rest, standing at a town's service, walking, or none of these (title, menus). */
 export function sceneOf(ram: Uint8Array | null): Scene {
@@ -119,6 +120,8 @@ export function townView(
   tables: Tables | null,
   members: { name: string; jobNumber: number; worn: number[] }[],
   compare: boolean,
+  /** The bonus of a thing in the smith's lists today (gear.ts). */
+  bonus: (list: number, place: number) => number = () => 0,
 ): TownView {
   const off = (why: string): TownView => ({
     on: false,
@@ -136,7 +139,7 @@ export function townView(
   if (level === "off")
     return {
       ...off("Place notes are off, as in the original game (the Place notes setting)."),
-      ...shopPart(area, inside, party, shop, tables, members, compare),
+      ...shopPart(area, inside, party, shop, tables, members, compare, bonus),
     };
   for (const s of SERVICES) {
     if (s.area !== area) continue;
@@ -161,7 +164,7 @@ export function townView(
     inside,
     lines,
     prices: null,
-    ...shopPart(area, inside, party, shop, tables, members, compare),
+    ...shopPart(area, inside, party, shop, tables, members, compare, bonus),
   };
 }
 
@@ -177,6 +180,7 @@ function shopPart(
   tables: Tables | null,
   members: { name: string; jobNumber: number; worn: number[] }[],
   compare: boolean,
+  bonus: (list: number, place: number) => number,
 ): { shop: TownView["shop"]; shopWhy: string } {
   if (!compare)
     return { shop: null, shopWhy: "The blacksmith's lists come with the Item compare setting (Party), off as in the original game." };
@@ -191,12 +195,13 @@ function shopPart(
         : `damage 1 to ${item.power}`) + (item.bonus ? `${item.kind === "other" ? "" : ", "}${item.bonus}` : "");
   const lists = shop[area].map((list, l) => ({
     title: SHOP_LISTS[l],
-    items: list.map((index) => {
-      const item = tables.items[index];
+    items: list.map((index, i) => {
+      const plus = bonus(l, i);
+      const item = tables.items[index]!;
       return {
         index,
-        name: item.name,
-        price: item.value,
+        name: item.name + (plus ? ` +${plus}` : ""),
+        price: smithPrice(item.value, plus, false),
         what: describe(item),
         members: members.map((m) => ({ name: m.name, ...compareItem(tables, index, m.jobNumber, m.worn) })),
       };

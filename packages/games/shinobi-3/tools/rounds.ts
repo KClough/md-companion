@@ -9,7 +9,8 @@ import { findGames } from "../../library.ts";
 import { game } from "../module.ts";
 import { run } from "../bot/play.ts";
 import { drawWide, wideRenderer } from "../../../wideview/render.ts";
-import { bands, wideView } from "../wideview.ts";
+import { wideView } from "../wideview.ts";
+import { loops, sceneNumber } from "../level.ts";
 import { u16, u32 } from "../../shared/bytes.ts";
 import { horseback, lift, toHorse, toLift } from "../bot/rounds.ts";
 import { status, follow } from "../status.ts";
@@ -52,11 +53,11 @@ function check(step: number, route: Generator<string>) {
     run(m, 1, buttons);
     const v = read(m.ram, m.frame);
     if (m.frame <= 32471) {
-      assert.ok(bands(m), "scroll at " + m.frame);
+      assert.ok(loops(sceneNumber(m.ram)), "scroll at " + m.frame);
       assert.ok(cells.equals(m.vdp.vram.subarray(0xc000)), "plane change at " + m.frame);
       steady++;
     }
-    if (renderer.outWidth === 464) wide++;
+    if (renderer.outWidth > 320) wide++;
     if (v.stats && u32(m.ram, 0x5ec2) === 0xff412e) {
       assert.equal(v.stats.round, 2);
       assert.ok(v.camera && v.trail.length, "missing position at " + m.frame);

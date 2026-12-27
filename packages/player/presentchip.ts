@@ -108,6 +108,8 @@ export class ChipComposer {
   private tiles: WebGLTexture | null = null;
   private cells: WebGLTexture | null = null;
   private colours: WebGLTexture | null = null;
+  /** Video memory as the texture holds it (both start as zeros), to find the rows that changed. */
+  private readonly tilesHeld = new Uint32Array(0x4000);
   private tilesVersion = -1;
   private bankVersion = -1;
   private cellsVersion = -1;
@@ -188,7 +190,7 @@ export class ChipComposer {
     gl.activeTexture(gl.TEXTURE1);
     gl.bindTexture(gl.TEXTURE_2D, this.tiles);
     if (chip.tilesVersion !== this.tilesVersion) {
-      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, 256, 256, gl.RED_INTEGER, gl.UNSIGNED_BYTE, chip.tiles);
+      this.sendTiles(chip.tiles);
       this.tilesVersion = chip.tilesVersion;
       sent.tiles = true;
       this.uploads.tiles++;
@@ -238,6 +240,32 @@ export class ChipComposer {
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     this.frames++;
+  }
+
+  /**
+   * Uploads the rows of video memory (256 bytes each) that differ from the texture's. Most frames change only the
+   * sprite table and the scroll table. More than four runs of rows are sent as one block, as each upload has a cost
+   * of its own.
+   */
+  private sendTiles(tiles: Uint8Array): void {
+    const gl = this.gl;
+    const now = new Uint32Array(tiles.buffer, tiles.byteOffset, 0x4000);
+    const held = this.tilesHeld;
+    const runs: [number, number][] = [];
+    for (let row = 0; row < 256; row++) {
+      let i = row * 64;
+      const end = i + 64;
+      while (i < end && now[i] === held[i]) i++;
+      if (i === end) continue;
+      const last = runs[runs.length - 1];
+      if (last && last[1] === row) last[1]++;
+      else runs.push([row, row + 1]);
+    }
+    if (!runs.length) return;
+    held.set(now);
+    if (runs.length > 4) runs.splice(0, runs.length, [runs[0][0], runs[runs.length - 1][1]]);
+    for (const [from, to] of runs)
+      gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, from, 256, to - from, gl.RED_INTEGER, gl.UNSIGNED_BYTE, tiles.subarray(from * 256));
   }
 
   /** For checks: the composed picture's pixels, top row first (R, G, B, A). */

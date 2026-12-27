@@ -132,7 +132,8 @@ test(
     }
     assert.equal(m.ram[0xc720], 255);
     assert.equal(view().party.kims, 200);
-    assert.equal(view().travel.hint, "");
+    // Where the first hints end, the story's own aim stands.
+    assert.match(view().travel.hint, /Peak Cave/);
     go("Up", 32);
     go("Left", 16);
     go("", 240);
@@ -157,7 +158,7 @@ test(
 test("the bar follows an enemy reward, the last hit point and defeat", needs("fight-last-blow"), () => {
   const { frames, view } = start("fight-last-blow");
   const initial = dashboard(view(), bar)!;
-  assert.equal(pagePanels.follow?.(view()), "party");
+  assert.equal(pagePanels.follow?.(view()), "fight");
   assert.equal(initial.name, "Battle");
   assert.equal(initial.inset, false);
   assert.equal(initial.hp.text, "HP  33 / 33");
@@ -189,13 +190,13 @@ test("the gate reopens the streets, the cave mouth leads to darkness", needs("ou
   go("Down", 4);
   const gate = go("", 194);
   assert.equal(gate.map.local, "Wyclif");
-  assert.equal(gate.travel.hint, "");
+  assert.match(gate.travel.hint, /Peak Cave/);
   assert.equal(gate.map.rows[44][13], "X");
   load("cave-mouth");
   go("Up", 4);
   go("", 384);
   const cave = dashboard(view(), bar)!;
-  assert.equal(cave.name, "Cave 0");
+  assert.equal(cave.name, "Peak Cave");
   assert.equal(cave.inset, true);
   assert.match(cave.hint, /Dark/);
   load("cave-room-0");

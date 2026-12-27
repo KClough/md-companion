@@ -57,6 +57,7 @@ test("a synthetic snapshot decodes ship, crew and stations", () => {
       shieldClass: 1,
       armorClass: 1,
       weaponId: 1,
+      weapons: [],
       cargoPods: 2,
       massTons: 139,
       acceleration: 3,

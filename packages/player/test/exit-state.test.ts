@@ -3,6 +3,9 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { decodeState, encodeState } from "../../machine/src/state.ts";
+import { menuActions } from "../menuactions.ts";
+import type { ActionParts } from "../menuactions.ts";
+import { MenuNav } from "../menu.ts";
 import { saveStates } from "../saves.ts";
 import { saveRecords } from "../records.ts";
 import { newPlayerState, newSaveRecords } from "../state.ts";
@@ -117,7 +120,13 @@ test("a map queued during a battery write is saved in the same pass without a fa
   assert.equal(saves.hasPending(), false);
 });
 
-function harness(settings: Record<string, string>, stored: Uint8Array | null = null, faults = new Set<string>()) {
+function harness(
+  settings: Record<string, string>,
+  stored: Uint8Array | null = null,
+  faults = new Set<string>(),
+  lists: Record<string, unknown> = {},
+) {
+  const said: string[] = [];
   const sent: string[] = [];
   const fetched: string[] = [];
   const restored: unknown[] = [];
@@ -137,7 +146,7 @@ function harness(settings: Record<string, string>, stored: Uint8Array | null = n
     settings: { slot: "0", autosave: "0", ...settings },
     query: new URLSearchParams(),
     history: { clear() {} },
-    request: async () => new Response("[]"),
+    request: async (url: string) => new Response(JSON.stringify(lists[url] ?? [])),
     send: async (url: string) => {
       sent.push(url);
       if (faults.has("write")) return new Response(null, { status: 500 });
@@ -149,7 +158,7 @@ function harness(settings: Record<string, string>, stored: Uint8Array | null = n
       return stored as Uint8Array<ArrayBuffer> | null;
     },
     remember() {},
-    say() {},
+    say: (text: string) => void said.push(text),
     log() {},
     warnSave() {},
     savedOk() {},
@@ -165,7 +174,7 @@ function harness(settings: Record<string, string>, stored: Uint8Array | null = n
     menuPage: () => null,
     renderMenu() {},
   } as never);
-  return { saves, sent, fetched, restored };
+  return { saves, sent, fetched, restored, said };
 }
 
 test("failed reads never overwrite an occupied slot, and an unsuccessful Undo can be retried", async () => {
@@ -225,4 +234,84 @@ test("start loads the Exit state only when Auto load state on start is on; a bad
   const bad = harness({ exitload: "on" }, good.subarray(0, 5));
   assert.equal(await bad.saves.loadExitOnStart(), "bad");
   assert.equal(bad.restored.length, 0);
+});
+
+test("an Exit state older than any other save is not loaded at start, and can still be loaded by hand", async () => {
+  const good = encodeState({ machine: { ram: [4] }, tag: "t1" });
+  const left = 1_000_000;
+  const start = async (newer: { slot?: number; auto?: number; battery?: number }) => {
+    const h = harness({ exitload: "on" }, good, new Set(), {
+      "/save/exitinfo": { savedAt: left, thumb: false, battery: newer.battery ?? null },
+      "/save/slots": [{ slot: 0, savedAt: newer.slot ?? null, thumb: false }],
+      "/save/autos": [{ auto: 0, savedAt: newer.auto ?? null, thumb: false }],
+    });
+    return { ...h, how: await h.saves.loadExitOnStart() };
+  };
+  // Leaving writes the three together, in no fixed order; older ones never count.
+  for (const together of [{}, { slot: 5, auto: left + 900, battery: left + 2000 }])
+    assert.equal((await start(together)).how, "loaded", JSON.stringify(together));
+  // The page stopped (or the power went) after more play: whichever save came later wins.
+  for (const later of [{ slot: left + 60_000 }, { auto: left + 60_000 }, { battery: left + 60_000 }]) {
+    const { how, fetched, restored, said, saves } = await start(later);
+    assert.equal(how, "none", JSON.stringify(later));
+    assert.deepEqual(fetched, []);
+    assert.equal(restored.length, 0);
+    assert.match(said.join(), /newer than the Exit state.*All states until you leave/);
+    assert.equal(await saves.loadExitState(), "loaded");
+  }
+});
+
+test("a save dated later than now, made while the clock was ahead, does not make the Exit state old", async () => {
+  const good = encodeState({ machine: { ram: [4] }, tag: "t1" });
+  const start = (slot: number, auto: number | null) =>
+    harness({ exitload: "on" }, good, new Set(), {
+      "/save/exitinfo": { savedAt: Date.now() - 60_000, thumb: false, battery: null },
+      "/save/slots": [{ slot: 0, savedAt: slot, thumb: false }],
+      "/save/autos": [{ auto: 0, savedAt: auto, thumb: false }],
+    }).saves.loadExitOnStart();
+  const day = 86_400_000;
+  for (const ahead of [1, 30, 300]) assert.equal(await start(Date.now() + ahead * day, null), "loaded", `${ahead} days ahead`);
+  // A save really made since then still counts beside it.
+  assert.equal(await start(Date.now() + day, Date.now() - 1000), "none");
+});
+
+test("leaving loses nothing only with both exit settings on and an Exit state that can be written", async () => {
+  const both = { exitsave: "on", exitload: "on" };
+  assert.equal(harness(both).saves.comesBack(), true);
+  assert.equal(harness({ exitsave: "on", exitload: "off" }).saves.comesBack(), false);
+  assert.equal(harness({ exitsave: "off", exitload: "on" }).saves.comesBack(), false);
+  assert.equal(harness(both, null, new Set(["read-only"])).saves.comesBack(), false);
+  const unread = harness(both, null, new Set(["read"]));
+  assert.equal(await unread.saves.loadExitOnStart(), "bad");
+  assert.equal(unread.saves.comesBack(), false, "an Exit state that could not be read is kept, so this play would be lost");
+});
+
+test("Change game asks unless the game comes back by itself, and always after a failed save", async () => {
+  const pressed = async (comesBack: boolean, saveFailed = false) => {
+    const asked: string[] = [];
+    let saved = 0;
+    const place = { href: "" };
+    const before = Object.getOwnPropertyDescriptor(globalThis, "location");
+    Object.defineProperty(globalThis, "location", { value: place, configurable: true });
+    try {
+      menuActions({
+        nav: new MenuNav(),
+        ask: (title: string) => void asked.push(title),
+        comesBack: () => comesBack,
+        willSaveExit: () => true,
+        saveFailed: () => saveFailed,
+        flushSaves: async () => void saved++,
+        closePanels() {},
+      } as unknown as ActionParts).runItem("closegame");
+      await new Promise((done) => setTimeout(done, 5));
+    } finally {
+      if (before) Object.defineProperty(globalThis, "location", before);
+      else delete (globalThis as { location?: unknown }).location;
+    }
+    return { asked, saved, left: place.href !== "" };
+  };
+  assert.deepEqual(await pressed(true), { asked: [], saved: 1, left: true });
+  const asks = await pressed(false);
+  assert.deepEqual([asks.asked.length, asks.saved, asks.left], [1, 0, false]);
+  assert.deepEqual(await pressed(true, true), { asked: ["Couldn't save"], saved: 1, left: false });
 });

@@ -75,6 +75,8 @@ export interface GameStyleView {
   text: string;
   /** The game's named colours (GameStyleFacts.accents): "name=#rrggbb" joined by commas; absent when it names none. */
   accents?: string;
+  /** The cartridge and app version the look was read with (`lookSame` in packages/player/poweron.ts); absent outside the player. */
+  from?: string;
 }
 
 export function isSolidFill(vram: Uint8Array, tile: number, colour: number): boolean {
@@ -410,9 +412,9 @@ export function isBlueBack(hex: string): boolean {
 
 export function gameStyleFromEvent(ev: HookEvent): GameStyleView | null {
   if (ev.kind !== GAME_STYLE_EVENT) return null;
-  const { glyphs, palette, frame, back, text, accents } = ev.fields;
+  const { glyphs, palette, frame, back, text, accents, from } = ev.fields;
   if (!glyphs || !palette || !frame || !back || !text) return null;
-  return { glyphs, palette, frame, back, text, ...(accents ? { accents } : {}) };
+  return { glyphs, palette, frame, back, text, ...(accents ? { accents } : {}), ...(from ? { from } : {}) };
 }
 
 /** The letters of a style as Unicode characters, for `buildPixelFont`. */
@@ -444,4 +446,18 @@ export function contrast(a: string, b: string): number {
   };
   const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
   return (hi! + 0.05) / (lo! + 0.05);
+}
+
+/**
+ * How many frames a hidden console that searches for the game's look runs after each live one. While the device has
+ * no look stored: `first`, so that the panels get one soon. After that: one for every two live frames, as the panels
+ * already wear the stored look and more would slow play down on a weak device.
+ */
+export function hiddenPace(feed: WatchFeed, first: number): () => number {
+  let turn = false;
+  return () => {
+    if (!feed.lookKept) return first;
+    turn = !turn;
+    return turn ? 1 : 0;
+  };
 }

@@ -8,10 +8,12 @@
 
 import type { PagePanel, PagePanels, PanelSize, PanelTools } from "../../../companion-kit/src/pagepanels.ts";
 import { OWN_DRAG_ATTR } from "../../../companion-kit/src/pagepanels.ts";
-import { cropSquares, drawField, drawMapCopy } from "../mapimage.ts";
+import { drawField, drawMapPart } from "../mapimage.ts";
+import type { MapPart } from "../mapimage.ts";
 import { MAP_BLOCKS } from "../map.ts";
 import { openPageCompanion, panelFor } from "../pagecompanion.ts";
 import type { ArtAction, LabelAction, PageViews } from "../pagecompanion.ts";
+import type { JournalLine } from "../panels.ts";
 import { decodeSquares } from "../seen.ts";
 import { journalMarkdown } from "../session.ts";
 import { esc, panelContext, pictureSource, recapDue, recapHtml, recapKey, status } from "./ui.ts";
@@ -22,10 +24,12 @@ import { panel as party } from "./panels/party.ts";
 import { panel as items } from "./panels/items.ts";
 import { panel as maps } from "./panels/maps.ts";
 import { panel as journal } from "./panels/journal.ts";
+import { goals, promotion } from "./panels/guide.ts";
 import { arrived, canvasOf, forget, pixels } from "./pixels.ts";
 import { SF2_PANEL_STYLE } from "./panelstyle.ts";
+import { KeptTail } from "../../shared/sentonce.ts";
 
-const PANELS: Panel[] = [maps, battle, party, items, journal];
+const PANELS: Panel[] = [maps, battle, party, promotion, items, goals, journal];
 /** At most one new picture of a map this often, while its squares keep growing (walking). */
 const PICTURE_EVERY_MS = 1500;
 
@@ -54,13 +58,18 @@ const STYLE = `
   .sf2-pp .sf2-recap .rclose { flex: none; margin-top: calc(var(--mm) * 2); width: 100%; min-height: calc(var(--mm) * 11); font-size: calc(var(--mm) * 5); }
 `;
 
+/** The views with the whole journal, of which only the new lines are sent. */
+type Shown = Omit<PageViews, "lines"> & { lines: readonly JournalLine[] };
+/** This page's copy of the journal, shared by all its panels. */
+const journalKept = new KeptTail<JournalLine>();
+
 /** What one surface's panel holds between draws: the panel's body, and what it was last drawn from. */
 interface Drawn {
   panel: string;
   wrap: HTMLElement;
   where: HTMLElement;
   body: HTMLElement;
-  views: PageViews | null;
+  views: Shown | null;
   tools: PanelTools | undefined;
   size: PanelSize | null;
 }
@@ -89,7 +98,7 @@ function closeRecap(key: string): void {
 }
 
 /** The recap card over the panel: made once per recap (its button must not be replaced under a finger), removed when closed. */
-function drawRecapOver(d: Drawn, views: PageViews, ctx: PanelContext): void {
+function drawRecapOver(d: Drawn, views: Shown, ctx: PanelContext): void {
   const key = recapKey(views.view);
   let card = d.wrap.querySelector<HTMLElement>(":scope > .sf2-recap");
   if (!views.view.recap || !recapDue(views.view, recapSeen())) {
@@ -120,17 +129,19 @@ function drawRecapOver(d: Drawn, views: PageViews, ctx: PanelContext): void {
 }
 
 // ---- map pictures: drawn here from the copy kept beside the log, as host.ts draws its PNGs
-let latest: { views: PageViews; tools: PanelTools | undefined } | null = null;
+let latest: { views: Shown; tools: PanelTools | undefined } | null = null;
 const pictures = new Map<string, { stamp: string; url: string }>();
 const making = new Set<string>();
 /** The last try per map: when, for which squares and copy (`stamp`), how many tries for those, and whether the copy was missing. */
 const tried = new Map<string, { at: number; stamp: string; n: number; missing?: boolean }>();
 /** What a picture is drawn from: the squares seen and the copy (a new copy when a roof or door changed). */
-const stampOf = (views: PageViews, map: number, squares: number) => `${squares}|${views.pictures[map]?.file ?? ""}`;
+const stampOf = (views: Shown, map: number, squares: number) => `${squares}|${views.pictures[map]?.file ?? ""}`;
 const PICTURE_TRIES = 5;
 /** A copy not in storage yet (written a moment after it is made) is asked for again this soon. */
 const MISSING_EVERY_MS = 150;
 let picturesOf = "";
+/** The part drawn last, and what it was drawn from. From the same copy, the next one draws only the squares seen since. */
+let lastPart: { from: string; part: MapPart } | null = null;
 
 function pictureFor(map: number, squares: number): string {
   const now = latest;
@@ -152,7 +163,7 @@ function pictureFor(map: number, squares: number): string {
   return have?.url ?? "";
 }
 
-async function makePicture(key: string, map: number, views: PageViews, tools: PanelTools | undefined): Promise<void> {
+async function makePicture(key: string, map: number, views: Shown, tools: PanelTools | undefined): Promise<void> {
   const store = tools?.store;
   const source = views.pictures[map];
   const rec = views.view.maps.find((m) => m.map === map);
@@ -162,6 +173,7 @@ async function makePicture(key: string, map: number, views: PageViews, tools: Pa
   const stamp = stampOf(views, map, rec.squares);
   const now = { at: Date.now(), stamp, n: t && t.stamp === stamp ? t.n + 1 : 1, missing: false };
   tried.set(key, now);
+  let made = false;
   try {
     const copy = await store.get(`${views.logDir}/maps/${source.file}`);
     if (!copy) {
@@ -170,24 +182,28 @@ async function makePicture(key: string, map: number, views: PageViews, tools: Pa
     }
     const grid = new Uint8Array(MAP_BLOCKS * MAP_BLOCKS);
     for (const s of decodeSquares(rec.seen)) if (s >= 0 && s < grid.length) grid[s] = 1;
-    const rgba = drawMapCopy(copy, grid, source.backdrop, undefined, source.roof);
-    if (!rgba) return;
-    const cut = cropSquares(rgba, rec.bounds);
-    const canvas = canvasFrom(cut);
+    const from = `${key}|${source.file}|${source.backdrop}|${source.roof ? `${source.roof.dx},${source.roof.dy}` : ""}`;
+    const part = drawMapPart(copy, grid, source.backdrop, source.roof, rec.bounds, lastPart?.from === from ? lastPart.part : null);
+    if (!part) return;
+    lastPart = { from, part };
+    const canvas = canvasFrom(part);
     const blob: Blob | null = await new Promise((done) => canvas.toBlob(done, "image/png"));
     if (!blob) return;
     const old = pictures.get(key);
     pictures.set(key, { stamp, url: URL.createObjectURL(blob) });
     if (old) setTimeout(() => URL.revokeObjectURL(old.url), 5000);
-    tools?.redraw();
+    made = true;
   } catch {
     // No picture this time: the grid of squares stands in.
   } finally {
     making.delete(key);
+    // The panel asks for its picture when it draws, and nothing else draws it while the player stands still.
+    if (made) tools?.redraw();
+    else if (now.n < PICTURE_TRIES) setTimeout(() => tools?.redraw(), now.missing ? MISSING_EVERY_MS : PICTURE_EVERY_MS);
   }
 }
 
-function canvasFrom(cut: ReturnType<typeof cropSquares>): HTMLCanvasElement {
+function canvasFrom(cut: Pick<MapPart, "width" | "height" | "rgba">): HTMLCanvasElement {
   const canvas = document.createElement("canvas");
   canvas.width = cut.width;
   canvas.height = cut.height;
@@ -253,7 +269,7 @@ function fieldFor(battle: number, area: { width: number; height: number }): HTML
   return have?.canvas ?? null;
 }
 
-function context(views: PageViews, tools: PanelTools | undefined): PanelContext {
+function context(views: Shown, tools: PanelTools | undefined): PanelContext {
   return panelContext(views.view, views.live, views.lines as PanelContext["lines"], "handheld", async (what, index, label) => {
     if (!tools) return false;
     const action: LabelAction = { kind: "label", what, index, label };
@@ -263,7 +279,7 @@ function context(views: PageViews, tools: PanelTools | undefined): PanelContext 
 }
 
 /** The line over every panel: the place and the gold; in a battle its name, the round and how many foes are left. */
-function statusLine(views: PageViews): string {
+function statusLine(views: Shown): string {
   const { where, money } = status(views.view, views.live);
   const b = views.live.battle;
   const left = b ? foesLeft(b) : 0;
@@ -275,7 +291,9 @@ function statusLine(views: PageViews): string {
   return `<b>${esc(where)}</b>${right}`;
 }
 
-function drawPanel(p: Panel, root: HTMLElement, views: PageViews, size: PanelSize, tools: PanelTools | undefined): void {
+function drawPanel(p: Panel, root: HTMLElement, sent: PageViews, size: PanelSize, tools: PanelTools | undefined): void {
+  const whole = journalKept.take(sent.lines, tools);
+  const views: Shown = { ...sent, lines: journalKept.list };
   latest = { views, tools };
   pictureSource.url = pictureFor;
   pixels.mm = size.mm;
@@ -339,7 +357,8 @@ function drawPanel(p: Panel, root: HTMLElement, views: PageViews, size: PanelSiz
     d.body.innerHTML = `<div class="failed">This panel could not be drawn from what was received. The rest of the companion is unaffected.</div>`;
   }
   try {
-    drawRecapOver(d, views, ctx);
+    // The card is made once and shows the journal's last lines, so it waits until they are here.
+    if (whole) drawRecapOver(d, views, ctx);
   } catch (e) {
     console.error("Last time:", e);
   }
@@ -354,7 +373,8 @@ function pagePanel(p: Panel): PagePanel<PageViews> {
 }
 
 export const pagePanels: PagePanels<PageViews> = {
-  oneScreenTabs: {},
+  // In a battle the ground window stands at the right edge of the wide picture; the squares start under it.
+  oneScreenTabs: { clear: { top: 43 } },
   observe: (context) => openPageCompanion(context),
   style: STYLE + SF2_PANEL_STYLE.css,
   displaySettings: [SF2_PANEL_STYLE.display],

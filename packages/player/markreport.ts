@@ -4,6 +4,7 @@
 import { effectiveEffect, effectiveFilter } from "./filters.ts";
 import type { PresentMode } from "./filters.ts";
 import type { GlPresenter } from "./present.ts";
+import { folderBridge } from "./folders.ts";
 import { reportBridge, reportFileName } from "./report.ts";
 import type { TestReport } from "./report.ts";
 import type { PlayerState } from "./state.ts";
@@ -39,6 +40,7 @@ export function markReport(parts: MarkParts) {
       `effect ${effectiveEffect(settings.effect, presentMode())}`,
       `shape ${settings.shape}`,
       `game speed ${settings.gameSpeed}`,
+      `even scrolling ${settings.evenScroll}`,
       `presenter ${presentMode() === "gl" ? present!.kind : "2D canvas"}`,
       state.paused ? "paused" : "",
       tweaks.length ? `tweaks: ${tweaks.join(", ")}` : "tweaks: none",
@@ -77,13 +79,21 @@ export function markReport(parts: MarkParts) {
     a.click();
     a.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
-    log(`test report: downloaded as ${name} (${text.length} characters)`);
-    say(`Report saved as ${name}.`);
+    log(`test report: given to the system as ${name} (${text.length} characters)`);
+    // The PC program says how its save dialog ended (megadriveReportSaved); a browser says nothing.
+    say(folderBridge() ? "Choose where the report goes." : `Report saved as ${name}.`);
   }
-  // The Android app says how its save dialog ended: "ok", "cancel" or "fail" (MainActivity).
+  // The Android app says how its save dialog ended: "ok", "cancel", "fail", "lost" or "unfinished" (MainActivity, PendingExport).
   (window as unknown as Record<string, unknown>).megadriveReportSaved = (result: string) => {
     log(`test report: app says ${result}`);
-    say(result === "ok" ? "Report saved." : result === "cancel" ? "Report not saved." : "Could not save the report.");
+    say(
+      {
+        ok: "Report saved.",
+        cancel: "Report not saved.",
+        lost: "Could not save the report. Any older file it was replacing is lost.",
+        unfinished: "Could not finish the report. Delete the unfinished file.",
+      }[result] ?? "Could not save the report.",
+    );
   };
   const markTouch = touchEl.querySelector(`[data-touch="mark"]`) as HTMLElement;
   const syncMarkButton = () => {

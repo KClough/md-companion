@@ -1,0 +1,7 @@
+plugins {
+    id 'com.android.application' version '8.9.1' apply false
+}
+
+// -Pbuilds=<folder> puts the build folders elsewhere.
+def builds = findProperty('builds')
+if (builds) allprojects { layout.buildDirectory = file("$builds/${project == rootProject ? 'root' : project.name}") }

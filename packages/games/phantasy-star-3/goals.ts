@@ -56,11 +56,14 @@ const F = {
   darkForce: 0xea,
 } as const;
 
+/** Before the fight a wedding follows: the bags of all but these two are gone after it. */
+const KEEP = "Before that, give Mieu and Wren what you want to keep: a wedding follows, and only their bags go on.";
+
 /** Per generation, (flag, line) latest first: the first flag set gives the line. */
 const STEPS: Record<number, readonly [number | null, string][]> = {
   0: [
     [F.cilleKingDefeated, "Choose Maia to follow Ayn or Lena to follow Nial."],
-    [F.twoMoons, "Cross from Shusoran castle over the new land bridge to Cille and defeat its king."],
+    [F.twoMoons, `Cross from Shusoran castle over the new land bridge to Cille and defeat its king. ${KEEP}`],
     [F.lenaJoined, "Go to the control tower in Aridia, where Wren can set the Moon Stone and Moon Tear in the satellite control system."],
     [
       F.weatherFixed,
@@ -79,7 +82,7 @@ const STEPS: Record<number, readonly [number | null, string][]> = {
   ],
   1: [
     [F.aynQuestEnd, "Choose Thea to follow Sean or Sari to follow Crys."],
-    [F.azura, "Enter the dungeon on the north side of Azura's palace and defeat Siren."],
+    [F.azura, `Enter the dungeon on the north side of Azura's palace and defeat Siren. ${KEEP}`],
     [F.lyleDead, "Go through Techna castle's dungeon and take the rocket behind the sage to Azura."],
     [F.sariJoined, "Return to Draconia. Find the dragon on Cape Dragon Spine east of Endora and fly to Techna."],
     [F.theaJoined, "Go to Landen (Thea's Twin's Ruby opens the way) and face its queen, Sari; the way in is through the Technique shop."],
@@ -90,7 +93,7 @@ const STEPS: Record<number, readonly [number | null, string][]> = {
     [F.aynStart, "Speak to Rhys in Cille castle about the cyborg attack."],
   ],
   2: [
-    [F.dahlia, "Find Lune in Dahlia's dungeon and defeat him."],
+    [F.dahlia, `Find Lune in Dahlia's dungeon and defeat him. ${KEEP}`],
     [
       F.nialQuestStart2,
       "Cross the bridge to Satera. Take the southwest cave to Elysium, then go south to Divisia and free Alair in the castle dungeon.",

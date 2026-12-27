@@ -199,6 +199,20 @@ test("a temporary tab appears even on the first frame and yields to a manual pic
   assert.equal(s.shownPanel(), "shop");
 });
 
+test("a temporary tab that is one of the game's own panels is not listed twice, and the picked panel comes back", () => {
+  const host = new FakeEl("div");
+  const own = [plain("a"), plain("fight"), plain("c")];
+  const group: PagePanels<Views> = { panels: own, temporary: (v) => (v.place === "fight" ? own[1]! : null) };
+  const s = new PanelSurface(host as unknown as HTMLElement, () => group as never, { width: 640, height: 480, mm: 7 }, { nav: "tabs" });
+  s.update(message("cave"));
+  assert.equal(s.shownPanel(), "a");
+  s.update(message("fight"));
+  assert.equal(s.shownPanel(), "fight");
+  assert.equal(host.children[0].children[1].children.length, 3);
+  s.update(message("cave", 2));
+  assert.equal(s.shownPanel(), "a");
+});
+
 test("a tab picked shows its own panel's contents at once, and the marker agrees", () => {
   const { s, body, tab, marked } = surface([plain("a"), plain("b"), skipping("c"), skipping("d")]);
   s.update(message("x"));

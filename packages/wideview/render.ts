@@ -25,7 +25,7 @@
 // The game is never changed by any of this. With no margins the picture is the console's, exactly.
 
 import { NO_PLACE, PanelHold, placeDx, placeDy, placeKey } from "../machine/src/panelhold.ts";
-import { hScrollRow, PLANE_CELLS, Renderer, SCREEN_HEIGHT, SCREEN_WIDTH } from "../machine/src/render.ts";
+import { hScrollRow, PLANE_CELLS, Renderer, SCREEN_HEIGHT, SCREEN_WIDTH, tileRow } from "../machine/src/render.ts";
 import type { Vdp } from "../machine/src/vdp.ts";
 import type { ChipMap } from "./chipmap.ts";
 
@@ -95,6 +95,12 @@ export interface MapSource {
   readonly spriteSet: Uint8Array;
   /** Four numbers per sprite number: x and y of its top-left corner counted from the top-left of the console's picture, the size byte and the attribute word, both as the chip keeps them. */
   readonly spriteEntry: Int16Array;
+  /**
+   * True when a frame nobody will see (`Renderer.unseen`) may be left undrawn: `ready` is still asked at its first
+   * line, then nothing more. Only for a source that depends on the game's memory and the video chip alone, never on
+   * what the renderer drew or which cells it asked for. Absent: such frames are drawn in full.
+   */
+  readonly skipsUnseen?: boolean;
   /** Asked when a frame's first line is drawn: may the surroundings be drawn from this source in this frame? When false they stay black and the console's picture is untouched. */
   ready(renderer: Renderer): boolean;
   /**
@@ -116,6 +122,11 @@ export interface MapSource {
   extraTiles?: Uint8Array;
   /** Per-line levels with a water palette split: draw upper and lower rows with their respective edge colours. */
   edgePalettes?: boolean;
+  /**
+   * Place the layers anew for every line, as is done when the chip scrolls by lines: for a game that
+   * changes the vertical scroll in the middle of the picture. Opt-in.
+   */
+  placeEachLine?: boolean;
   /**
    * A second bank of tiles for the map (64 KB, 32 bytes a tile, as video memory), for a game that
    * loads a tile set only while something near needs it: the module unpacks the rest from the ROM.
@@ -178,8 +189,20 @@ export interface MapSource {
    * down by the rows cut off the top and in from a cut side, so all of it stays shown. Opt-in.
    */
   topPanelEnds?: number;
+  /**
+   * With `topPanel`: the panel is a strip that goes across the whole of the bigger picture, at the top of
+   * what the screen shows. The console's lines stand in the middle of it, and the rest of each line has the
+   * colour most of that line has. The map's rows behind it are drawn with those above the picture, in the middle
+   * of the frame: a game may still be moving its sprites while the strip's lines are shown. Used whatever the margins are, also with none on one side or both. Opt-in.
+   */
+  topPanelAcross?: boolean;
   /** Alternatively lift the last lines into the bottom corners, with the same horizontal split. */
   bottomPanel?: number;
+  /**
+   * With `bottomPanel`: how many of its last lines the console leaves empty under the panel. They are
+   * left out, and the corner parts stand that much lower, on the edge of the picture. Opt-in.
+   */
+  bottomPanelBlank?: number;
   /**
    * From this line of the console's picture down, a line the game shows with the display turned
    * off (a blank band it keeps for loading graphics) is drawn from the map source instead, with
@@ -187,6 +210,14 @@ export interface MapSource {
    * line shown with the display on is the console's, as always. Opt-in.
    */
   blankBandFrom?: number;
+  /**
+   * For a game that keeps a status display, and nothing else, on plane A: while this is not undefined, plane A is left
+   * out of the console's part of the picture, and this many pieces the module supplies stand in for it, with four numbers
+   * for each, as in `spriteEntry` (their tiles in video memory). They are drawn in the middle as well as round it, before
+   * the game's sprites and so in front of them, the first in front. The module keeps them inside what the screen shows (`seenWidth`). Opt-in.
+   */
+  statusCount?: number;
+  statusEntry?: Int16Array;
 }
 
 /** Row `fineY` of an entry's tile from a map's own bank (MapSource.mapTiles), as Renderer.tileRowBits reads video memory. */
@@ -317,7 +348,7 @@ export class WideRenderer extends Renderer {
   private coverRowX = 0;
   private readonly coverColour = new Uint32Array(256);
   /** Set while the sprites round a map are drawn: the source whose sprite entries and hiding rules apply. */
-  private spriteMap: MapSource | null = null;
+  protected spriteMap: MapSource | null = null;
 
   constructor(vdp: Vdp, options: RenderOptions = {}) {
     super(vdp);
@@ -417,10 +448,20 @@ export class WideRenderer extends Renderer {
   override renderLine(y: number): void {
     if (y === 0) {
       this.frameSize();
-      this.mapDrawn = false;
-      this.chipFrame = false;
       this.cutX = this.seenWidth < this.outWidth ? Math.ceil((this.outWidth - this.seenWidth) / 2) : 0;
       this.cutY = this.seenHeight < this.outHeight ? Math.ceil((this.outHeight - this.seenHeight) / 2) : 0;
+    }
+    if (this.unseen) {
+      if (this.big && this.around === "map" && this.map?.skipsUnseen === true) {
+        // Everything else (`mapDrawn`, the chip's part) stays as the last frame drawn left it.
+        if (y === 0) this.beginMap(this.map);
+        return;
+      }
+      if (y !== 0 && !this.big) return;
+    }
+    if (y === 0) {
+      this.mapDrawn = false;
+      this.chipFrame = false;
     }
     const playfield = this.big && this.around === "playfield";
     if (y === 0) {
@@ -458,14 +499,17 @@ export class WideRenderer extends Renderer {
         const below =
           this.mapDrawn && !this.panelInMiddle && !this.map!.bottomPanel && this.cutY > 0 ? Math.max(0, this.map!.topPanelBelow ?? 0) : 0;
         this.panelLines =
-          this.mapDrawn && (this.panelInMiddle ? this.cutY > 0 || this.panelShift !== 0 : this.left > 0 && this.right > 0)
+          this.mapDrawn &&
+          (this.panelInMiddle
+            ? this.cutY > 0 || this.panelShift !== 0
+            : (this.left > 0 && this.right > 0) || this.map!.topPanelAcross === true)
             ? Math.min(Math.max(0, this.map!.bottomPanel ?? this.map!.topPanel ?? 0) + below, this.pictureHeight)
             : 0;
         this.panelBelow = Math.min(below, this.panelLines);
         this.panelStart = this.map?.bottomPanel ? this.pictureHeight - this.panelLines : 0;
       }
       if (this.mapDrawn) {
-        const perLine = (this.vdp.reg[11] & 3) !== 0; // scroll per line or per 8 lines: place the layers for this line
+        const perLine = (this.vdp.reg[11] & 3) !== 0 || this.map!.placeEachLine === true; // scroll per line or per 8 lines: place the layers for this line
         if (y === 0 && this.chip !== null) this.beginChip(perLine);
         if (perLine) this.placeMap(this.map!, y);
         // A blank band's line keeps the map drawn for it before the band (blankBandFrom).
@@ -501,6 +545,9 @@ export class WideRenderer extends Renderer {
           if (perLine) this.placeMap(this.map!, this.pictureHeight - 1);
           for (let r = 0; r < this.bottom; r++)
             this.marginRow(this.pictureHeight + r, (this.top + this.pictureHeight + r) * this.outWidth, width);
+          // Behind a strip across the picture the game may still have been at work: its rows again, as they are now.
+          if (this.map!.topPanelAcross && !this.map!.bottomPanel && !perLine)
+            for (let r = 0; r < this.panelLines; r++) this.marginRow(r, (this.top + r) * this.outWidth, width);
           const band = this.map!.blankBandFrom;
           if (band !== undefined && !perLine)
             for (let r = Math.max(MARGIN_ROWS_AT_LINE + 1, band | 0); r < this.pictureHeight; r++)
@@ -574,7 +621,7 @@ export class WideRenderer extends Renderer {
     else this.spritesOver(base, 0, total);
     if (inPanel && moving) {
       // The panel layer of this line: plane B, with the sprites that sit on panels over it.
-      this.drawPlane(this.planeB, y, (reg[4] & 0x07) << 13, 1, left, left + width);
+      this.drawPlane(this.planeBView, y, (reg[4] & 0x07) << 13, 1, left, left + width);
       const a = this.planeA;
       const b = this.planeB;
       const ps = this.panelSprites;
@@ -837,12 +884,17 @@ export class WideRenderer extends Renderer {
         );
       return;
     }
+    if (this.map!.topPanelAcross && !this.map!.bottomPanel) {
+      this.placePanelAcross(width);
+      return;
+    }
     const split = Math.min(Math.max(0, this.map!.topPanelSplit ?? 0), width);
     // Lines under the corners (topPanelBelow) go back to the middle, below what is cut off the top.
     for (let y = this.panelLines - this.panelBelow; y < this.panelLines && this.cutY + y < this.outHeight; y++)
       this.pixels.set(this.panelHoldPixels.subarray(y * width, (y + 1) * width), (this.cutY + y) * this.outWidth + this.left);
-    const lines = Math.min(this.panelLines - this.panelBelow, this.outHeight);
-    const first = this.map!.bottomPanel ? this.outHeight - this.panelLines - this.cutY : this.cutY;
+    const blank = this.map!.bottomPanel ? Math.min(Math.max(0, this.map!.bottomPanelBlank ?? 0), this.panelLines) : 0;
+    const lines = Math.min(this.panelLines - this.panelBelow - blank, this.outHeight);
+    const first = this.map!.bottomPanel ? this.outHeight - this.panelLines + blank - this.cutY : this.cutY;
     const side = Math.min(this.cutX, this.outWidth - width);
     const float = this.map!.topPanelFloat === true;
     const ends = float ? 0 : Math.max(0, Math.min(this.map!.topPanelEnds ?? 0, split, width - split));
@@ -870,6 +922,24 @@ export class WideRenderer extends Renderer {
       }
     }
     if (this.map!.topPanelCaps) this.placePanelCaps(width, split, lines, first, side);
+  }
+
+  /** `topPanelAcross`: the kept lines in the middle of a strip as wide as the picture. */
+  private placePanelAcross(width: number): void {
+    const middle = (this.outWidth - width) >> 1;
+    for (let y = 0; y < this.panelLines && this.cutY + y < this.outHeight; y++) {
+      const held = this.panelHoldPixels.subarray(y * width, (y + 1) * width);
+      // The colour that more than half of the line has.
+      let most = held[0];
+      let votes = 0;
+      for (const c of held) {
+        if (votes === 0) most = c;
+        votes += c === most ? 1 : -1;
+      }
+      const row = (this.cutY + y) * this.outWidth;
+      this.pixels.fill(most, row, row + this.outWidth);
+      this.pixels.set(held, row + middle);
+    }
   }
 
   /** `topPanelCaps`: the closing ends in the gap between the corner parts, when the gap has room for them and as much open picture again. */
@@ -965,6 +1035,7 @@ export class WideRenderer extends Renderer {
   /** A row above or below the console's picture: the map source, but in a moved right panel's column plain black, so the column runs the full height. */
   private marginRow(y: number, base: number, width: number): void {
     const map = this.map!;
+    this.loadPalette();
     const panel = Math.min(Math.max(0, map.rightPanel ?? 0), width - Math.min(Math.max(0, map.maskLeft), width));
     const cut = panel > 0 && this.right > 0 ? this.outWidth - panel : this.outWidth;
     this.mapSpan(y, base, 0, cut, width);
@@ -980,13 +1051,13 @@ export class WideRenderer extends Renderer {
   /**
    * Output columns `from` to `to` of row `y` (which may lie above or below the console's 224
    * lines) from the map source: both layers and the sprites, composed in the console's priority
-   * order, with whatever the source says is hidden shown as its cover colour instead.
+   * order, with whatever the source says is hidden shown as its cover colour instead. The caller
+   * has loaded the palette for this line.
    */
   private mapSpan(y: number, base: number, from: number, to: number, width: number): void {
     if (to <= from) return;
     const map = this.map!;
     const out = this.pixels;
-    this.loadPalette();
     const backdrop = this.rgb[this.vdp.reg[7] & 0x3f];
     if ((this.vdp.reg[1] & 0x40) === 0) {
       out.fill(backdrop, base + from, base + to);
@@ -1007,8 +1078,8 @@ export class WideRenderer extends Renderer {
       this.chipSpan(y, base, from, to, width);
       return;
     }
-    this.mapLayer(0, this.planeA, y, from, to);
-    this.mapLayer(1, this.planeB, y, from, to);
+    this.mapLayer(0, this.planeAView, y, from, to);
+    this.mapLayer(1, this.planeBView, y, from, to);
     this.spriteMap = map;
     this.drawSprites(y, width, from, to, false);
     this.spriteMap = null;
@@ -1016,26 +1087,17 @@ export class WideRenderer extends Renderer {
     const first = ox >> 3;
     const cover = this.coverRow;
     const colour = this.coverColour;
-    const a = this.planeA;
-    const b = this.planeB;
     const s = this.sprites;
     const rgb = this.rgb;
-    const sh = (this.vdp.reg[12] & 0x08) !== 0;
-    const back = this.vdp.reg[7] & 0x3f;
-    for (let i = from; i < to; i++) {
+    // The map source's entries carry the priority bits, so the same rules as the middle.
+    if (this.vdp.reg[12] & 0x08) this.composeShaded(base, from, to);
+    else this.compose(base, from, to, backdrop);
+    for (let i = from; i < to; ) {
+      const end = Math.min(to, i + 8 - ((ox + i) & 7));
       const hide = cover[((ox + i) >> 3) - first];
-      if (hide !== 0) {
-        // A moved status display stays in front of the cover.
-        out[base + i] = s[i] & 0x40 && s[i] & 0x0f ? rgb[s[i] & 0x3f] : colour[hide];
-        continue;
-      }
-      if (sh) {
-        // The map source's entries carry the priority bits, so the same rule as the middle.
-        out[base + i] = rgb[this.shIndex(s[i], a[i], b[i], back)];
-        continue;
-      }
-      const c = this.front(s[i], a[i], b[i]);
-      out[base + i] = c < 0 ? backdrop : rgb[c];
+      // A moved status display stays in front of the cover.
+      if (hide !== 0) for (; i < end; i++) out[base + i] = s[i] & 0x40 && s[i] & 0x0f ? rgb[s[i] & 0x3f] : colour[hide];
+      i = end;
     }
   }
 
@@ -1114,7 +1176,7 @@ export class WideRenderer extends Renderer {
   }
 
   /** One layer of the map source into a line buffer, for output columns `from` to `to` of row `y`. */
-  private mapLayer(layer: number, dst: Uint8Array, y: number, from: number, to: number): void {
+  private mapLayer(layer: number, dst: DataView, y: number, from: number, to: number): void {
     const map = this.map!;
     const wy = (from >= this.left ? this.mapYRight[layer] : this.mapY[layer]) + y;
     const cellY = wy >> 3;
@@ -1141,12 +1203,10 @@ export class WideRenderer extends Renderer {
     while (i < to) {
       const wx = ox + i;
       const entry = row[(wx >> 3) - first];
-      const flags = ((entry >> 8) & 0x80) | ((entry >> 9) & 0x30);
       const bits = entry > 0xffff ? bankRowBits(bank!, entry, fineY) : this.tileRowBits(entry, fineY);
-      const flip = (entry & 0x0800) !== 0;
-      let fx = wx & 7;
-      const end = Math.min(to, i + 8 - fx);
-      for (; i < end; i++, fx++) dst[i] = flags | ((bits >>> ((flip ? fx : 7 - fx) << 2)) & 15);
+      const end = Math.min(to, i + 8 - (wx & 7));
+      tileRow(dst, i, end, entry, bits, wx & 7);
+      i = end;
     }
   }
 
@@ -1536,6 +1596,38 @@ export class WideRenderer extends Renderer {
     for (let i = from; i < to; i++) out[base + i] = rgb[this.shIndex(s[i], a[i], 0, back)];
   }
 
+  /** Plane A of the console's part: empty where the module stands in for it (`statusCount`). */
+  protected override drawPlaneAOrWindow(y: number, width: number, from: number, to: number): void {
+    if (this.around === "map" && this.mapDrawn && this.map!.statusCount !== undefined) this.planeA.fill(0, from, to);
+    else super.drawPlaneAOrWindow(y, width, from, to);
+  }
+
+  /** The pieces of a status display that stand in for plane A (`statusCount`), into the sprite line. */
+  private drawStatus(map: MapSource, y: number, from: number, to: number): void {
+    const entries = map.statusEntry!;
+    const out = this.sprites;
+    for (let n = 0; n < map.statusCount!; n++) {
+      const at = n << 2;
+      const size = entries[at + 2];
+      const cellsV = (size & 3) + 1;
+      let row = y - entries[at + 1];
+      if (row < 0 || row >= cellsV * 8) continue;
+      const attr = entries[at + 3] & 0xffff;
+      const x = entries[at] + this.left;
+      const wide = (((size >> 2) & 3) + 1) * 8;
+      if (x < this.spriteLo) this.spriteLo = x;
+      if (x + wide > this.spriteHi) this.spriteHi = x + wide;
+      if (attr & 0x1000) row = cellsV * 8 - 1 - row;
+      // Bit 6: a status display, in front of the cover.
+      const flags = ((attr >> 8) & 0x80) | ((attr >> 9) & 0x30) | 0x40;
+      for (let i = Math.max(from, x); i < Math.min(to, x + wide); i++) {
+        const col = attr & 0x0800 ? wide - 1 - (i - x) : i - x;
+        const c = this.tilePixel((attr & 0x7ff) + (col >> 3) * cellsV + (row >> 3), col & 7, row & 7);
+        if (c !== 0 && (out[i] & 0x0f) === 0) out[i] = flags | c;
+      }
+    }
+  }
+
   /**
    * The sprites of row `y` into the sprite line buffer, for output columns `from` to `to`.
    * With `splitPanels`, a sprite that sits on a status panel (high priority, middle over a panel
@@ -1547,6 +1639,7 @@ export class WideRenderer extends Renderer {
     world.fill(0, from, to);
     const panelLine = this.panelSprites;
     if (splitPanels) panelLine.fill(0);
+    if (this.around === "map" && this.mapDrawn && this.map!.statusCount !== undefined) this.drawStatus(this.map!, y, from, to);
     const h40 = width === 320;
     const table = h40 ? (vdp.reg[5] & 0x7e) << 9 : (vdp.reg[5] & 0x7f) << 9;
     const maxSprites = h40 ? 80 : 64;
@@ -1566,12 +1659,12 @@ export class WideRenderer extends Renderer {
     let index = 0;
     let sawNonZeroX = false;
     const satMask = (vdp.reg[12] & 1) !== 0 ? 0x3ff : 0x1ff;
-    const sat = vdp.sat;
+    const sat = this.satView;
     for (let n = 0; n < maxSprites; n++) {
       const at = table + index * 8;
-      const satAt = (index * 8) & satMask;
       // Nine bits of Y. Interlace mode 2 would keep ten, and that picture is not drawn.
-      let sy = (((sat[satAt] << 8) | sat[satAt + 1]) & 0x1ff) - 128;
+      const head = sat.getInt32((index * 8) & satMask); // Y, size and link in one word
+      let sy = ((head >> 16) & 0x1ff) - 128;
       if (trueY !== null && sy === this.parkedSpriteY - 128) {
         if (trueY[index] === NO_TRUE_Y)
           sy = 0x4000; // parked for a reason we do not know: stays hidden
@@ -1591,11 +1684,11 @@ export class WideRenderer extends Renderer {
           }
         } else if (sy === mover.parkedY - 128) sy = 0x4000; // parked by the game: stays hidden
       }
-      const size = own >= 0 ? mover!.spriteEntry[own + 2] : sat[satAt + 2];
-      const link = sat[satAt + 3] & 0x7f;
-      const cellsH = ((size >> 2) & 3) + 1;
+      const size = own >= 0 ? mover!.spriteEntry[own + 2] : (head >> 8) & 0xff;
+      const link = head & 0x7f;
       const cellsV = (size & 3) + 1;
       if (y >= sy && y < sy + cellsV * 8) {
+        const cellsH = ((size >> 2) & 3) + 1;
         const attr = own >= 0 ? mover!.spriteEntry[own + 3] & 0xffff : this.word(at + 4);
         const wordX = own >= 0 ? (mover!.spriteEntry[own] + shiftX + 128) & 0xffff : this.word(at + 6);
         const rawX = own >= 0 ? 1 : wordX & 0x1ff;
@@ -1621,11 +1714,8 @@ export class WideRenderer extends Renderer {
         // The console keeps 9 bits of the position, so a sprite far to the right wraps round.
         // In a bigger picture we use the whole signed word the game wrote, and it stays where it is.
         const sx = (wide ? (wordX << 16) >> 16 : rawX) - 128;
-        let row = y - sy;
-        if (attr & 0x1000) row = cellsV * 8 - 1 - row;
         // Bit 6, unused by the chip's own order: a pixel of a status display the module moved (MapSource.spriteSet 2).
-        const flags = ((attr >> 8) & 0x80) | ((attr >> 9) & 0x30) | (own >= 0 && mover!.spriteSet[index] === 2 ? 0x40 : 0);
-        const tile = attr & 0x7ff;
+        const mark = own >= 0 && mover!.spriteSet[index] === 2 ? 0x40 : 0;
         const spriteWidth = cellsH * 8;
         if (sx + left < this.spriteLo) this.spriteLo = sx + left;
         if (sx + left + spriteWidth > this.spriteHi) this.spriteHi = sx + left + spriteWidth;
@@ -1644,18 +1734,9 @@ export class WideRenderer extends Renderer {
             limitTo = SCREEN_WIDTH;
           }
         }
-        for (let k = 0; k < spriteWidth; k++) {
-          if (pixelsLeft-- <= 0) break;
-          const i = sx + k + offset;
-          if (i < limitFrom || i >= limitTo) continue;
-          if (dst[i] & 0x0f) continue; // an earlier sprite in the list is in front
-          const col = attr & 0x0800 ? spriteWidth - 1 - k : k;
-          // Sprite tiles run down each column, then across.
-          const t = (tile + (col >> 3) * cellsV + (row >> 3)) & 0x7ff;
-          const byte = vdp.vram[((t << 5) + ((row & 7) << 2) + ((col & 7) >> 1)) & 0xffff];
-          const c = col & 1 ? byte & 0x0f : byte >> 4;
-          if (c) dst[i] = flags | c;
-        }
+        const cells = Math.min(cellsH, pixelsLeft >> 3);
+        this.spriteRow(dst, vdp.vram, sx + offset, limitFrom, limitTo, y - sy, size, attr, cells, mark);
+        pixelsLeft -= cells * 8;
         if (pixelsLeft <= 0) break;
       }
       if (link === 0 || link >= maxSprites) break;
@@ -1679,21 +1760,8 @@ export class WideRenderer extends Renderer {
         const spriteWidth = (((size >> 2) & 3) + 1) * 8;
         if (sx + left < this.spriteLo) this.spriteLo = sx + left;
         if (sx + left + spriteWidth > this.spriteHi) this.spriteHi = sx + left + spriteWidth;
-        let row = y - sy;
-        if (attr & 0x1000) row = cellsV * 8 - 1 - row;
-        const flags = ((attr >> 8) & 0x80) | ((attr >> 9) & 0x30);
-        const tile = attr & 0x7ff;
         const tiles = size & 0x100 && sub?.mapTiles ? sub.mapTiles : bank;
-        for (let k = 0; k < spriteWidth; k++) {
-          const i = sx + k + left;
-          if (i < from || i >= to) continue;
-          if (world[i] & 0x0f) continue;
-          const col = attr & 0x0800 ? spriteWidth - 1 - k : k;
-          const t = (tile + (col >> 3) * cellsV + (row >> 3)) & 0x7ff;
-          const byte = tiles[((t << 5) + ((row & 7) << 2) + ((col & 7) >> 1)) & 0xffff];
-          const c = col & 1 ? byte & 0x0f : byte >> 4;
-          if (c) world[i] = flags | c;
-        }
+        this.spriteRow(world, tiles, sx + left, from, to, y - sy, size, attr, spriteWidth >> 3, 0);
       }
     }
   }
