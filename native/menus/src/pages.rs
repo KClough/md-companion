@@ -165,6 +165,7 @@ impl View<'_> {
             "effect" => match self.value("effect").as_str() {
                 "scanlines" => "Scanlines: dark lines between the rows of pixels, as on a television of the time.",
                 "crt" => "CRT: scanlines, a picture tube's fine coloured stripes and a faint glow.",
+                "fast-crt" => "Fast CRT: scanlines and a fine mask that fade in bright colours. Light work for the graphics chip.",
                 _ => "None: the image as it is.",
             }
             .into(),

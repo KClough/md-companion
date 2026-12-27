@@ -32,5 +32,8 @@ These public projects helped to find addresses and data layouts in the games. No
 - Phantasy Star IV: squidfeatures/ps4disasm
 - Might and Magic II: Vairn/MM2
 
+The screen effect Fast CRT (host/src/look.rs) uses the scanlines and the mask of zfast_crt_finemask,
+Copyright (C) 2017 Greg Hogan (SoltanGris42), licensed under the GNU General Public License, version 2 or later.
+
 The letters of the menus are Noto Sans Regular and Bold, version 1.04. Copyright 2012 Google Inc. All Rights Reserved.
 Both font files name the Apache License, Version 2.0. Its text is on the page About > Licences.

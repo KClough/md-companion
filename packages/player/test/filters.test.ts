@@ -40,7 +40,7 @@ test("nothing is switched on by default: Sharp, no effect, and these are the fir
   assert.equal(EFFECTS[0].value, EFFECT_DEFAULT);
   assert.equal(STRENGTHS[0].value, STRENGTH_DEFAULT);
   assert.deepEqual(values(FILTERS), ["sharp", "sharp-bilinear", "bilinear", "scale2x", "xbr"]);
-  assert.deepEqual(values(EFFECTS), ["none", "scanlines", "crt"]);
+  assert.deepEqual(values(EFFECTS), ["none", "scanlines", "crt", "fast-crt"]);
   assert.ok(strengthAmount("strong") > strengthAmount("light"));
 });
 

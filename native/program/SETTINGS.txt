@@ -71,7 +71,7 @@ Test report (page: Mark this moment, Save report, Mark button) · Second screen 
 | Display | Scaling | `sfp.scaling` | Fit `fit`, Whole pixels `whole` | Fit |  |
 | Display | Pixel shape | `sfp.shape` | As on a TV `tv`, Square pixels `square` | As on a TV; Square pixels on a handheld |  |
 | Display | Filter | `sfp.filter` | Sharp `sharp`, Sharp bilinear `sharp-bilinear`, Bilinear `bilinear`, Scale2x `scale2x`, xBR `xbr` | Sharp bilinear with Pixel shape on As on a TV, else Sharp; Sharp in the PC program, whose `mdcompanion.cfg` says so |  |
-| Display | Screen effect | `sfp.effect` | None `none`, Scanlines `scanlines`, CRT `crt` | None |  |
+| Display | Screen effect | `sfp.effect` | None `none`, Scanlines `scanlines`, CRT `crt`, Fast CRT `fast-crt` | None |  |
 | Display | Effect strength | `sfp.strength` | Light `light`, Strong `strong` | Light |  |
 | Display | Sprite flicker | `sfp.<game>.sprites` | As the console `console`, Show all `all` | As the console |  |
 | Display | Even scrolling | `sfp.evenScroll` | Off `off`, On `on` | Off |  |

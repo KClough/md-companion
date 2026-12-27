@@ -28,6 +28,8 @@ pub enum Effect {
     Scanlines,
     /// Scanlines, an aperture grille, and a faint glow.
     Crt,
+    /// Greg Hogan's zfast_crt: scanlines and a fine mask that both fade in bright colours. Reads no dot of its own.
+    FastCrt,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
@@ -212,6 +214,21 @@ const CRT: &str = "vec3 effect(vec3 c, vec2 t) {
 }
 ";
 
+/// The scanlines and the fine mask of zfast_crt_finemask, Copyright (C) 2017 Greg Hogan (SoltanGris42), GPL-2.0-or-later,
+/// with its standard settings at full strength. Its own blur is left out, because the filter scales the picture here.
+/// Fades out where a row has fewer than two pixels.
+const FAST_CRT: &str = "vec3 effect(vec3 c, vec2 t) {
+    float f = fract(t.y) - 0.5;
+    float y = f * f;
+    float yy = y * y;
+    float mask = 0.75 + 0.25 * mod(floor(gl_FragCoord.x), 2.0);
+    float dim = (1.25 - 6.0 * (y - 2.05 * yy)) * mask;
+    float bright = 1.0 - 8.0 * (yy - 2.8 * yy * y);
+    float weight = mix(dim, bright, dot(c, vec3(0.26664)));
+    return clamp(c * mix(1.0, weight, strength * smoothstep(1.3, 2.0, shown.y / size.y)), 0.0, 1.0);
+}
+";
+
 /// The source of a fragment shader.
 pub fn fragment(filter: Filter, effect: Effect) -> String {
     let mut out = String::from(HEAD);
@@ -233,6 +250,10 @@ pub fn fragment(filter: Filter, effect: Effect) -> String {
         Effect::Scanlines | Effect::Crt => {
             out += SCAN;
             out += if effect == Effect::Crt { CRT } else { SCANLINES };
+            "effect(picture(at), at)"
+        }
+        Effect::FastCrt => {
+            out += FAST_CRT;
             "effect(picture(at), at)"
         }
     };
@@ -258,7 +279,7 @@ mod tests {
         let Some(folder) = std::env::var_os("LOOKS").map(std::path::PathBuf::from) else { return };
         std::fs::write(folder.join("picture.vert"), VERTEX).unwrap();
         for filter in [Filter::Sharp, Filter::SharpBilinear, Filter::Bilinear, Filter::Scale2x, Filter::Xbr] {
-            for effect in [Effect::None, Effect::Scanlines, Effect::Crt] {
+            for effect in [Effect::None, Effect::Scanlines, Effect::Crt, Effect::FastCrt] {
                 std::fs::write(folder.join(format!("{filter:?}-{effect:?}.frag")), fragment(filter, effect)).unwrap();
             }
         }

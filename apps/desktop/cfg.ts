@@ -26,7 +26,12 @@ export const DEFAULTS: Default[] = [
     choices: ["sharp", "sharp-bilinear", "bilinear", "scale2x", "xbr"],
     note: "picture filter: sharp, sharp-bilinear, bilinear, scale2x, xbr",
   },
-  { key: "effect", value: "none", choices: ["none", "scanlines", "crt"], note: "screen effect: none, scanlines, crt" },
+  {
+    key: "effect",
+    value: "none",
+    choices: ["none", "scanlines", "crt", "fast-crt"],
+    note: "screen effect: none, scanlines, crt, fast-crt",
+  },
   { key: "console", value: "auto", choices: ["auto", "60", "50", "japan"], note: "console: auto, 60 (60 Hz), 50 (50 Hz), japan" },
   {
     key: "rewind",

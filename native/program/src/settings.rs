@@ -173,7 +173,7 @@ pub const ALL: &[Setting] = &[
     Setting { key: "filter", label: "Filter", page: Page::Display, normal: "sharp",
         choices: &[("sharp", "Sharp"), ("sharp-bilinear", "Sharp bilinear"), ("bilinear", "Bilinear"), ("scale2x", "Scale2x"), ("xbr", "xBR")], ..ROW },
     Setting { key: "effect", label: "Screen effect", page: Page::Display, normal: "none",
-        choices: &[("none", "None"), ("scanlines", "Scanlines"), ("crt", "CRT")], ..ROW },
+        choices: &[("none", "None"), ("scanlines", "Scanlines"), ("crt", "CRT"), ("fast-crt", "Fast CRT")], ..ROW },
     Setting { key: "strength", label: "Effect strength", page: Page::Display, normal: "light", choices: &[("light", "Light"), ("strong", "Strong")],
         hint: "How strong the screen effect is. Strong is darker between the lines.", ..ROW },
     Setting { key: "sprites", label: "Sprite flicker", page: Page::Display, normal: "console", per_game: true,

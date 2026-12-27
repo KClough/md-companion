@@ -47,6 +47,10 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## Fast CRT screen effect
+
+The scanlines and the mask in [look.rs](../native/host/src/look.rs) and [filters.ts](../packages/player/filters.ts) come from `zfast_crt_finemask` in [libretro’s shaders](https://github.com/libretro/slang-shaders/tree/master/crt/shaders/zfast_crt). Copyright (C) 2017 Greg Hogan (SoltanGris42), licensed under the GNU General Public License, version 2 or later.
+
 ## Public references for game addresses
 
 These public projects helped locate addresses and data layouts in the games. Their files are not part

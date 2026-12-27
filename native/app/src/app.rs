@@ -857,6 +857,7 @@ impl App {
             effect: match self.desk.get("effect").as_str() {
                 "scanlines" => Effect::Scanlines,
                 "crt" => Effect::Crt,
+                "fast-crt" => Effect::FastCrt,
                 _ => Effect::None,
             },
             strong: self.desk.get("strength") == "strong",

@@ -56,6 +56,7 @@ export const EFFECTS: MenuChoice[] = [
   { value: "none", label: "None" },
   { value: "scanlines", label: "Scanlines" },
   { value: "crt", label: "CRT" },
+  { value: "fast-crt", label: "Fast CRT" },
 ];
 export const EFFECT_DEFAULT = "none";
 
@@ -116,6 +117,7 @@ const EFFECT_HINTS: Record<string, string> = {
   none: "None: the image as it is.",
   scanlines: "Scanlines: dark lines between the rows of pixels, as on a television of the time.",
   crt: "CRT: scanlines, a picture tube's fine coloured stripes and a faint glow.",
+  "fast-crt": "Fast CRT: scanlines and a fine mask that fade in bright colours. Light work for the graphics chip.",
 };
 
 /** The line of explanation for the Filter row: what the choice in force does. */
@@ -597,6 +599,22 @@ vec3 effect(vec3 c, vec2 t) {
 }
 `;
 
+// Fast CRT: the scanlines and the fine mask of zfast_crt_finemask, Copyright (C) 2017 Greg Hogan
+// (SoltanGris42), GPL-2.0-or-later, with its standard settings at full strength. Its own blur is
+// left out, because the filter scales the picture here. It reads no game pixel of its own, and
+// like the scanlines it fades out below two screen rows per game row.
+const FAST_CRT_EFFECT = `vec3 effect(vec3 c, vec2 t) {
+  float f = fract(t.y) - 0.5;
+  float y = f * f;
+  float yy = y * y;
+  float mask = 0.75 + 0.25 * mod(floor(gl_FragCoord.x), 2.0);
+  float dim = (1.25 - 6.0 * (y - 2.05 * yy)) * mask;
+  float bright = 1.0 - 8.0 * (yy - 2.8 * yy * y);
+  float weight = mix(dim, bright, dot(c, vec3(0.26664)));
+  return clamp(c * mix(1.0, weight, uStrength * smoothstep(1.3, 2.0, uOut.y / uSrc.y)), 0.0, 1.0);
+}
+`;
+
 const MAIN = `void main() {
   vec2 t = vTex * uSrc;
   FRAG = vec4(effect(picture(t), t), 1.0);
@@ -609,6 +627,6 @@ export function fragmentSource(filter: string, effect: string, gl2: boolean): st
   const picture =
     f === "bilinear" ? BILINEAR : f === "sharp-bilinear" ? SHARP_BILINEAR : f === "scale2x" ? SCALE2X : f === "xbr" ? xbrPicture() : SHARP;
   const e = effectiveEffect(effect, "gl");
-  const fx = e === "scanlines" ? SCANLINE_EFFECT : e === "crt" ? CRT_EFFECT : NO_EFFECT;
+  const fx = e === "scanlines" ? SCANLINE_EFFECT : e === "crt" ? CRT_EFFECT : e === "fast-crt" ? FAST_CRT_EFFECT : NO_EFFECT;
   return (gl2 ? HEADER_GL2 : HEADER_GL1) + COMMON + picture + fx + MAIN;
 }
